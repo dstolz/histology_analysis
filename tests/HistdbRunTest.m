@@ -2,7 +2,7 @@ classdef HistdbRunTest < matlab.unittest.TestCase
     %HISTDBRUNTEST histdb.Run and the runs that keep their provenance, with no lab database client.
     %
     %   Every test runs with HISTDB_NO_CLIENT=1, as on a computer without the
-    %   CarasLabDB checkout: the provenance record is still written beside the
+    %   lab database client: the provenance record is still written beside the
     %   outputs, and nothing else happens. (HistdbClientTest covers the outbox.)
 
     properties
@@ -126,7 +126,9 @@ classdef HistdbRunTest < matlab.unittest.TestCase
         end
 
         function withoutTheClientNothingIsQueued(tc)
-            tc.verifyFalse(histdb.available());
+            [ok, why] = histdb.available();
+            tc.verifyFalse(ok);
+            tc.verifyNotEmpty(why, "a person is told why the database is off");
             tc.verifyFalse(histdb.capturing());
             r = histdb.backfill(tc.Folder);
             tc.verifyEqual(r.queued, 0);
@@ -134,6 +136,15 @@ classdef HistdbRunTest < matlab.unittest.TestCase
             tc.verifyEqual(histdb.enqueue("no such file.json"), "off");
             q = histdb.suspend(); %#ok<NASGU> clearing it must do nothing
             clear q
+        end
+
+        function withoutTheClientTheLampSaysWhy(tc)
+            fig = uifigure(Visible = "off");
+            tc.addTeardown(@() delete(fig));
+            grid = uigridlayout(fig, [1 1]);
+            lamp = histdb.addLamp(grid);
+            tc.verifyClass(lamp, "matlab.ui.control.Button");
+            tc.verifySubstring(lamp.Tooltip, "cannot be used here");
         end
 
         function attachProjectInfoKeepsItsProvenance(tc)

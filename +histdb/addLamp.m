@@ -1,12 +1,11 @@
 function lamp = addLamp(grid, opts)
-%HISTDB.ADDLAMP The lab database's lamp in an app's status bar (or a note that the client is not installed).
+%HISTDB.ADDLAMP The lab database's lamp in an app's status bar (or a note that the client cannot be used).
 %   lamp = histdb.addLamp(grid, Row = 1, Column = 4, Parent = fig)
 %
 % With the lab database client here (histdb.available), the client's own
 % lamp (labclient.Lamp): the database's state and what waits in the outbox,
 % the Database window on a click, and the sending started when the database
-% is turned on. Without it, a grey button saying so, whose click says how to
-% install it. Never an error: a lamp that cannot be made is [].
+% is turned on. Without it, a grey button saying so, whose click says why. Never an error: a lamp that cannot be made is [].
 %
 % See also HISTDB.OPENWINDOW, LABCLIENT.LAMP.
 
@@ -18,13 +17,14 @@ arguments
 end
 
 try
-    if histdb.available()
+    [ok, why] = histdb.available();
+    if ok
         lamp = labclient.Lamp(grid, Row = opts.Row, Column = opts.Column, Parent = opts.Parent);
         return
     end
-    lamp = uibutton(grid, "Text", "Database: not installed", "FontSize", 11, ...
+    lamp = uibutton(grid, "Text", "Database: not available", "FontSize", 11, ...
         "FontColor", [0.45 0.45 0.45], "Tag", "LabClientLamp", ...
-        "Tooltip", "The lab database client (CarasLabDB) is not on this computer. " + ...
+        "Tooltip", "The lab database client cannot be used here: " + why + " " + ...
         "Analyses work the same without it; each run's provenance is kept beside its outputs.", ...
         "ButtonPushedFcn", @(~, ~) histdb.openWindow(Parent = opts.Parent));
     lamp.Layout.Row = opts.Row;

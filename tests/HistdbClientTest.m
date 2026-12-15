@@ -1,8 +1,8 @@
 classdef HistdbClientTest < matlab.unittest.TestCase
     %HISTDBCLIENTTEST histdb with the lab database client: records reach the outbox and are sent once.
     %
-    %   Needs the labclient package (a CarasLabDB checkout with +labclient,
-    %   found through CARASLABDB_DIR or beside this checkout); skipped without
+    %   Needs the lab database client (the submodule
+    %   external/CarasLabDB-client, MATLAB R2024b or later); skipped without
     %   it. Everything runs against labclient.FakeBackend in a temporary
     %   preference store, a fake vault and a temporary client folder, so no
     %   server is needed and nothing of the user's is touched.
@@ -19,7 +19,7 @@ classdef HistdbClientTest < matlab.unittest.TestCase
             setenv("HISTDB_NO_CLIENT", "");
             tc.addTeardown(@() setenv("HISTDB_NO_CLIENT", char(old)));
             tc.assumeTrue(histdb.available(Refresh = true), ...
-                "The labclient package was not found: set CARASLABDB_DIR to a CarasLabDB checkout that has +labclient.");
+                "The lab database client is not usable here (submodule not checked out, or MATLAB older than R2024b).");
         end
     end
 
@@ -61,6 +61,17 @@ classdef HistdbClientTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function theClientIsLoadedAndTheProgramRegistered(tc)
+            [ok, why] = histdb.available();
+            tc.verifyTrue(ok);
+            tc.verifyEqual(why, "");
+            run = tc.oneRun();
+            run.finish();
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId, Tool = "histology_analysis"), "pending");
+            [b, ~] = labclient.Outbox.read(run.RunId);
+            tc.verifyEqual(string(b.tool), "histology_analysis");
+        end
+
         function aRunIsQueuedAndSentOnce(tc)
             run = tc.oneRun();
             run.finish();

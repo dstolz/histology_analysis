@@ -4,7 +4,7 @@ Every analysis run keeps a record of what it read, what it wrote, and the code a
 that produced it. This record is the run's **provenance**. It is saved as a small file next to
 the run's outputs, so it is there whether or not the lab database is set up, reachable, or even
 installed. When it is, the same record also goes to the lab database
-([CarasLabDB](https://github.com/dstolz/CarasLabDB)), the lab's shared log of what happened
+(its client is [CarasLabDB-client](https://github.com/dstolz/CarasLabDB-client)), the lab's shared log of what happened
 to every animal and file.
 
 **Nothing an analysis computes or writes depends on the database.** Results are the same
@@ -44,17 +44,21 @@ A record holds:
 ## Sending records to the lab database
 
 The `histdb` package is the only code that talks to the database. It uses the client every lab
-toolbox on a computer shares: the `+labclient` package of a CarasLabDB checkout. All toolboxes
-on a computer share one setup, one password, one outbox and one sender.
+toolbox on a computer shares, held here as the submodule `external/CarasLabDB-client`
+(`git clone --recurse-submodules`, or `git submodule update --init` in an existing clone). All
+toolboxes on a computer share one setup, one password and one sender; this program's records
+wait in its own outbox, named `histology_analysis`.
 
-- **Finding the client.** The client is looked for in the folder `CARASLABDB_DIR` names, then
-  in a `CarasLabDB` folder next to this checkout (`C:\src\CarasLabDB`).
-  `histdb.available()` says whether it was found.
+- **Loading the client.** `histdb.available()` loads it from the submodule and says whether it
+  can be used; `[ok, why] = histdb.available()` gives the reason when not: the submodule is not
+  checked out, MATLAB is older than R2024b (the client also needs Database Toolbox), or another
+  program in the same MATLAB already loaded an older client. Programs used together in one
+  MATLAB should have their submodules on the same client commit.
 - **Turning it on.** Set up the database in the shared Database window, `histdb.openWindow()`,
   where you enter the server, your login and the storage roots. From then on, each run's
   record also goes to the outbox and is sent when the server answers.
 - **Runs made before that.** Records kept while the database was off, or before the client
-  was installed, are still on disk. `histdb.backfill("D:/GM6001_HISTOLOGY")` puts every one
+  could be used, are still on disk. `histdb.backfill("D:/GM6001_HISTOLOGY")` puts every one
   the outbox doesn't hold yet into it. Running it twice is harmless: the database writes a
   record once.
 - **Storage roots.** A file is registered in the database by its path below a storage root
@@ -70,8 +74,7 @@ and 1 when something fails.
 ```powershell
 tools\Run-Tests.ps1                         # every suite
 tools\Run-Tests.ps1 HistdbRunTest           # one suite
-tools\Run-Tests.ps1 -WithoutClient          # as on a computer without CarasLabDB
-$env:CARASLABDB_DIR = 'D:\code\CarasLabDB'; tools\Run-Tests.ps1 HistdbInvarianceTest
+tools\Run-Tests.ps1 -WithoutClient          # as on a computer without the client
 ```
 
 `HistdbInvarianceTest` runs the ECM pipeline with no client, with the database off, with the

@@ -2,7 +2,7 @@ function status = enqueue(file)
 %HISTDB.ENQUEUE Put a run's provenance record in the lab database client's outbox, to be sent when it can be.
 %   status = histdb.enqueue(file)         % the record file histdb.Run wrote
 %
-% The record becomes one analysis event (labclient.Bundles.event) whose id is
+% The record becomes one analysis event (labclient.Bundles.event, tool "histology_analysis") whose id is
 % the run's id: its inputs and outputs are the files the run read and wrote
 % (with their SHA-256, so the database can tell copies and earlier versions
 % apart), the subject is the run's one subject or none, and the code version,
@@ -69,6 +69,7 @@ if strlength(string(rec.error)) > 0
 end
 
 b = labclient.Bundles.event( ...
+    Tool = "histology_analysis", ...
     EventId = string(rec.run_id), ...
     EventType = "analysis", ...
     OccurredAt = string(rec.started_at), ...

@@ -3,8 +3,12 @@
 ## 1. Get the code
 
 ```bash
-git clone https://github.com/dstolz/histology_analysis.git c:/src/histology_analysis
+git clone --recurse-submodules https://github.com/dstolz/histology_analysis.git c:/src/histology_analysis
 ```
+
+The clone holds the lab database client as the submodule `external/CarasLabDB-client`. If you
+cloned without `--recurse-submodules`, run `git submodule update --init` in the repository.
+Everything but the lab database works without it.
 
 ## 2. Put it on the MATLAB path
 
@@ -13,7 +17,8 @@ addpath_nogit('c:/src/histology_analysis')
 ```
 
 `addpath_nogit` adds the folder and every subfolder under it (`histology_browser/`,
-`ECM_Analysis/`, `histology_browser/tests/`, and so on). It skips `.git`. Call it by full path
+`ECM_Analysis/`, `histology_browser/tests/`, and so on). It skips `.git` and the lab database
+client in `external/`, which the program loads itself. Call it by full path
 the first time, or `cd` into the repository first, because until it runs it isn't on the path
 itself.
 
@@ -33,6 +38,7 @@ the folder that *contains* `@HistologyImageBrowser`, not the class folder itself
 | MATLAB, R2021a or newer | Everything | The code uses `Name = Value` call syntax, which R2021a introduced. |
 | Image Processing Toolbox | Drawing and dragging ROIs, placing the brain surface mark, display downsampling in the browser; most of the [Image Processing Tools](Image-Processing-Tools) | Without it, the browser still opens, catalogs, displays and plots. Only ROI drawing and editing and surface placement are disabled. |
 | [Bio-Formats for MATLAB](https://www.openmicroscopy.org/bio-formats/downloads/) (`bfmatlab`) | Showing raw `.czi` in the browser; `extract_czi_metadata`, `parseBfTiff`, `straighten_cortex*` | Optional for the browser. It finds `bfmatlab` automatically in any of these places: on the path, inside or beside this checkout, in `userpath`, or at the folder named by the `BFMATLAB_PATH` environment variable. |
+| MATLAB R2024b or newer, with Database Toolbox | Sending records to the [lab database](Lab-Database-and-Provenance) | Optional. On an older release the database stays off and everything else works. |
 | Statistics and Machine Learning Toolbox | The ECM app's **bootstrap 95%** error band | Optional. Without it that band is silently left out. |
 | R, with `readr dplyr tidyr ggplot2 scales lme4 lmerTest emmeans` | `ECM_Analysis/ecm_analysis.R` | `splines` ships with base R. The script stops with an `install.packages(...)` line if anything is missing. |
 

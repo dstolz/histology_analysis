@@ -6,7 +6,7 @@ function r = backfill(roots)
 % A run writes its provenance record beside its outputs whatever the state of
 % the lab database (histdb.Run). It reaches the outbox at once only when this
 % computer was keeping records for the database then (histdb.capturing): a
-% run made with the database turned off, or before the client was installed,
+% run made with the database turned off, or before the client could be used,
 % or on a computer without it, left its record on disk only. This finds those
 % records, under the folders ROOTS (every .provenance folder at any depth)
 % and in the fallback folder (histdb.Run.fallbackFolder), and puts each one
@@ -29,7 +29,7 @@ r = struct("found", 0, "queued", 0, "already", 0, "failed", 0, ...
     "problems", strings(0, 1), "message", "");
 
 if ~histdb.capturing()
-    r.message = "This computer keeps no records for the lab database (the client is not installed, " + ...
+    r.message = "This computer keeps no records for the lab database (the client cannot be used, " + ...
         "or the database is turned off here), so nothing was queued.";
     return
 end
@@ -55,7 +55,7 @@ for file = reshape(files, 1, [])
             continue
         end
         r.found = r.found + 1;
-        if labclient.Outbox.stateOf(string(rec.run_id)) ~= ""
+        if labclient.Outbox.stateOf(string(rec.run_id), Tool = "histology_analysis") ~= ""
             r.already = r.already + 1;
             continue
         end

@@ -20,8 +20,10 @@ code that asked and the command to run it on your desktop with -Interactive. Wit
 is then stopped (exit 3). Under -batch MATLAB refuses its own blocking dialogs (questdlg, uiconfirm,
 uigetfile, ...); that prints the block too, and exits 3.
 
--WithoutClient sets HISTDB_NO_CLIENT=1 for the run, so the lab database client (CarasLabDB) is never
-added to MATLAB's path: the run proves the analyses work with the client absent.
+-WithoutClient sets HISTDB_NO_CLIENT=1 for the run, so the lab database client (the submodule
+external/CarasLabDB-client) is never added to MATLAB's path: the run proves the analyses work with the
+client absent. A run of every suite (no suite names, no -Command) first checks the client integration
+(python external\CarasLabDB-client\tools\check_integration.py) and exits 1 if it fails.
 
 .PARAMETER Suites
 Suite names: test classes under tests\ (EcmAttachProjectInfoTest) or the function-style suites
@@ -326,6 +328,15 @@ $prefDir = Join-Path $appData ("prefdir\{0}-{1}-{2}" -f $release, $stamp, $PID)
 New-Item -ItemType Directory -Force $prefDir | Out-Null
 $env:MATLAB_PREFDIR = $prefDir
 if ($WithoutClient) { $env:HISTDB_NO_CLIENT = '1' } else { Remove-Item Env:\HISTDB_NO_CLIENT -ErrorAction SilentlyContinue }
+
+if (-not $Command -and $Suites.Count -eq 0) {
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    $check = Join-Path $repo 'external\CarasLabDB-client\tools\check_integration.py'
+    if ($py -and (Test-Path $check)) {
+        & $py.Source -I $check $repo
+        if ($LASTEXITCODE -ne 0) { Write-Host 'check_integration.py failed.'; exit 1 }
+    }
+}
 
 Write-Host "MATLAB: $root"
 Write-Host "command: $cmd"
