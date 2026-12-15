@@ -133,7 +133,8 @@ These are documented here so they don't surprise you. They are all confirmed in 
     read unset.
 - **`histologyLabeller`**: the `contrastLim` property and its Shift-key adjustments have no
   visible effect, because the line applying it is commented out.
-- **`addpath_nogit`**: it skips any folder whose path contains `.git`, including `.github`.
+- **`addpath_nogit`**: it skips any folder whose path contains `.git`, including `.github`, and
+  the lab database client under `external/`.
 
 ## Reporting a problem
 

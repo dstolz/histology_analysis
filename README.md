@@ -18,6 +18,14 @@ is in [docs/wiki/](docs/wiki/) and is published to the wiki by `.github/workflow
 
 ## Quick start
 
+```sh
+git clone --recurse-submodules https://github.com/dstolz/histology_analysis.git c:/src/histology_analysis
+```
+
+The submodule `external/CarasLabDB-client` is the lab database client; without it (or with
+`git submodule update --init` not run) everything works except sending records to the lab
+database.
+
 ```matlab
 addpath_nogit('c:/src/histology_analysis')
 ```
