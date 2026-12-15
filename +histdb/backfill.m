@@ -47,6 +47,9 @@ for k = 1:numel(folders)
     files = [files; string(fullfile({d.folder}, {d.name}))']; %#ok<AGROW>
 end
 files = unique(files, "stable");
+[~, names, exts] = fileparts(files);
+[~, order] = sort(names + exts);
+files = files(order);   % by file name, which starts with the time: an earlier run is queued first
 
 for file = reshape(files, 1, [])
     try

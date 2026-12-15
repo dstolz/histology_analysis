@@ -28,7 +28,12 @@ classdef Run < handle
     %   inputs, outputs path, bytes, mtime, sha256, role, kind, format; an
     %                   output also has artifact_id (minted here, so the record
     %                   is the same however often it is sent) and
-    %                   replaces_sha256 (the bytes it overwrote, willWrite)
+    %                   replaces_sha256 (the bytes it overwrote, willWrite);
+    %                   when the earlier run's record is beside the output
+    %                   and names those bytes at that path, also
+    %                   replaces_artifact_id and replaces_run_id (that file's
+    %                   artifact and the run that wrote it). A record without
+    %                   these members means "not known", never "none".
     %
     % Nothing here may change what an analysis computes or writes, or stop it:
     % every method catches its own errors and warns (histdb:Provenance)
@@ -57,6 +62,7 @@ classdef Run < handle
 
     properties (Access = private)
         Previous = []   % containers.Map path -> SHA-256 before the write (made in the constructor)
+        PreviousFile = []   % containers.Map path -> struct(artifact_id, run_id) of the earlier record of those bytes
     end
 
     methods
@@ -75,6 +81,7 @@ classdef Run < handle
             obj.MetadataSource = opts.MetadataSource;
             obj.StartedAt = datetime("now", "TimeZone", "local");
             obj.Previous = containers.Map("KeyType", "char", "ValueType", "char");
+            obj.PreviousFile = containers.Map("KeyType", "char", "ValueType", "any");
         end
 
         function input(obj, paths, opts)
@@ -116,6 +123,10 @@ classdef Run < handle
                     d = dir(p);
                     if d.bytes <= histdb.Run.MaxHashMB * 2^20
                         obj.Previous(char(p)) = char(sha256File(p));
+                        earlier = earlierOutput(p, obj.Previous(char(p)));
+                        if ~isempty(earlier)
+                            obj.PreviousFile(char(p)) = earlier;
+                        end
                     end
                 end
             catch ME
@@ -190,6 +201,11 @@ classdef Run < handle
                     before = string(obj.Previous(char(outs(k).path)));
                     if before ~= f.sha256
                         f.replaces_sha256 = before;
+                        if isKey(obj.PreviousFile, char(outs(k).path))
+                            earlier = obj.PreviousFile(char(outs(k).path));
+                            f.replaces_artifact_id = earlier.artifact_id;
+                            f.replaces_run_id = earlier.run_id;
+                        end
                     end
                 end
                 outs(k) = f;
@@ -246,7 +262,8 @@ classdef Run < handle
         function f = noFiles()
             %NOFILES An empty list of file descriptions.
             f = struct("path", {}, "bytes", {}, "mtime", {}, "sha256", {}, "role", {}, ...
-                "kind", {}, "format", {}, "artifact_id", {}, "replaces_sha256", {});
+                "kind", {}, "format", {}, "artifact_id", {}, "replaces_sha256", {}, ...
+                "replaces_artifact_id", {}, "replaces_run_id", {});
         end
     end
 
@@ -262,7 +279,8 @@ classdef Run < handle
     methods (Static, Access = private)
         function f = blank(p)
             f = struct("path", string(p), "bytes", NaN, "mtime", "", "sha256", "", "role", "", ...
-                "kind", "", "format", "", "artifact_id", "", "replaces_sha256", "");
+                "kind", "", "format", "", "artifact_id", "", "replaces_sha256", "", ...
+                "replaces_artifact_id", "", "replaces_run_id", "");
         end
 
         function f = describe(p, role, kind, artifactId, hash)
