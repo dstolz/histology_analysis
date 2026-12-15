@@ -39,7 +39,9 @@ A record holds:
 - `parameters`: the settings the run used. For an ECM Browser export, these are the view, as
   **Copy code** would write it.
 - `inputs` and `outputs`: each file's path, size, time and SHA-256. An output that
-  overwrote a file also has `replaces_sha256`, the hash of the bytes it replaced.
+  overwrote a file also has `replaces_sha256`, the hash of the bytes it replaced. When the earlier run's record (found by file name and SHA-256) is in the same `.provenance` folder, it also has
+  `replaces_artifact_id` and `replaces_run_id`, so the database records the earlier file as
+  replaced and keeps one present file at the path. Without that record nothing is guessed.
 
 ## Sending records to the lab database
 

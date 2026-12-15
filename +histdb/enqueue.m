@@ -5,7 +5,9 @@ function status = enqueue(file)
 % The record becomes one analysis event (labclient.Bundles.event, tool "histology_analysis") whose id is
 % the run's id: its inputs and outputs are the files the run read and wrote
 % (with their SHA-256, so the database can tell copies and earlier versions
-% apart), the subject is the run's one subject or none, and the code version,
+% apart; an output that overwrote an earlier run's file names that file's
+% artifact in Replaces, and the event is sent after the earlier run's record
+% when that is in the outbox), the subject is the run's one subject or none, and the code version,
 % parameters and environment are the record's. The event is always built from
 % the record file as written, so a record put in the outbox now and one put
 % there later by histdb.backfill are the same bytes, and the database writes
@@ -40,14 +42,26 @@ for f = asList(rec.inputs)
 end
 
 outputs = labclient.Bundles.noItems();
+after = strings(1, 0);
 for f = asList(rec.outputs)
     attributes = struct();
     if isfield(f, "replaces_sha256") && strlength(string(f.replaces_sha256)) > 0
         attributes.replaces_sha256 = string(f.replaces_sha256);
     end
+    replaces = "";
+    if isfield(f, "replaces_artifact_id") && strlength(string(f.replaces_artifact_id)) > 0
+        % What the record names, always: the same record file gives the same
+        % bundle whatever the outbox holds. A file the database does not have
+        % is skipped by the sender (a note, not a failure).
+        replaces = string(f.replaces_artifact_id);
+        if isfield(f, "replaces_run_id") && strlength(string(f.replaces_run_id)) > 0
+            after(end + 1) = string(f.replaces_run_id); %#ok<AGROW>
+        end
+    end
     outputs(end + 1) = labclient.Bundles.item(string(f.path), Role = string(f.role), ...
         Kind = string(f.kind), Format = string(f.format), Sha256 = string(f.sha256), ...
-        ArtifactId = string(f.artifact_id), Attributes = attributes, Snapshot = snapshotOf(f)); %#ok<AGROW>
+        ArtifactId = string(f.artifact_id), Replaces = replaces, Attributes = attributes, ...
+        Snapshot = snapshotOf(f)); %#ok<AGROW>
 end
 
 environment = struct("app", string(rec.app), "code_text", string(rec.code_text), ...
@@ -78,6 +92,7 @@ b = labclient.Bundles.event( ...
     SubjectId = string(rec.subject_id), ...
     Inputs = inputs, ...
     Outputs = outputs, ...
+    After = unique(after, "stable"), ...
     CapturedAt = string(rec.finished_at));   % the record's own time, so the bundle is the same bytes however often it is queued
 
 b = labclient.Bundles.seal(b);
