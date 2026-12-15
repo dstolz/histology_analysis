@@ -57,7 +57,7 @@ classdef HistdbInvarianceTest < matlab.unittest.TestCase
             end
             setenv("HISTDB_NO_CLIENT", "");
             tc.assumeTrue(histdb.available(Refresh = true), ...
-                "The labclient package was not found: set CARASLABDB_DIR to a CarasLabDB checkout that has +labclient.");
+                "The lab database client is not usable here (submodule not checked out, or MATLAB older than R2024b).");
             [fake, tc.Restore, top] = histdb_test_client(Enabled = state ~= "disabled");
             fake.Reachable = state ~= "unreachable";
         end

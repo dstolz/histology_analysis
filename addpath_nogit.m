@@ -22,6 +22,9 @@ function r = addpath_nogit(rootpth)
 %   Notes:
 %       - This function uses `genpath` to generate the list of subfolders 
 %         and filters out those containing `.git`.
+%       - It also leaves out the lab database client submodule
+%         (`external/CarasLabDB-client`): histdb loads that with its own
+%         `useLabClient`, and two copies on the path would be mixed.
 %       - The `mustBeFolder` validation ensures that `rootpth` is a valid 
 %         folder.
 %       - If no output argument is provided, the result is not returned.
@@ -39,7 +42,7 @@ pth = genpath(rootpth);
 
 pth = split(pth,sep);
 
-i = cellfun(@(a) isempty(a) || contains(a,'.git'),pth);
+i = cellfun(@(a) isempty(a) || contains(a,'.git') || contains(a,'CarasLabDB-client'),pth);
 
 pth(i) = [];
 
