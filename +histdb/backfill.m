@@ -1,7 +1,8 @@
-function r = backfill(roots)
+function r = backfill(roots, opts)
 %HISTDB.BACKFILL Put the provenance records that never reached the outbox into it.
 %   r = histdb.backfill(roots)
 %   r = histdb.backfill()          % only the records kept in the fallback folder
+%   r = histdb.backfill(roots, Others = true)   % also other people's runs that name no login
 %
 % A run writes its provenance record beside its outputs whatever the state of
 % the lab database (histdb.Run). It reaches the outbox at once only when this
@@ -14,19 +15,32 @@ function r = backfill(roots)
 % record sent before is not sent again; a record sent twice is written once by
 % the database anyway (its id and digest).
 %
+% Whose runs. A record made with the client names the database login it was
+% made under, and is recorded for that person whoever queues it (the client
+% holds a record of another login until that person, or you, says "send as
+% me"). A record made without the client names only the operating-system user.
+% When that is you, it is queued as yours. When it is someone else, it is
+% left out and counted (others): queued from here it would be recorded as
+% your work. Others = true queues those too, as the login set up here; the
+% record still says which user and computer made the run.
+%
 % Returns
 %   r: struct with found (records seen), queued (put in the outbox now),
-%      already (in the outbox before), failed (could not be read or queued),
+%      already (in the outbox before), others (left out: another user's runs
+%      that name no login), failed (could not be read or queued),
 %      problems (one line per failure) and message.
 %
 % See also HISTDB.RUN, HISTDB.ENQUEUE.
 
 arguments
     roots string = strings(0, 1)
+    opts.Others (1,1) logical = false
 end
 
-r = struct("found", 0, "queued", 0, "already", 0, "failed", 0, ...
+r = struct("found", 0, "queued", 0, "already", 0, "others", 0, "failed", 0, ...
     "problems", strings(0, 1), "message", "");
+me = lower(string(getenv("USERNAME")));
+if me == ""; me = lower(string(getenv("USER"))); end
 
 if ~histdb.capturing()
     r.message = "This computer keeps no records for the lab database (the client cannot be used, " + ...
@@ -62,6 +76,10 @@ for file = reshape(files, 1, [])
             r.already = r.already + 1;
             continue
         end
+        if ~opts.Others && anothersRun(rec, me)
+            r.others = r.others + 1;
+            continue
+        end
         histdb.enqueue(file);
         r.queued = r.queued + 1;
     catch ME
@@ -72,5 +90,20 @@ end
 
 r.message = sprintf("%d provenance record(s) found: %d queued now, %d already in the outbox, %d failed.", ...
     r.found, r.queued, r.already, r.failed);
+if r.others > 0
+    r.message = r.message + sprintf(" %d left out: runs of another user that name no database login " + ...
+        "(queue them from that user's account, or with Others = true as yours).", r.others);
+end
 
+end
+
+function tf = anothersRun(rec, me)
+%ANOTHERSRUN True for a record that names no database login and another operating-system user than ME.
+tf = false;
+if isfield(rec, "db_username") && strlength(strtrim(string(rec.db_username))) > 0
+    return   % it says whose it is: the client holds it for that login
+end
+if ~isfield(rec, "os_user") || isempty(rec.os_user); return; end
+theirs = lower(strtrim(string(rec.os_user)));
+tf = theirs ~= "" && me ~= "" && theirs ~= me;
 end

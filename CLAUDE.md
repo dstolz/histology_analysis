@@ -33,6 +33,13 @@ How it is built here:
   outbox, and `histdb.backfill` queues records that were written while the client was off.
 - Both `addpath_nogit.m` files keep the submodule out of the path; do not `genpath` the repository
   without that exclusion.
+- The sender starts with the lamp (`histdb.addLamp`, in the status bar of both apps) and when a
+  run's record goes to the outbox (`histdb.start`). An output with the bytes an earlier record
+  names for that file takes that record's `artifact_id`; `earlierOutput` returns the earliest
+  record of the bytes, the one whose artifact the database holds.
+- A record names the login it was made under (`db_username`, `person_id`, `person_email`), and
+  `histdb.enqueue` records it for that login. Everything in the bundle's record comes from the
+  record file, never from the computer that queues it (its digest must be the same everywhere).
 - The analyses must give the same results with and without the client (`HistdbInvarianceTest`).
 
 ## Tests
@@ -40,3 +47,5 @@ How it is built here:
 `tools\Run-Tests.ps1` runs the suites in MATLAB on a hidden desktop (`-Visible` to watch,
 `-WithoutClient` for HISTDB_NO_CLIENT=1). Tests use the client's `FakeBackend` and temporary
 stores (`tests/histdb_test_client.m`), never a real server or the user's settings.
+`run_histology_tests` holds `histdb.isolate()` for the whole run, so a test that runs an analysis
+or opens an app cannot use them either.

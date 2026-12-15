@@ -5,8 +5,12 @@ function e = earlierOutput(path, sha256)
 % Looks in the .provenance folder beside PATH. Of the records that list an
 % output of the same file NAME (case-insensitive: the folder is the same, but
 % another computer may reach it by another drive letter or share name) with
-% these bytes, the latest (by finished_at) wins. [] when
-% there is none: never a guess. Records that cannot be read are skipped.
+% these bytes, the EARLIEST (by finished_at) wins: the database registers a
+% file's bytes once, under the artifact of the first run that wrote them, and
+% a later run that wrote the same bytes again is given that artifact, not one
+% of its own. So the first record is the one whose artifact the database
+% holds, whatever a later record of the same bytes calls it. [] when there is
+% none: never a guess. Records that cannot be read are skipped.
 
 e = [];
 path = string(path);
@@ -28,7 +32,8 @@ for d = reshape(dir(fullfile(folder, "*.json")), 1, [])
         for f = reshape(outs, 1, [])
             [~, fn, fx] = fileparts(string(f.path));
             if strcmpi(fn + fx, name) && string(f.sha256) == string(sha256) ...
-                    && strlength(string(f.artifact_id)) > 0 && string(rec.finished_at) >= best
+                    && strlength(string(f.artifact_id)) > 0 ...
+                    && (isempty(e) || string(rec.finished_at) < best)
                 best = string(rec.finished_at);
                 e = struct("artifact_id", string(f.artifact_id), "run_id", string(rec.run_id));
             end

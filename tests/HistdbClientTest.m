@@ -291,5 +291,117 @@ classdef HistdbClientTest < matlab.unittest.TestCase
             labclient.Sync.flush(Budget = 2);
             tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "pending");
         end
+
+        function theSameBytesAgainAreOneFileAndWhatFollowsReplacesIt(tc)
+            r1 = tc.writeAgain("same");
+            r2 = tc.writeAgain("same");
+            r3 = tc.writeAgain("other bytes");
+            rec1 = jsondecode(fileread(r1.SidecarFile));
+            rec2 = jsondecode(fileread(r2.SidecarFile));
+            rec3 = jsondecode(fileread(r3.SidecarFile));
+            tc.verifyEqual(string(rec2.outputs.artifact_id), string(rec1.outputs.artifact_id), ...
+                "the same bytes at the same place are the file the first run registered");
+            tc.verifyEqual(string(rec3.outputs.replaces_artifact_id), string(rec1.outputs.artifact_id), ...
+                "what is replaced is the artifact the database holds");
+            labclient.Sync.flush(Budget = 20);
+            for r = [r1 r2 r3]
+                tc.verifyEqual(labclient.Outbox.stateOf(r.RunId), "done");
+            end
+            tc.verifyEqual(tc.presentAt(), string(rec3.outputs.artifact_id), "one file present at the path");
+            D = tc.Fake.Dispositions;
+            tc.verifyEqual(string(D.artifact_id(D.disposition == "replaced")), string(rec1.outputs.artifact_id));
+        end
+
+        function ofTwoEarlierRecordsOfTheSameBytesTheFirstIsTheOneReplaced(tc)
+            % records written before a rerun of the same bytes shared its artifact: each has an id of its own
+            r1 = tc.writeAgain("same");
+            labclient.Sync.flush(Budget = 10);
+            r2 = tc.writeAgain("same");
+            rec1 = jsondecode(fileread(r1.SidecarFile));
+            rec2 = jsondecode(fileread(r2.SidecarFile));
+            rec2.outputs.artifact_id = char(labclient.Bundles.newId());
+            fid = fopen(r2.SidecarFile, "w");
+            fwrite(fid, uint8(char(jsonencode(rec2, PrettyPrint = true))));
+            fclose(fid);
+            r3 = tc.writeAgain("other bytes");
+            rec3 = jsondecode(fileread(r3.SidecarFile));
+            tc.verifyEqual(string(rec3.outputs.replaces_artifact_id), string(rec1.outputs.artifact_id), ...
+                "the first record of those bytes is the one whose artifact the database holds");
+            tc.verifyEqual(string(rec3.outputs.replaces_run_id), r1.RunId);
+        end
+
+        function aRunIsRecordedForTheLoginItWasMadeUnder(tc)
+            s = labclient.Settings.load();
+            s.Enabled = false;
+            labclient.Settings.save(s);
+            run = tc.oneRun();
+            file = run.finish();            % made as jdoe, kept on disk only
+            rec = jsondecode(fileread(file));
+            tc.verifyEqual(string(rec.db_username), "jdoe");
+
+            s.Enabled = true;
+            s.Username = "asmith";          % another person queues it
+            labclient.Settings.save(s);
+            labclient.Secrets.setFake(labclient.Settings.load(), tc.Fake.Password);
+            r = histdb.backfill(tc.Top);
+            tc.verifyEqual(r.queued, 1);
+            [b, ~] = labclient.Outbox.read(run.RunId);
+            tc.verifyEqual(string(b.captured_by.db_username), "jdoe", "the record says whose run it is");
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyNotEqual(labclient.Outbox.stateOf(run.RunId), "done", "not sent as the other person's work");
+            tc.verifyFalse(any(string({tc.Fake.Events.event_id}) == run.RunId));
+        end
+
+        function backfillLeavesOutAnotherUsersRunsThatNameNoLogin(tc)
+            old = string(getenv("USERNAME"));
+            setenv("USERNAME", "tester");
+            tc.addTeardown(@() setenv("USERNAME", char(old)));
+            s = labclient.Settings.load();
+            s.Enabled = false;
+            labclient.Settings.save(s);
+            run = tc.oneRun();
+            file = run.finish();
+            rec = jsondecode(fileread(file));
+            rec.db_username = '';           % as a run made without the client, by someone else
+            rec.os_user = 'someone_else';
+            fid = fopen(file, "w");
+            fwrite(fid, uint8(char(jsonencode(rec, PrettyPrint = true))));
+            fclose(fid);
+            s.Enabled = true;
+            labclient.Settings.save(s);
+
+            r = histdb.backfill(tc.Top);
+            tc.verifyEqual([r.found r.queued r.others], [1 0 1]);
+            tc.verifySubstring(r.message, "left out");
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "");
+            r = histdb.backfill(tc.Top, Others = true);
+            tc.verifyEqual([r.queued r.others], [1 0]);
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "pending");
+        end
+
+        function theRecordIsTheSameWhereverItsFileIsReadFrom(tc)
+            run = tc.oneRun();
+            file = run.finish();
+            [~, name, ext] = fileparts(file);
+            elsewhere = fullfile(tc.Top, "elsewhere");
+            mkdir(elsewhere);
+            copy = string(fullfile(elsewhere, name + ext));
+            copyfile(file, copy);
+            tc.verifyEqual(histdb.enqueue(copy), "unchanged", "the same record under another folder: one digest");
+            [b, ~] = labclient.Outbox.read(run.RunId);
+            tc.verifySubstring(string(b.record.event.attributes_json), name + ext);
+            tc.verifyFalse(contains(string(b.record.event.attributes_json), "elsewhere"));
+        end
+
+        function theSenderStartsWithoutAWindow(tc)
+            tc.verifyTrue(histdb.start(), "with the client, start is the client's own (a timer; none while a test sends by hand)");
+        end
+
+        function theImageBrowserShowsTheLampAndTheDatabaseWindow(tc)
+            app = HistologyImageBrowser();
+            tc.addTeardown(@() delete(app.Fig));
+            tc.verifyNumElements(findall(app.Fig, "Tag", "LabClientLamp"), 1, "the lamp is in the status bar");
+            tc.verifyNumElements(findall(app.Fig, "Tag", "LabDatabaseMenu"), 1, "Help > Lab Database...");
+        end
     end
 end

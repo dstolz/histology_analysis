@@ -3,14 +3,17 @@ function buildStatusBar(obj, parent)
 % The bar is always visible so progress, warnings, and failures land in one
 % predictable place instead of only in modal dialogs. Severity is carried by the
 % lamp, the text color, and a tint on the bar itself; the tooltip keeps the last
-% few messages so a status that scrolls past is still recoverable.
+% few messages so a status that scrolls past is still recoverable. At its
+% right end is the lab database's lamp (histdb.addLamp): the database's state,
+% what waits to be sent, and the Database window on a click; making it starts
+% the sending when the database is turned on here.
 
 obj.StatusBar = uipanel(parent, BorderType = "line");
 obj.StatusBar.Layout.Row = 2;
 
-grid = uigridlayout(obj.StatusBar, [1 3]);
+grid = uigridlayout(obj.StatusBar, [1 4]);
 grid.RowHeight = {"fit"};
-grid.ColumnWidth = {18, "1x", "fit"};
+grid.ColumnWidth = {18, "1x", "fit", 190};
 grid.Padding = [8 2 8 2];
 grid.ColumnSpacing = 6;
 
@@ -30,6 +33,10 @@ obj.StatusDetail.Layout.Column = 3;
 obj.StatusDetail.HorizontalAlignment = "right";
 obj.StatusDetail.FontColor = [0.45 0.45 0.45];
 obj.StatusDetail.Tooltip = "Time of the most recent status message.";
+
+if isempty(histdb.addLamp(grid, Row = 1, Column = 4, Parent = obj.Fig))
+    grid.ColumnWidth{4} = 0;   % no lamp could be made: the bar is as it was
+end
 
 obj.setStatus("Idle. Choose Dataset > Root Folder, then Dataset > Load Dataset.");
 
