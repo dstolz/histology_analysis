@@ -979,11 +979,21 @@ classdef ECMBrowser < handle
             bar.Layout.Row = 2;
             bar.Layout.Column = [1 2];
 
-            frame = uigridlayout(bar, [1 1]);
+            frame = uigridlayout(bar, [1 2]);
             frame.Padding = [8 2 8 2];
+            frame.ColumnWidth = {"1x", 190};
 
             obj.StatusLabel = uilabel(frame, Text = "", WordWrap = "on", ...
                 VerticalAlignment = "center");
+            obj.StatusLabel.Layout.Row = 1;
+            obj.StatusLabel.Layout.Column = 1;
+
+            % The lab database's lamp (histdb.addLamp): its state, what
+            % waits to be sent, the Database window on a click. Making it
+            % starts the sending when the database is turned on here.
+            if isempty(histdb.addLamp(frame, Row = 1, Column = 2, Parent = obj.Fig))
+                frame.ColumnWidth{2} = 0;
+            end
 
         end
 
@@ -2784,6 +2794,11 @@ classdef ECMBrowser < handle
                 MenuSelectedFcn = @(~,~) obj.saveData(Layout = "long"));
             uimenu(saveAs, Text = "The section table...", ...
                 MenuSelectedFcn = @(~,~) obj.saveData(Layout = "sections"));
+
+            % The lab database client's own window (server, login, storage
+            % roots, what waits to be sent); without the client it says why.
+            uimenu(m, Text = "Lab Database...", Tag = "LabDatabaseMenu", Separator = "on", ...
+                MenuSelectedFcn = @(~,~) histdb.openWindow(Parent = obj.Fig));
 
         end
 

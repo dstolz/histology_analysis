@@ -85,9 +85,14 @@ end
 
 runner = TestRunner.withTextOutput;
 
+% Whatever a test runs or opens, the lab database client reads none of this
+% computer's settings, keeps no record in a person's outbox and starts no
+% sender (histdb.isolate); the histdb suites set up their own fake on top.
+isolated = histdb.isolate(); %#ok<NASGU> (held until the clear below)
 stopWatch = startDialogWatch(opts.DialogWatch); %#ok<NASGU> (held until the clear below)
 R = runner.run(suite);
 clear stopWatch
+clear isolated
 
 suites = unique(group, "stable");
 n = numel(suites);

@@ -35,6 +35,9 @@ A record holds:
 - `pipeline_name` and `subject_id`: the subject is set when the run is about one subject.
 - `code_version`: the commit, with `-dirty` when there are uncommitted changes.
 - `matlab_release`, `host`, `os_user`.
+- `db_username`, `person_id`, `person_email`: the database login and person set up on the
+  computer that made the run (empty without the client). The run is recorded for that person,
+  whoever puts the record in an outbox.
 - `started_at`, `finished_at`, `status` and `error`.
 - `parameters`: the settings the run used. For an ECM Browser export, these are the view, as
   **Copy code** would write it.
@@ -42,6 +45,9 @@ A record holds:
   overwrote a file also has `replaces_sha256`, the hash of the bytes it replaced. When the earlier run's record (found by file name and SHA-256) is in the same `.provenance` folder, it also has
   `replaces_artifact_id` and `replaces_run_id`, so the database records the earlier file as
   replaced and keeps one present file at the path. Without that record nothing is guessed.
+  An output that holds the same bytes an earlier record names for that file has that record's
+  `artifact_id`: it is the same file, and the database registers a file's bytes once. When
+  several earlier records name the bytes, the first one is used.
 
 ## Sending records to the lab database
 
@@ -56,13 +62,25 @@ wait in its own outbox, named `histology_analysis`.
   checked out, MATLAB is older than R2024b (the client also needs Database Toolbox), or another
   program in the same MATLAB already loaded an older client. Programs used together in one
   MATLAB should have their submodules on the same client commit.
-- **Turning it on.** Set up the database in the shared Database window, `histdb.openWindow()`,
-  where you enter the server, your login and the storage roots. From then on, each run's
-  record also goes to the outbox and is sent when the server answers.
+- **Turning it on.** Set up the database in the shared Database window, where you enter the
+  server, your login and the storage roots. Open it from the lamp at the right of the status
+  bar of the histology browser or the ECM Browser, from **Help ▸ Lab Database...** (histology
+  browser) or **Data ▸ Lab Database...** (ECM Browser), or with `histdb.openWindow()`. From
+  then on, each run's record also goes to the outbox.
+- **Sending.** A timer of the client sends what waits, one record at a time, when the server
+  answers. It starts when one of the two windows opens, and when a run puts a record in the
+  outbox, so a script with no window sends too (`histdb.start()` starts it by hand). Nothing
+  is sent while `batch_detect_brain_surface` runs. The lamp shows the state and how many
+  records wait or need you.
 - **Runs made before that.** Records kept while the database was off, or before the client
   could be used, are still on disk. `histdb.backfill("D:/GM6001_HISTOLOGY")` puts every one
-  the outbox doesn't hold yet into it. Running it twice is harmless: the database writes a
-  record once.
+  the outbox doesn't hold yet into it. Running it twice is harmless, from this computer or
+  another: the database writes a record once.
+- **Whose runs.** A record made with the client is recorded for the login it was made under.
+  Queued from another login, it waits in the outbox until that person sends it, or you choose
+  **Send as me** in the Database window. A record made without the client names only the
+  Windows user. `histdb.backfill` queues yours and leaves out other users' (it says how many);
+  `histdb.backfill(folder, Others = true)` queues those too, as your work.
 - **Storage roots.** A file is registered in the database by its path below a storage root
   (the lab NAS). A record whose files are under no root mapped on this computer waits in the
   outbox until you map the root in the Database window.

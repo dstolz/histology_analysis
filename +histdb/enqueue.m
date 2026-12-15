@@ -10,8 +10,16 @@ function status = enqueue(file)
 % when that is in the outbox), the subject is the run's one subject or none, and the code version,
 % parameters and environment are the record's. The event is always built from
 % the record file as written, so a record put in the outbox now and one put
-% there later by histdb.backfill are the same bytes, and the database writes
+% there later by histdb.backfill, from this computer or another and whatever
+% the folder is called there, has the same digest, and the database writes
 % it once whichever arrives (it keeps the record's digest with the event).
+%
+% Who the run is recorded for is the record's too: the database login and
+% person set up on the computer that made the run (db_username, person_id,
+% person_email), with its host and os_user. A record queued under another
+% login is held by the client until that person says "send as me". Only a
+% record that names no login (made without the client) is queued as the
+% login set up here.
 %
 % Returns
 %   status: "off" when this computer keeps no records for the database
@@ -77,9 +85,23 @@ detail = struct( ...
     "finished_at", string(rec.finished_at), ...
     "status", string(rec.status));
 
-attributes = struct("app", string(rec.app), "provenance_file", file);
+% The record file by its name, never its path: the path differs between
+% computers, and the attributes are part of the digest.
+[~, recName, recExt] = fileparts(file);
+attributes = struct("app", string(rec.app), "provenance_file", recName + recExt);
 if strlength(string(rec.error)) > 0
     attributes.error = string(rec.error);
+end
+
+by = labclient.Bundles.capturedBy();
+if member(rec, "host") ~= ""; by.host = member(rec, "host"); end
+if member(rec, "os_user") ~= ""; by.os_user = member(rec, "os_user"); end
+performer = struct("person_id", "", "person_email", "");
+if member(rec, "db_username") ~= ""
+    by.db_username = member(rec, "db_username");
+    by.person_id = member(rec, "person_id");
+    by.person_email = member(rec, "person_email");
+    performer = struct("person_id", by.person_id, "person_email", by.person_email);
 end
 
 b = labclient.Bundles.event( ...
@@ -90,6 +112,8 @@ b = labclient.Bundles.event( ...
     Detail = detail, ...
     Attributes = attributes, ...
     SubjectId = string(rec.subject_id), ...
+    Performer = performer, ...
+    CapturedBy = by, ...
     Inputs = inputs, ...
     Outputs = outputs, ...
     After = unique(after, "stable"), ...
@@ -112,6 +136,14 @@ if iscell(x)
     list = [x{:}];
 else
     list = reshape(x, 1, []);
+end
+end
+
+function t = member(rec, name)
+%MEMBER The member NAME of the record as text; "" when it is not there or empty.
+t = "";
+if isfield(rec, name) && ~isempty(rec.(name))
+    t = strtrim(string(rec.(name)));
 end
 end
 

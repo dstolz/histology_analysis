@@ -23,11 +23,18 @@ classdef Run < handle
     %   code_version    the commit, "-dirty" with uncommitted changes
     %                   (histology_code_version); code_text, matlab_release
     %   host, os_user, started_at, finished_at, status, error
+    %   db_username, person_id, person_email   who the lab database client
+    %                   is set up for on this computer (histdb.capturing or
+    %                   not); "" without the client. It is who the run is
+    %                   recorded for, whoever puts the record in an outbox
     %   parameters      the settings the run was made with (a JSON object)
     %   metadata_source where the sections' metadata came from (kind, as_of)
     %   inputs, outputs path, bytes, mtime, sha256, role, kind, format; an
     %                   output also has artifact_id (minted here, so the record
-    %                   is the same however often it is sent) and
+    %                   is the same however often it is sent; an output that
+    %                   holds the bytes an earlier record beside it names for
+    %                   that file has that record's artifact_id: the same
+    %                   file, not a second one) and
     %                   replaces_sha256 (the bytes it overwrote, willWrite);
     %                   when the earlier run's record is beside the output
     %                   and names those bytes at that path, also
@@ -179,7 +186,9 @@ classdef Run < handle
                 return
             end
             try
-                histdb.enqueue(file);
+                if histdb.enqueue(file) ~= "off"
+                    histdb.start();   % a MATLAB that recorded something sends it: a script has no window to start the sender
+                end
             catch ME
                 histdb.Run.warn(ME);
             end
@@ -197,6 +206,11 @@ classdef Run < handle
             for k = 1:numel(outs)
                 f = histdb.Run.describe(outs(k).path, outs(k).role, outs(k).kind, "", true);
                 f.artifact_id = newId();
+                if strlength(f.sha256) > 0
+                    % the bytes an earlier run wrote here: that file, under its artifact
+                    same = earlierOutput(f.path, f.sha256);
+                    if ~isempty(same); f.artifact_id = same.artifact_id; end
+                end
                 if isKey(obj.Previous, char(outs(k).path))
                     before = string(obj.Previous(char(outs(k).path)));
                     if before ~= f.sha256
@@ -211,6 +225,7 @@ classdef Run < handle
                 outs(k) = f;
             end
             code = histology_code_version();
+            who = whoHere();
             rec = struct( ...
                 "format", histdb.Run.Format, ...
                 "run_id", obj.RunId, ...
@@ -222,6 +237,9 @@ classdef Run < handle
                 "matlab_release", code.MatlabRelease, ...
                 "host", histdb.Run.host(), ...
                 "os_user", string(getenv("USERNAME")), ...
+                "db_username", who.db_username, ...
+                "person_id", who.person_id, ...
+                "person_email", who.person_email, ...
                 "started_at", timeText(obj.StartedAt), ...
                 "finished_at", timeText(datetime("now", "TimeZone", "local")), ...
                 "status", status, ...

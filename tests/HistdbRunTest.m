@@ -136,6 +136,9 @@ classdef HistdbRunTest < matlab.unittest.TestCase
             tc.verifyEqual(histdb.enqueue("no such file.json"), "off");
             q = histdb.suspend(); %#ok<NASGU> clearing it must do nothing
             clear q
+            tc.verifyFalse(histdb.start(), "no client: no sender to start");
+            g = histdb.isolate(); %#ok<NASGU> nothing to isolate, and clearing it must do nothing
+            clear g
         end
 
         function withoutTheClientTheLampSaysWhy(tc)
