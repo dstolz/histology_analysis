@@ -6,8 +6,8 @@ function status = enqueue(file)
 % the run's id: its inputs and outputs are the files the run read and wrote
 % (with their SHA-256, so the database can tell copies and earlier versions
 % apart; an output that overwrote an earlier run's file names that file's
-% artifact in Replaces, and the event is sent after the earlier run's, when the
-% earlier record is in the outbox: otherwise no Replaces), the subject is the run's one subject or none, and the code version,
+% artifact in Replaces, and the event is sent after the earlier run's record
+% when that is in the outbox), the subject is the run's one subject or none, and the code version,
 % parameters and environment are the record's. The event is always built from
 % the record file as written, so a record put in the outbox now and one put
 % there later by histdb.backfill are the same bytes, and the database writes
@@ -49,13 +49,14 @@ for f = asList(rec.outputs)
         attributes.replaces_sha256 = string(f.replaces_sha256);
     end
     replaces = "";
-    if isfield(f, "replaces_artifact_id") && isfield(f, "replaces_run_id") ...
-            && strlength(string(f.replaces_artifact_id)) > 0 ...
-            && labclient.Outbox.stateOf(string(f.replaces_run_id), Tool = "histology_analysis") ~= ""
-        % The earlier file is replaced only when its record is in the outbox
-        % (queued here, sent or not): the database must have it first.
+    if isfield(f, "replaces_artifact_id") && strlength(string(f.replaces_artifact_id)) > 0
+        % What the record names, always: the same record file gives the same
+        % bundle whatever the outbox holds. A file the database does not have
+        % is skipped by the sender (a note, not a failure).
         replaces = string(f.replaces_artifact_id);
-        after(end + 1) = string(f.replaces_run_id); %#ok<AGROW>
+        if isfield(f, "replaces_run_id") && strlength(string(f.replaces_run_id)) > 0
+            after(end + 1) = string(f.replaces_run_id); %#ok<AGROW>
+        end
     end
     outputs(end + 1) = labclient.Bundles.item(string(f.path), Role = string(f.role), ...
         Kind = string(f.kind), Format = string(f.format), Sha256 = string(f.sha256), ...

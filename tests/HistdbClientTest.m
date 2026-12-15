@@ -131,22 +131,72 @@ classdef HistdbClientTest < matlab.unittest.TestCase
             tc.verifyEqual(nnz(tc.Fake.Dispositions.disposition == "replaced"), 2);
         end
 
-        function aRecordQueuedLateStillGoesAfterTheEarlierOne(tc)
-            % the database was off for the first run: its record is queued by backfill, in order
+        function anEarlierFileInTheDatabaseIsReplacedWhateverTheOutboxHolds(tc)
+            r1 = tc.writeAgain("first");
+            labclient.Sync.flush(Budget = 10);
+            tc.Restore{end + 1} = labclient.DB.useTemporary();   % an outbox that never held the first record
+            tc.verifyEqual(labclient.Outbox.stateOf(r1.RunId), "");
+            r2 = tc.writeAgain("second, longer");
+            [b, ~] = labclient.Outbox.read(r2.RunId);
+            rec1 = jsondecode(fileread(r1.SidecarFile));
+            tc.verifyEqual(string(b.record.outputs(1).replaces), string(rec1.outputs.artifact_id));
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(r2.RunId), "done");
+            rec2 = jsondecode(fileread(r2.SidecarFile));
+            tc.verifyEqual(tc.presentAt(), string(rec2.outputs.artifact_id));
+            D = tc.Fake.Dispositions;
+            tc.verifyEqual(string(D.artifact_id(D.disposition == "replaced")), string(rec1.outputs.artifact_id));
+        end
+
+        function anEarlierFileTheDatabaseLacksIsSkippedNotFailed(tc)
+            s = labclient.Settings.load();
+            s.Enabled = false;
+            labclient.Settings.save(s);
+            tc.writeAgain("first");          % kept on disk only, never sent
+            s.Enabled = true;
+            labclient.Settings.save(s);
+            r2 = tc.writeAgain("second, longer");
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(r2.RunId), "done", "not held, not failed");
+            tc.verifyEqual(nnz(tc.Fake.Dispositions.disposition == "replaced"), 0);
+            rec2 = jsondecode(fileread(r2.SidecarFile));
+            tc.verifyEqual(tc.presentAt(), string(rec2.outputs.artifact_id));
+        end
+
+        function theEarlierRecordIsFoundUnderAnotherDrivePrefix(tc)
+            r1 = tc.writeAgain("first");
+            labclient.Sync.flush(Budget = 10);
+            rec1 = jsondecode(fileread(r1.SidecarFile));
+            other = rec1;
+            other.outputs.path = "Z:\\share\\" + upper(extractAfter(string(rec1.outputs.path), strlength(tc.Top) + 1));
+            fid = fopen(r1.SidecarFile, "w");
+            fwrite(fid, uint8(char(jsonencode(other, PrettyPrint = true))));
+            fclose(fid);
+            r2 = tc.writeAgain("second, longer");
+            rec2 = jsondecode(fileread(r2.SidecarFile));
+            tc.verifyEqual(string(rec2.outputs.replaces_artifact_id), string(rec1.outputs.artifact_id));
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(tc.presentAt(), string(rec2.outputs.artifact_id));
+        end
+
+        function theSameRecordFileGivesTheSameBundleWhateverTheOutboxHolds(tc)
             s = labclient.Settings.load();
             s.Enabled = false;
             labclient.Settings.save(s);
             r1 = tc.writeAgain("first");
+            r2 = tc.writeAgain("second, longer");
             s.Enabled = true;
             labclient.Settings.save(s);
-            r2 = tc.writeAgain("second, longer");
-            [b, ~] = labclient.Outbox.read(r2.RunId);
-            tc.verifyEqual(string(b.record.outputs(1).replaces), "", "the earlier record is not in the outbox: no Replaces");
-            r = histdb.backfill(tc.Top);
-            tc.verifyEqual(r.queued, 1);
+            tc.verifyEqual(histdb.enqueue(r2.SidecarFile), "added");
+            before = labclient.Outbox.read(r2.RunId);
+            tc.verifyEqual(histdb.enqueue(r1.SidecarFile), "added");
+            tc.verifyEqual(histdb.enqueue(r2.SidecarFile), "unchanged", "the same bundle: one digest");
+            tc.verifyEqual(labclient.Outbox.read(r2.RunId), before);
             labclient.Sync.flush(Budget = 10);
             tc.verifyEqual(labclient.Outbox.stateOf(r1.RunId), "done");
             tc.verifyEqual(labclient.Outbox.stateOf(r2.RunId), "done");
+            rec2 = jsondecode(fileread(r2.SidecarFile));
+            tc.verifyEqual(tc.presentAt(), string(rec2.outputs.artifact_id));
         end
 
         function theTwoRecordsSentInOneFlushArriveInOrder(tc)
