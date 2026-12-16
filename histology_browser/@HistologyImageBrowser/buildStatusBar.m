@@ -4,7 +4,7 @@ function buildStatusBar(obj, parent)
 % predictable place instead of only in modal dialogs. Severity is carried by the
 % lamp, the text color, and a tint on the bar itself; the tooltip keeps the last
 % few messages so a status that scrolls past is still recoverable. At its
-% right end is the lab database's lamp (histdb.addLamp): the database's state,
+% right end is the lab database's lamp (histdb.lamp): the database's state,
 % what waits to be sent, and the Database window on a click; making it starts
 % the sending when the database is turned on here.
 
@@ -34,7 +34,7 @@ obj.StatusDetail.HorizontalAlignment = "right";
 obj.StatusDetail.FontColor = [0.45 0.45 0.45];
 obj.StatusDetail.Tooltip = "Time of the most recent status message.";
 
-if isempty(histdb.addLamp(grid, Row = 1, Column = 4, Parent = obj.Fig))
+if isempty(histdb.lamp(grid, Row = 1, Column = 4, Parent = obj.Fig))
     grid.ColumnWidth{4} = 0;   % no lamp could be made: the bar is as it was
 end
 

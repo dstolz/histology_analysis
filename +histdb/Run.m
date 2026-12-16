@@ -190,7 +190,8 @@ classdef Run < handle
                     histdb.start();   % a MATLAB that recorded something sends it: a script has no window to start the sender
                 end
             catch ME
-                histdb.Run.warn(ME);
+                % the record is on disk; only the database was not told (histdb.backfill tells it later)
+                warning("histdb:NotRecorded", "Lab database: the run was not recorded (%s).", ME.message);
             end
         end
 

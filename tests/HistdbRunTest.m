@@ -145,7 +145,7 @@ classdef HistdbRunTest < matlab.unittest.TestCase
             fig = uifigure(Visible = "off");
             tc.addTeardown(@() delete(fig));
             grid = uigridlayout(fig, [1 1]);
-            lamp = histdb.addLamp(grid);
+            lamp = histdb.lamp(grid);
             tc.verifyClass(lamp, "matlab.ui.control.Button");
             tc.verifySubstring(lamp.Tooltip, "cannot be used here");
         end

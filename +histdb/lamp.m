@@ -1,6 +1,6 @@
-function lamp = addLamp(grid, opts)
-%HISTDB.ADDLAMP The lab database's lamp in an app's status bar (or a note that the client cannot be used).
-%   lamp = histdb.addLamp(grid, Row = 1, Column = 4, Parent = fig)
+function h = lamp(grid, opts)
+%HISTDB.LAMP The lab database's lamp in an app's status bar (or a note that the client cannot be used).
+%   h = histdb.lamp(grid, Row = 1, Column = 4, Parent = fig)
 %
 % With the lab database client here (histdb.available), the client's own
 % lamp (labclient.Lamp): the database's state and what waits in the outbox,
@@ -19,19 +19,19 @@ end
 try
     [ok, why] = histdb.available();
     if ok
-        lamp = labclient.Lamp(grid, Row = opts.Row, Column = opts.Column, Parent = opts.Parent);
+        h = labclient.Lamp(grid, Row = opts.Row, Column = opts.Column, Parent = opts.Parent);
         return
     end
-    lamp = uibutton(grid, "Text", "Database: not available", "FontSize", 11, ...
+    h = uibutton(grid, "Text", "Database: not available", "FontSize", 11, ...
         "FontColor", [0.45 0.45 0.45], "Tag", "LabClientLamp", ...
         "Tooltip", "The lab database client cannot be used here: " + why + " " + ...
         "Analyses work the same without it; each run's provenance is kept beside its outputs.", ...
         "ButtonPushedFcn", @(~, ~) histdb.openWindow(Parent = opts.Parent));
-    lamp.Layout.Row = opts.Row;
-    lamp.Layout.Column = opts.Column;
+    h.Layout.Row = opts.Row;
+    h.Layout.Column = opts.Column;
 catch ME
     warning("histdb:Lamp", "No lab database lamp: %s", ME.message);
-    lamp = [];
+    h = [];
 end
 
 end

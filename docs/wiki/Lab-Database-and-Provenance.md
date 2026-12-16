@@ -49,47 +49,77 @@ A record holds:
   `artifact_id`: it is the same file, and the database registers a file's bytes once. When
   several earlier records name the bytes, the first one is used.
 
-## Sending records to the lab database
+## When it is sent
 
-The `histdb` package is the only code that talks to the database. It uses the client every lab
-toolbox on a computer shares, held here as the submodule `external/CarasLabDB-client`
-(`git clone --recurse-submodules`, or `git submodule update --init` in an existing clone). All
-toolboxes on a computer share one setup, one password and one sender; this program's records
-wait in its own outbox, named `histology_analysis`.
+Each run's record goes to this program's outbox on this computer, named `histology_analysis`,
+when the run ends. A timer of the client sends what waits, one record at a time, when the
+server answers. The timer starts when the histology browser or the ECM Browser opens, and when
+a run puts a record in the outbox, so a script with no window sends too (`histdb.start()`
+starts it by hand). Nothing is sent while `batch_detect_brain_surface` runs.
 
-- **Loading the client.** `histdb.available()` loads it from the submodule and says whether it
-  can be used; `[ok, why] = histdb.available()` gives the reason when not: the submodule is not
-  checked out, MATLAB is older than R2024b (the client also needs Database Toolbox), or another
-  program in the same MATLAB already loaded an older client. Programs used together in one
-  MATLAB should have their submodules on the same client commit.
-- **Turning it on.** Set up the database in the shared Database window, where you enter the
-  server, your login and the storage roots. Open it from the lamp at the right of the status
-  bar of the histology browser or the ECM Browser, from **Help ▸ Lab Database...** (histology
-  browser) or **Data ▸ Lab Database...** (ECM Browser), or with `histdb.openWindow()`. From
-  then on, each run's record also goes to the outbox.
-- **Sending.** A timer of the client sends what waits, one record at a time, when the server
-  answers. It starts when one of the two windows opens, and when a run puts a record in the
-  outbox, so a script with no window sends too (`histdb.start()` starts it by hand). Nothing
-  is sent while `batch_detect_brain_surface` runs. The lamp shows the state and how many
-  records wait or need you.
-- **Runs made before that.** Records kept while the database was off, or before the client
-  could be used, are still on disk. `histdb.backfill("D:/GM6001_HISTOLOGY")` puts every one
-  the outbox doesn't hold yet into it. Running it twice is harmless, from this computer or
-  another: the database writes a record once.
-- **Whose runs.** A record made with the client is recorded for the login it was made under.
-  Queued from another login, it waits in the outbox until that person sends it, or you choose
-  **Send as me** in the Database window. A record made without the client names only the
-  Windows user. `histdb.backfill` queues yours and leaves out other users' (it says how many);
-  `histdb.backfill(folder, Others = true)` queues those too, as your work.
+Work done while the database was off is recorded afterwards from the records on disk:
+`histdb.backfill("D:/GM6001_HISTOLOGY")` puts every record the outbox doesn't hold yet into it.
+Running it twice is harmless, from this computer or another: the database writes a record once.
+
+## Turning it on
+
+Set up the database in the Database window, where you enter the server, your login and the
+storage roots. Every lab program on the computer shares that setup, one password and one
+sender. Open the window from the lamp at the right end of the status bar of the histology
+browser or the ECM Browser, from **Help ▸ Lab Database...** in either, or with
+`histdb.openWindow()`. From then on, each run's record also goes to the outbox. The lamp shows
+the state and how many records wait or need you.
+
+The histology browser has no Ctrl+Shift+D for the Database window, the key the lab's other
+programs use: there it hides and shows the data column.
+
+## Records that need you
+
+A held record waits in the outbox, and the lamp says "need you", until a person acts on it in
+the Database window. Nothing is lost meanwhile.
+
 - **Storage roots.** A file is registered in the database by its path below a storage root
-  (the lab NAS). A record whose files are under no root mapped on this computer waits in the
-  outbox until you map the root in the Database window.
+  (the lab NAS). A record whose files are under no root mapped on this computer is held until
+  you map the root.
+- **Whose runs.** A record made with the client is recorded for the login it was made under.
+  Queued from another login, it is held until that person sends it, or you choose
+  **Send as me**. A record made without the client names only the Windows user.
+  `histdb.backfill` queues yours and leaves out other users' (it says how many);
+  `histdb.backfill(folder, Others = true)` queues those too, as your work.
+- **A subject the database does not know** holds its record until it is assigned.
 
-## Testing
+## Working without the client
+
+The client is the submodule `external/CarasLabDB-client` (`git clone --recurse-submodules`,
+or `git submodule update --init` in an existing clone). It needs MATLAB R2024b or later with
+Database Toolbox. Without it the lamp's place holds a grey button, **Database: not
+available**, whose tooltip and click say why, and **Help ▸ Lab Database...** says the same.
+The analyses work the same, and each run still keeps its provenance record beside its outputs;
+`histdb.backfill` sends those once the client works.
+
+## For developers
+
+The `histdb` package is the only code that talks to the database; its name there is
+`histology_analysis`. The client's `INTEGRATING.md`, "One shape for every program", says how
+the door, the lamp, the menu entry and the records are to look in every lab program.
+
+- `histdb.available()` loads the client from the submodule and says whether it can be used;
+  `[ok, why] = histdb.available()` gives the reason when not: the submodule is not checked
+  out, MATLAB is older than R2024b, or another program in the same MATLAB already loaded an
+  older client. Programs used together in one MATLAB should have their submodules on the same
+  client commit.
+- `histdb.start(Parent=)`, `histdb.suspend()`, `histdb.lamp(grid, Row=, Column=, Parent=)`
+  and `histdb.openWindow(Parent=)` are the sender, the pause for a batch, the lamp and the
+  Database window. `histdb.Run` makes a run's record, `histdb.enqueue` puts a record file in
+  the outbox and `histdb.backfill` the ones left on disk. `histdb.isolate()` is for tests.
+  None of them raises an error.
+
+### Testing
 
 `tools\Run-Tests.ps1` runs the test suites in a MATLAB on a hidden desktop, so test windows
 never come over yours. Add `-Visible` to watch a run. It exits with 0 when everything passes
-and 1 when something fails.
+and 1 when something fails. The run holds `histdb.isolate()`, so no test reads this computer's
+database settings, puts a record in your outbox or starts your sender.
 
 ```powershell
 tools\Run-Tests.ps1                         # every suite
