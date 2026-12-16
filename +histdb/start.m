@@ -6,13 +6,13 @@ function tf = start(opts)
 % The sender is a timer of the client (labclient.Sync.start): it sends what
 % waits in the outbox, a record at a time, and never while sending is
 % suspended (histdb.suspend). It is started once per MATLAB; calling this
-% again does nothing more. The lamp (histdb.addLamp) and the Database window
+% again does nothing more. The lamp (histdb.lamp) and the Database window
 % start it too; histdb.Run calls this when a run's record went to the outbox,
 % so a script with no window still sends what it recorded.
 %
 % TF is false, and nothing happens, without the client. Never an error.
 %
-% See also HISTDB.ADDLAMP, HISTDB.SUSPEND, LABCLIENT.SYNC.
+% See also HISTDB.LAMP, HISTDB.SUSPEND, LABCLIENT.SYNC.
 
 arguments
     opts.Parent = []

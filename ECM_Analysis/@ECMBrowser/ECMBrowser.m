@@ -988,10 +988,10 @@ classdef ECMBrowser < handle
             obj.StatusLabel.Layout.Row = 1;
             obj.StatusLabel.Layout.Column = 1;
 
-            % The lab database's lamp (histdb.addLamp): its state, what
+            % The lab database's lamp (histdb.lamp): its state, what
             % waits to be sent, the Database window on a click. Making it
             % starts the sending when the database is turned on here.
-            if isempty(histdb.addLamp(frame, Row = 1, Column = 2, Parent = obj.Fig))
+            if isempty(histdb.lamp(frame, Row = 1, Column = 2, Parent = obj.Fig))
                 frame.ColumnWidth{2} = 0;
             end
 
@@ -2571,6 +2571,20 @@ classdef ECMBrowser < handle
             obj.buildDataMenu();
             obj.buildDataTipsMenu();
             obj.buildExportOptionsMenu();
+            obj.buildHelpMenu();
+
+        end
+
+        function buildHelpMenu(obj)
+            %BUILDHELPMENU The lab database's window, where every lab program keeps it.
+            % The Database window is the lab database client's own (server,
+            % login, storage roots, what waits to be sent); without the
+            % client the entry says why. The browser has no File menu, so
+            % the entry is in Help.
+
+            m = uimenu(obj.Fig, Text = "Help");
+            uimenu(m, Text = "Lab Database...", Tag = "LabDatabaseMenu", ...
+                MenuSelectedFcn = @(~,~) histdb.openWindow(Parent = obj.Fig));
 
         end
 
@@ -2794,11 +2808,6 @@ classdef ECMBrowser < handle
                 MenuSelectedFcn = @(~,~) obj.saveData(Layout = "long"));
             uimenu(saveAs, Text = "The section table...", ...
                 MenuSelectedFcn = @(~,~) obj.saveData(Layout = "sections"));
-
-            % The lab database client's own window (server, login, storage
-            % roots, what waits to be sent); without the client it says why.
-            uimenu(m, Text = "Lab Database...", Tag = "LabDatabaseMenu", Separator = "on", ...
-                MenuSelectedFcn = @(~,~) histdb.openWindow(Parent = obj.Fig));
 
         end
 

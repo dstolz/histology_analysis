@@ -7,7 +7,7 @@ function openWindow(opts)
 % mapped on this computer, and the outbox. Without it, a message saying how to
 % why there is none; the analyses work the same either way.
 %
-% See also HISTDB.ADDLAMP, LABCLIENT.PANEL.
+% See also HISTDB.LAMP, LABCLIENT.PANEL.
 
 arguments
     opts.Parent = []

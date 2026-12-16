@@ -22,6 +22,9 @@ Before changing anything about it, read `external/CarasLabDB-client/INTEGRATING.
   pull request there; then move the submodule.
 - Run `python external/CarasLabDB-client/tools/check_integration.py .` before
   you finish.
+- The door, the lamp, the menu entry, the wording and the records follow
+  "One shape for every program" in `INTEGRATING.md`, so every lab program
+  looks and reads alike.
 
 How it is built here:
 
@@ -33,7 +36,10 @@ How it is built here:
   outbox, and `histdb.backfill` queues records that were written while the client was off.
 - Both `addpath_nogit.m` files keep the submodule out of the path; do not `genpath` the repository
   without that exclusion.
-- The sender starts with the lamp (`histdb.addLamp`, in the status bar of both apps) and when a
+- The lamp (`histdb.lamp`) is at the right end of the status bar of both apps, and
+  **Help ▸ Lab Database...** opens the Database window in both. The histology browser has no
+  Ctrl+Shift+D for it: that key is its data-column toggle.
+- The sender starts with the lamp and when a
   run's record goes to the outbox (`histdb.start`). An output with the bytes an earlier record
   names for that file takes that record's `artifact_id`; `earlierOutput` returns the earliest
   record of the bytes, the one whose artifact the database holds.
