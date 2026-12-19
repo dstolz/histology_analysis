@@ -32,14 +32,9 @@ if imagePath == ""
     return
 end
 
-channel = obj.ChannelDropDown.Value;
-
-if isequal(channel, "merge")
-    [img, imageSize, reason] = build_merged_image(obj, imagePath);
-else
-    [raw, imageSize, reason] = obj.loadDisplayImage(imagePath, channel);
-    img = stretch_to_display(obj, raw);
-end
+% Read and stretched by TILEPIXELS, which REFRESHTILEIMAGES also restretches a
+% tile from when only the contrast moves, so the two cannot draw it differently.
+[img, imageSize, reason] = obj.tilePixels(imagePath);
 
 if isempty(img)
     show_placeholder(obj, ax, row, tileColor, isActive, read_failure_text(imagePath, reason));
@@ -60,6 +55,10 @@ end
 % the pointer, which got in the way of reading the section and of dragging an
 % ROI across it. Zoom, pan and restore view still work on the axes.
 hImage.PickableParts = "none";
+
+% How REFRESHTILEIMAGES finds the picture to restretch, among whatever else
+% ends up on the axes.
+hImage.Tag = "tilePicture";
 
 % IMAGE and IMAGESC both go through NEWPLOT, which resets the axes to its
 % defaults, and UserData is one of the properties reset. Stamping only before
@@ -167,143 +166,6 @@ text(ax, 0.02, 0.02, missing, ...
     Color = [0.95 0.95 0.95], ...
     BackgroundColor = [0.35 0.15 0.15], ...
     Margin = 2);
-
-end
-
-function [img, imageSize, reason] = build_merged_image(obj, imagePath)
-%BUILD_MERGED_IMAGE Combine the first channels into one RGB composite.
-
-img = [];
-imageSize = [0 0];
-reason = "";
-
-nPages = 1;
-
-try
-    [~, ~, ext] = fileparts(imagePath);
-
-    if ismember(lower(string(ext)), [".tif", ".tiff"])
-        nPages = numel(imfinfo(imagePath));
-    end
-catch
-    nPages = 1;
-end
-
-% Green then magenta matches the usual two-marker fluorescence convention and
-% stays readable for the most common forms of color vision deficiency.
-channelColors = [0 1 0; 1 0 1; 0 1 1; 1 1 0];
-nPages = min(nPages, size(channelColors, 1));
-
-for iPage = 1:nPages
-    [raw, thisSize, pageReason] = obj.loadDisplayImage(imagePath, iPage);
-
-    if isempty(raw)
-        if reason == ""
-            reason = pageReason;
-        end
-
-        continue
-    end
-
-    if ndims(raw) == 3
-        img = stretch_to_display(obj, raw);
-        imageSize = thisSize;
-        return
-    end
-
-    scaled = stretch_to_display(obj, raw);
-
-    if isempty(img)
-        img = zeros([size(scaled, 1), size(scaled, 2), 3]);
-        imageSize = thisSize;
-    end
-
-    for iColor = 1:3
-        img(:, :, iColor) = img(:, :, iColor) + scaled * channelColors(iPage, iColor);
-    end
-end
-
-img = min(max(img, 0), 1);
-
-end
-
-function img = stretch_to_display(obj, raw)
-%STRETCH_TO_DISPLAY Rescale using the requested display percentiles.
-
-img = [];
-
-if isempty(raw)
-    return
-end
-
-% An RGB composite was already contrast-adjusted when it was written, so it
-% is only converted to the [0 1] range rather than restretched.
-if ndims(raw) == 3 && size(raw, 3) == 3
-    img = rgb_to_unit_range(raw);
-    return
-end
-
-img = double(raw);
-
-lowPct = min(obj.LowPercentileField.Value, obj.HighPercentileField.Value);
-highPct = max(obj.LowPercentileField.Value, obj.HighPercentileField.Value);
-
-limits = percentile_limits(img, lowPct, highPct);
-
-if limits(2) <= limits(1)
-    img = zeros(size(img));
-    return
-end
-
-img = (img - limits(1)) / (limits(2) - limits(1));
-img = min(max(img, 0), 1);
-
-end
-
-function rgb = rgb_to_unit_range(raw)
-%RGB_TO_UNIT_RANGE Convert an RGB image to double in [0 1].
-
-if isinteger(raw)
-    rgb = double(raw) / double(intmax(class(raw)));
-else
-    rgb = double(raw);
-
-    peak = max(rgb(:));
-
-    if peak > 1
-        rgb = rgb / peak;
-    end
-end
-
-rgb = min(max(rgb, 0), 1);
-
-end
-
-function limits = percentile_limits(img, lowPct, highPct)
-%PERCENTILE_LIMITS Compute display limits without needing extra toolboxes.
-
-values = img(isfinite(img));
-
-if isempty(values)
-    limits = [0 1];
-    return
-end
-
-% Sorting every pixel of every tile on each redraw is the dominant cost here,
-% and a subsample estimates display percentiles closely enough.
-maxSamples = 200000;
-
-if numel(values) > maxSamples
-    values = values(1:ceil(numel(values) / maxSamples):end);
-end
-
-values = sort(values(:));
-n = numel(values);
-
-lowIdx = min(max(round(lowPct / 100 * n), 1), n);
-highIdx = min(max(round(highPct / 100 * n), 1), n);
-
-limits = [values(lowIdx), values(highIdx)];
 
 end
 

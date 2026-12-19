@@ -51,6 +51,9 @@ switch action
     case "editRoiNames"
         obj.onEditRoiNames();
 
+    case "adjustContrast"
+        obj.onAdjustContrast();
+
     case "toggleEditRoi"
         % The state button carries the mode, so it is flipped first and the
         % callback then reads it exactly as it would after a click.

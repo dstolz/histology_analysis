@@ -45,6 +45,11 @@ choice(obj, obj.TileContextMenu, obj.ChannelDropDown, "Channel");
 choice(obj, obj.TileContextMenu, obj.ColormapDropDown, "Colormap");
 choice(obj, obj.TileContextMenu, obj.BackgroundDropDown, "Background");
 
+% The window shows the histogram of the marked tile, so the item marks the tile
+% that was right-clicked first -- the same thing a left-click on it does.
+item(obj, obj.TileContextMenu, "Adjust Contrast...", "adjustContrast", ...
+    @() adjust_clicked_contrast(obj));
+
 % -- Overlays -------------------------------------------------------------
 toggle(obj, obj.TileContextMenu, obj.ShowRoiCheck, "Line ROI", "toggleRoiOverlay", ...
     Separator = true);
@@ -295,6 +300,21 @@ if ~target_clicked_tile(obj)
 end
 
 obj.runShortcut("openFolder");
+
+end
+
+function adjust_clicked_contrast(obj)
+%ADJUST_CLICKED_CONTRAST Open the Adjust Contrast window on the tile under the
+% pointer.
+% Except while an ROI is being edited. Moving the mark then means leaving that
+% edit, with a prompt about saving it, and looking at a histogram is no reason
+% to ask; the window opens on the edited tile instead.
+
+if obj.RoiEditStem == ""
+    target_clicked_tile(obj);
+end
+
+obj.runShortcut("adjustContrast");
 
 end
 

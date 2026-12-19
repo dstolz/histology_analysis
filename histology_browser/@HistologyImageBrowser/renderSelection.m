@@ -13,6 +13,7 @@ function renderSelection(obj)
 % the key describing what is on screen. Nothing below changes a setting the key
 % is built from, so the two moments are the same state.
 obj.RenderKey = obj.displayRenderKey();
+obj.RenderTilesKey = obj.tileRenderKey();
 
 obj.applyViewLayout();
 
@@ -25,6 +26,7 @@ rows = obj.selectedRows();
 if isempty(rows) || height(rows) == 0
     cla(obj.ProfileAxes);
     obj.setStatus("No section selected.");
+    obj.syncContrastDialog();
     return
 end
 
@@ -68,6 +70,10 @@ end
 obj.renderProfilePlot();
 
 report_status(obj, nSelected, nDrawn, rows(1:nDrawn, :));
+
+% The Adjust Contrast window shows the histogram of a tile on screen, and the
+% tiles on screen have just been replaced.
+obj.syncContrastDialog();
 
 end
 

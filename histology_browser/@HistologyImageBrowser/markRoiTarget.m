@@ -42,4 +42,8 @@ for iTile = 1:numel(tiles)
     HistologyImageBrowser.markTile(ax, HistologyImageBrowser.tileStem(ax) == target);
 end
 
+% The Adjust Contrast window draws the histogram of the marked tile, so clicking
+% another tile is also how its histogram is chosen.
+obj.syncContrastDialog();
+
 end

@@ -38,7 +38,7 @@ function build_image_row(obj, row)
 % Everything here rebuilds the tiles when it changes, which is what sets it
 % apart from the overlay switches on the row below.
 
-row.ColumnWidth = {100, "fit", 110, "fit", 85, "fit", 50, 50, "fit", 100, "fit", 45, "1x"};
+row.ColumnWidth = {100, "fit", 110, "fit", 85, "fit", 56, 56, "fit", 100, "fit", 45, "1x"};
 
 % First in the row and unlabelled, because the heading beside it already says
 % what it chooses.
@@ -69,21 +69,36 @@ place(obj.ColormapDropDown, 1, 5);
 obj.ColormapDropDown.Tooltip = "Colormap for single channel images. " + ...
     "The choice is remembered for the stain on screen and comes back with it.";
 
-place(uilabel(row, Text = "Contrast %"), 1, 6);
+% The button stands where the fields' label used to, because the row has no
+% width to spare for both, and it reads as their heading anyway: the two
+% numbers after it are the contrast, and the button is where the rest of the
+% contrast is. The fields carry their own percent signs in its place.
+obj.ContrastButton = uibutton(row, "push", ...
+    Text = "Contrast...", ...
+    ButtonPushedFcn = @(~,~) obj.onAdjustContrast());
+place(obj.ContrastButton, 1, 6);
 
+% UPDATECONTRASTCONTROLS writes the button's tooltip, which says how the tiles
+% are stretched now, and greys these two while a fixed range is in force. A
+% typed percentile goes through SETCONTRAST like every other contrast change,
+% so it is remembered for the stain on screen as well as drawn.
 obj.LowPercentileField = uieditfield(row, "numeric", ...
-    Value = 0.5, ...
+    Value = HistologyImageBrowser.DefaultContrastPercentiles(1), ...
     Limits = [0 100], ...
-    ValueChangedFcn = @(~,~) obj.onDisplayOptionChanged());
+    ValueDisplayFormat = "%g%%", ...
+    ValueChangedFcn = @(~,~) take_percentiles(obj));
 place(obj.LowPercentileField, 1, 7);
-obj.LowPercentileField.Tooltip = "Lower display percentile.";
+obj.LowPercentileField.Tooltip = "Percentile drawn as black. " + ...
+    "Not in use while Contrast... holds a fixed range.";
 
 obj.HighPercentileField = uieditfield(row, "numeric", ...
-    Value = 99.7, ...
+    Value = HistologyImageBrowser.DefaultContrastPercentiles(2), ...
     Limits = [0 100], ...
-    ValueChangedFcn = @(~,~) obj.onDisplayOptionChanged());
+    ValueDisplayFormat = "%g%%", ...
+    ValueChangedFcn = @(~,~) take_percentiles(obj));
 place(obj.HighPercentileField, 1, 8);
-obj.HighPercentileField.Tooltip = "Upper display percentile.";
+obj.HighPercentileField.Tooltip = "Percentile drawn as white. " + ...
+    "Not in use while Contrast... holds a fixed range.";
 
 % A section on a dark ground reads very differently from the same section on a
 % white one, so the backdrop the tiles sit on is a display choice like the
@@ -432,6 +447,14 @@ row.RowHeight = {"fit"};
 row.Padding = [0 0 0 0];
 row.ColumnSpacing = 6;
 place(row, index, 2);
+
+end
+
+function take_percentiles(obj)
+%TAKE_PERCENTILES Take both percentile fields as one contrast change.
+% Read as a pair, because the Display menu writes both before it runs this once.
+
+obj.setContrast(Percentiles = [obj.LowPercentileField.Value, obj.HighPercentileField.Value]);
 
 end
 

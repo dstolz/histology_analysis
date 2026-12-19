@@ -82,6 +82,7 @@ classdef HistologyImageBrowser < handle
         VariantDropDown matlab.ui.control.DropDown
         ChannelDropDown matlab.ui.control.DropDown
         ColormapDropDown matlab.ui.control.DropDown
+        ContrastButton matlab.ui.control.Button
         LowPercentileField matlab.ui.control.NumericEditField
         HighPercentileField matlab.ui.control.NumericEditField
         MaxTilesField matlab.ui.control.NumericEditField
@@ -233,6 +234,60 @@ classdef HistologyImageBrowser < handle
         % the UI is built, so an untouched app looks exactly as it always did.
         ImageBackground double = [0.96 0.96 0.96]
 
+        % How a page's intensities become the tile's black and white, beyond
+        % the two percentile fields the Display panel has always had, which
+        % still hold the percentiles. SETCONTRAST is the one writer, and the
+        % Adjust Contrast window is where they are set; CONTRASTSETTINGS
+        % gathers all of them into the struct the stretch itself reads.
+        %
+        %   ContrastMode:   "percentile", each page's own percentiles, or
+        %                   "fixed", ContrastRanges in every tile.
+        %   ContrastRanges: The fixed ranges, one [black white] in image units
+        %                   for each channel, in a struct whose field names are
+        %                   the channels' keys (CHANNELKEYS): ch1, ch2 ... for
+        %                   the pages of a multi-channel file, rgb for an RGB
+        %                   composite kept in balance, and red, green and blue
+        %                   for one stretched color by color. A channel without
+        %                   a range of its own is drawn by its percentiles.
+        %   ContrastScope:  "each" tile on its own, or "all" pooled, so a dim
+        %                   section stays dim beside a bright one.
+        %   ContrastRgb:    "linked" keeps an RGB composite's color balance by
+        %                   giving its colors one pair of points; "separate"
+        %                   stretches each color on its own.
+        %   DisplayGamma:   out = in .^ gamma after the stretch; 1 is linear.
+        %
+        % The ranges are kept per channel because the channels of a section
+        % are different stains of unrelated brightness, and because a page
+        % of a 16-bit stack and an 8-bit composite are not even in the same
+        % units: one range for all of them would leave one channel black or
+        % another white.
+        ContrastMode string = "percentile"
+        ContrastRanges struct = struct()
+        ContrastScope string = "each"
+        ContrastRgb string = "linked"
+        DisplayGamma double = 1
+
+        % Contrast last set for each stain, kept as parallel lists the way the
+        % colormaps are: the stain, and the settings as ENCODECONTRAST writes
+        % them. Selecting sections of one stain brings back the contrast it
+        % was last shown with, because a range that suits one antibody rarely
+        % suits another, and setting it again at every switch is the chore
+        % this saves.
+        ContrastStains string = strings(0, 1)
+        ContrastStainSettings string = strings(0, 1)
+
+        % Points pooled over the drawn tiles for the "all" scope, one pair per
+        % page, and what they were pooled under. PAGECONTRASTLIMITS fills them
+        % in and compares the key, so nothing has to remember to clear them.
+        SharedContrastLimits = []
+        SharedContrastKey string = ""
+
+        % The Adjust Contrast window while it is open, and the handles in it.
+        % ContrastUi also holds what its histogram was last drawn from, so a
+        % slider drag redraws the lines without recounting the pixels.
+        ContrastWindow = []
+        ContrastUi struct = struct()
+
         % True while the lookup and catalog column, or the display controls
         % above the tiles, are collapsed. The two hide independently, because
         % one sitting wants the filters out of the way and another wants the
@@ -247,6 +302,12 @@ classdef HistologyImageBrowser < handle
         % display control shares that one callback and none of them says which
         % one moved.
         RenderKey string = ""
+
+        % The part of RENDERKEY that decides which tiles there are and what is
+        % read into them: everything but the contrast. When it still matches,
+        % a change of the key was a change of contrast alone, and the tiles
+        % can be restretched where they stand.
+        RenderTilesKey string = ""
 
         % Axes the last right-click landed on, so a context menu item can act
         % on the tile under the pointer rather than on the first selected row.
@@ -400,6 +461,32 @@ classdef HistologyImageBrowser < handle
         ProfileDistanceLabels = ["distance along line (\mum)", ...
             "distance from line start (\mum)", "distance along line (% of length)", ...
             "depth from brain surface (\mum)"]
+
+        % Colors the merge gives the first four channels, in page order. Green
+        % then magenta is the usual two-marker fluorescence pairing and stays
+        % readable under the commonest color vision deficiencies. The Adjust
+        % Contrast window draws each channel's histogram in the same color.
+        MergeColors = [0 1 0; 1 0 1; 0 1 1; 1 1 0]
+
+        % The contrast choices the Adjust Contrast window offers, and their
+        % stored codes, written as parallel arrays like the others here.
+        ContrastModeNames = ["Auto (percentiles)", "Fixed range"]
+        ContrastModeCodes = ["percentile", "fixed"]
+        ContrastScopeNames = ["Each tile", "All tiles together"]
+        ContrastScopeCodes = ["each", "all"]
+        ContrastRgbNames = ["Keep color balance", "Stretch each color"]
+        ContrastRgbCodes = ["linked", "separate"]
+
+        % The percentiles the Display panel opens with, which Reset in the
+        % Adjust Contrast window goes back to, and the gamma it allows.
+        DefaultContrastPercentiles = [0.5 99.7]
+        GammaLimits = [0.1 10]
+
+        % Shortest wait between two restretches while a slider in the Adjust
+        % Contrast window is being dragged, in seconds. The slider reports far
+        % more often than a grid of tiles can be restretched; the moves in
+        % between are dropped, and the release always lands.
+        LiveContrastInterval = 0.08
 
         % Background presets for the image panel, and their stored codes.
         % Light gray is the shade a uipanel uses by default, so an untouched
@@ -627,6 +714,18 @@ classdef HistologyImageBrowser < handle
         updateProfileControls(obj)      % Enable the profile options that apply now.
 
         [img, imageSize, reason] = loadDisplayImage(obj, imagePath, page)  % Load and cache one image.
+
+        [img, imageSize, reason] = tilePixels(obj, imagePath)  % One tile's pixels, stretched.
+
+        limits = pageContrastLimits(obj, page, raw, settings)  % Black and white for one page.
+
+        refreshTileImages(obj)          % Restretch every tile in place.
+
+        setContrast(obj, options)       % Change the contrast settings and redraw.
+
+        onAdjustContrast(obj)           % Open the Adjust Contrast window.
+
+        syncContrastDialog(obj, options)  % Make that window agree with the settings.
 
         P = readProfile(obj, row, key)  % Read one ROI's profile for a catalog row.
 
@@ -1090,20 +1189,27 @@ classdef HistologyImageBrowser < handle
             %
             % RENDERSELECTION tears the tiled layout down and builds it again,
             % which rereads every image and restretches every pixel. A new
-            % variant, channel, colormap, contrast, tile cap, or background is
-            % worth that; switching the sampling band on is not, because the
-            % pictures and the axes are unchanged and only the overlay
-            % graphics differ.
+            % variant, channel, colormap, tile cap, or background is worth
+            % that. A new contrast or gamma is not: the same images go in the
+            % same tiles, only stretched differently, so REFRESHTILEIMAGES
+            % gives the pictures new pixels where they stand. And switching
+            % the sampling band on changes no pixel at all, so only the
+            % overlay graphics are redrawn.
             %
             % Which one happened is worked out by comparing the settings that
             % decide the pixels against the ones the tiles were last drawn
             % from, rather than by giving each control a callback of its own.
             % Every route into this function -- the Display panel, the Display
-            % menu, the context menus, and the keyboard shortcuts -- would have
-            % had to be taught the split, and the state comparison cannot be
-            % bypassed by a caller that forgets.
+            % menu, the context menus, the keyboard shortcuts, and the Adjust
+            % Contrast window -- would have had to be taught the split, and
+            % the state comparison cannot be bypassed by a caller that forgets.
+            %
+            % The overlays are redrawn after a restretch as well. One call can
+            % carry a contrast change and an overlay change together, and the
+            % restretch on its own would leave the overlay as it was.
 
             obj.savePreferences();
+            obj.updateContrastControls();
             obj.syncDisplayMenu();
 
             if obj.displayRenderKey() == obj.RenderKey
@@ -1111,11 +1217,48 @@ classdef HistologyImageBrowser < handle
                 return
             end
 
+            if obj.tileRenderKey() == obj.RenderTilesKey
+                obj.refreshTileImages();
+                obj.refreshOverlays();
+                obj.syncContrastDialog();
+                return
+            end
+
             obj.renderSelection();
         end
 
         function key = displayRenderKey(obj)
-            % Summarize everything the drawn pixels depend on as one string.
+            % Summarize everything the drawn pixels depend on as one string:
+            % which tiles there are and what is read into them, then how
+            % those pixels are stretched. Split in two because the second half
+            % alone can change without the tiles having to be rebuilt.
+            key = obj.tileRenderKey() + "|" + obj.contrastRenderKey();
+        end
+
+        function key = contrastRenderKey(obj)
+            % Summarize how the drawn pixels are stretched as one string.
+            % Numbers are written to ten significant figures rather than
+            % through STRING, which keeps five: two black points dragged a
+            % fraction apart would otherwise compare equal, and the release of
+            % a slider would leave the tiles at the last frame of the drag.
+            S = obj.contrastSettings();
+
+            % The ranges in key order, so two structs holding the same
+            % ranges give the same key whichever order they were set in.
+            keys = sort(string(fieldnames(S.Ranges)))';
+            ranges = "none";
+
+            for iKey = 1:numel(keys)
+                ranges(iKey) = keys(iKey) + "=" + sprintf("%.10g,", S.Ranges.(keys(iKey)));
+            end
+
+            key = join([S.Mode, sprintf("%.10g,", S.Percentiles), ...
+                join(ranges, ";"), S.Scope, S.Rgb, ...
+                sprintf("%.10g", S.Gamma)], "|");
+        end
+
+        function key = tileRenderKey(obj)
+            % Summarize which tiles there are and what is read into them.
             %
             % The selection is part of it because the tiles are drawn from it,
             % and the tile cap is part of it because it decides how many of
@@ -1136,8 +1279,6 @@ classdef HistologyImageBrowser < handle
                 obj.VariantDropDown.Value, ...
                 obj.ChannelDropDown.Value, ...
                 obj.ColormapDropDown.Value, ...
-                obj.LowPercentileField.Value, ...
-                obj.HighPercentileField.Value, ...
                 obj.MaxTilesField.Value, ...
                 obj.ImageBackground};
 
@@ -1183,6 +1324,274 @@ classdef HistologyImageBrowser < handle
             % Take a new colormap and tie it to the stain now on screen.
             obj.rememberStainColormap();
             obj.onDisplayOptionChanged();
+        end
+
+        function S = contrastSettings(obj)
+            % Everything that decides how a page is stretched, as the one
+            % struct CONTRASTLIMITS, APPLYCONTRAST and the Adjust Contrast
+            % window read.
+            %
+            % The percentiles are read off the Display panel, which is where
+            % they have always been kept, and fall back to the defaults the
+            % panel opens with while it is still being built.
+
+            percentiles = HistologyImageBrowser.DefaultContrastPercentiles;
+
+            if ~isempty(obj.LowPercentileField) && isvalid(obj.LowPercentileField) ...
+                    && ~isempty(obj.HighPercentileField) && isvalid(obj.HighPercentileField)
+                percentiles = sort([obj.LowPercentileField.Value, obj.HighPercentileField.Value]);
+            end
+
+            S = struct( ...
+                Mode = obj.ContrastMode, ...
+                Percentiles = percentiles, ...
+                Ranges = obj.ContrastRanges, ...
+                Scope = obj.ContrastScope, ...
+                Rgb = obj.ContrastRgb, ...
+                Gamma = obj.DisplayGamma);
+        end
+
+        function useContrastSettings(obj, S)
+            % Put a whole set of contrast settings in force, without drawing.
+            % The settings go into the properties and the two percentiles into
+            % the Display panel's fields, where they are kept. For settings
+            % DECODECONTRAST has already checked, and for a caller that redraws
+            % afterwards: restoring a stain's contrast just before the tiles
+            % are drawn for it, or the saved contrast before anything is.
+
+            obj.ContrastMode = S.Mode;
+            obj.ContrastRanges = S.Ranges;
+            obj.ContrastScope = S.Scope;
+            obj.ContrastRgb = S.Rgb;
+            obj.DisplayGamma = S.Gamma;
+
+            if ~isempty(obj.LowPercentileField) && isvalid(obj.LowPercentileField) ...
+                    && ~isempty(obj.HighPercentileField) && isvalid(obj.HighPercentileField)
+                obj.LowPercentileField.Value = S.Percentiles(1);
+                obj.HighPercentileField.Value = S.Percentiles(2);
+            end
+
+            obj.updateContrastControls();
+        end
+
+        function text = describeContrast(obj)
+            % Say in a few words how the tiles are stretched, for the status
+            % bar and for the tooltip of the Contrast button.
+
+            S = obj.contrastSettings();
+            keys = string(fieldnames(S.Ranges))';
+
+            if S.Mode == "fixed" && isscalar(keys)
+                text = sprintf("fixed range %g to %g", S.Ranges.(keys));
+            elseif S.Mode == "fixed" && ~isempty(keys)
+                ranges = strings(1, numel(keys));
+
+                for iKey = 1:numel(keys)
+                    ranges(iKey) = HistologyImageBrowser.channelKeyName(keys(iKey)) ...
+                        + sprintf(" %g to %g", S.Ranges.(keys(iKey)));
+                end
+
+                text = "fixed ranges, " + join(ranges, ", ");
+            else
+                text = sprintf("auto, %g to %g percentile", S.Percentiles);
+
+                if S.Scope == "all"
+                    text = text + " over all tiles together";
+                else
+                    text = text + " of each tile";
+                end
+
+                if S.Rgb == "separate"
+                    text = text + ", RGB colors stretched separately";
+                end
+            end
+
+            if S.Gamma ~= 1
+                text = text + sprintf(", gamma %.2f", S.Gamma);
+            end
+        end
+
+        function updateContrastControls(obj)
+            % Grey the percentile fields while a fixed range is in force.
+            % They still hold the percentiles, ready for a return to Auto, but
+            % a field that could be typed into while changing nothing would be
+            % the one place on the panel that lied about the picture. The
+            % Display menu's percentile item follows them, through the Enable
+            % state SYNCDISPLAYMENU mirrors.
+
+            if isempty(obj.LowPercentileField) || ~isvalid(obj.LowPercentileField)
+                return
+            end
+
+            state = matlab.lang.OnOffSwitchState(obj.ContrastMode ~= "fixed");
+            obj.LowPercentileField.Enable = state;
+            obj.HighPercentileField.Enable = state;
+
+            if isempty(obj.ContrastButton) || ~isvalid(obj.ContrastButton)
+                return
+            end
+
+            obj.ContrastButton.Tooltip = "Black and white points, gamma, and how " + ...
+                "composites are stretched, in a window that stays on top. Now: " + ...
+                obj.describeContrast() + "." + obj.shortcutHint("adjustContrast");
+        end
+
+        function pages = displayPages(obj, imagePath)
+            % Pages of one file a tile draws: the channel chosen, or for the
+            % merge every page up to the four MERGECOLORS has colors for.
+            % TILEPIXELS draws them, and the pooled contrast and the Adjust
+            % Contrast window's histogram measure them, so all three take the
+            % same pages from the same file.
+
+            channel = obj.ChannelDropDown.Value;
+
+            if ~isequal(channel, "merge")
+                pages = double(channel);
+                return
+            end
+
+            nPages = 1;
+
+            try
+                [~, ~, ext] = fileparts(imagePath);
+
+                if ismember(lower(string(ext)), [".tif", ".tiff"])
+                    nPages = numel(imfinfo(imagePath));
+                end
+            catch
+                nPages = 1;
+            end
+
+            pages = 1:min(nPages, size(HistologyImageBrowser.MergeColors, 1));
+        end
+
+        function channels = tileChannels(obj, imagePath, settings)
+            % The channels one tile is drawn from, each with the key its
+            % fixed range is kept under: the page chosen, or every page of the
+            % merge, and for an RGB page its three colors when they are
+            % stretched separately, or the page as one when they are kept in
+            % balance. The Adjust Contrast window draws a histogram for each
+            % and lets each be given a range of its own; SETCONTRAST takes
+            % them as "all channels".
+            %
+            % Returns a struct array with fields Key (CHANNELKEYS), Name (as
+            % the Channel dropdown names it), Color (to draw its histogram
+            % in), Page, and Plane: the color of an RGB page, or 0 for the
+            % whole page.
+
+            arguments
+                obj
+                imagePath (1,1) string
+                settings (1,1) struct = obj.contrastSettings()
+            end
+
+            channels = struct(Key = {}, Name = {}, Color = {}, Page = {}, Plane = {});
+
+            if imagePath == ""
+                return
+            end
+
+            merged = isequal(obj.ChannelDropDown.Value, "merge");
+            gray = [0.30 0.30 0.30];
+            colors = [0.85 0.10 0.10; 0.10 0.60 0.10; 0.10 0.25 0.90];
+            names = ["Red", "Green", "Blue"];
+
+            for page = obj.displayPages(imagePath)
+                raw = obj.loadDisplayImage(imagePath, page);
+
+                if isempty(raw)
+                    continue
+                end
+
+                nPlanes = size(raw, 3);
+                keys = HistologyImageBrowser.channelKeys(page, nPlanes, settings.Rgb);
+
+                if nPlanes == 3 && settings.Rgb == "separate"
+                    for iPlane = 1:3
+                        channels(end + 1) = struct(Key = keys(iPlane), Name = names(iPlane), ...
+                            Color = colors(iPlane, :), Page = page, Plane = iPlane); %#ok<AGROW>
+                    end
+                elseif nPlanes == 3
+                    channels(end + 1) = struct(Key = keys, Name = "RGB, colors together", ...
+                        Color = gray, Page = page, Plane = 0); %#ok<AGROW>
+                elseif merged
+                    % Darkened from the merge's own colors, which are drawn on
+                    % black in the tiles and would wash out on a white plot.
+                    channels(end + 1) = struct(Key = keys, Name = obj.channelLabel(page), ...
+                        Color = 0.75 * HistologyImageBrowser.MergeColors(page, :), ...
+                        Page = page, Plane = 0); %#ok<AGROW>
+                else
+                    channels(end + 1) = struct(Key = keys, Name = obj.channelLabel(page), ...
+                        Color = gray, Page = page, Plane = 0); %#ok<AGROW>
+                end
+
+                % TILEPIXELS draws an RGB page as it is and stops there: a
+                % file that is already in color has nothing left to merge.
+                if nPlanes == 3
+                    break
+                end
+            end
+        end
+
+        function channels = markedChannels(obj, settings)
+            % TILECHANNELS of the marked tile, the one the ROI controls and
+            % the Adjust Contrast window's histogram are on, or none.
+
+            arguments
+                obj
+                settings (1,1) struct = obj.contrastSettings()
+            end
+
+            imagePath = "";
+            row = obj.rowForStem(obj.activeRoiStem());
+
+            if height(row) == 1
+                imagePath = obj.resolveImagePath(row);
+            end
+
+            channels = obj.tileChannels(imagePath, settings);
+        end
+
+        function label = channelLabel(obj, page)
+            % What the Channel dropdown calls one page, which names the
+            % channel after its stain when the stain label splits into one
+            % name per page: "Ch 2 (PV)" rather than "Channel 2".
+
+            label = sprintf("Channel %d", page);
+
+            items = string(obj.ChannelDropDown.Items);
+            data = obj.ChannelDropDown.ItemsData;
+
+            if ~iscell(data)
+                return
+            end
+
+            for iItem = 1:min(numel(data), numel(items))
+                if isequal(data{iItem}, page)
+                    label = items(iItem);
+                    return
+                end
+            end
+        end
+
+        function closeContrastWindow(obj)
+            % Close the Adjust Contrast window, and let go of what it held.
+            % Also what the window's own close button and the browser's
+            % closing both come to, so the window never outlives the browser
+            % it adjusts.
+
+            ui = obj.ContrastUi;
+
+            if isfield(ui, "Listener") && ~isempty(ui.Listener) && isvalid(ui.Listener)
+                delete(ui.Listener);
+            end
+
+            if ~isempty(obj.ContrastWindow) && isvalid(obj.ContrastWindow)
+                delete(obj.ContrastWindow);
+            end
+
+            obj.ContrastWindow = [];
+            obj.ContrastUi = struct();
         end
 
         function onImageBackgroundChanged(obj)
@@ -1518,6 +1927,77 @@ classdef HistologyImageBrowser < handle
             % Set behind the dropdown's back, so nothing else will tell the
             % menu that the checked colormap moved.
             obj.syncDisplayMenu();
+        end
+
+        function rememberStainContrast(obj)
+            % Tie the contrast now in force to the stain it is showing.
+            % The same rule as the colormap: only a selection of one stain
+            % settles whose contrast it is, so a mixed one records nothing
+            % rather than overwriting what was set for each of its stains.
+
+            stains = obj.selectedStains();
+
+            if numel(stains) ~= 1
+                return
+            end
+
+            text = HistologyImageBrowser.encodeContrast(obj.contrastSettings());
+            index = find(obj.ContrastStains == stains, 1);
+
+            if isempty(index)
+                obj.ContrastStains(end + 1, 1) = stains;
+                obj.ContrastStainSettings(end + 1, 1) = text;
+                return
+            end
+
+            obj.ContrastStainSettings(index) = text;
+        end
+
+        function applyStainContrast(obj)
+            % Bring back the contrast this stain was last shown with.
+            % A stain with none remembered keeps the contrast on screen, and a
+            % mixed selection is left alone, as the colormap is. Nothing is
+            % drawn here; the caller draws the tiles once, after.
+
+            stains = obj.selectedStains();
+
+            if numel(stains) ~= 1
+                return
+            end
+
+            index = find(obj.ContrastStains == stains, 1);
+
+            if isempty(index)
+                return
+            end
+
+            S = HistologyImageBrowser.decodeContrast(obj.ContrastStainSettings(index), ...
+                obj.contrastSettings());
+            obj.useContrastSettings(S);
+
+            % Set behind the panel's back, as the colormap is, so the menu's
+            % percentile item has to be told.
+            obj.syncDisplayMenu();
+        end
+
+        function text = contrastStainNote(obj)
+            % Say whose contrast this is, for the foot of the Adjust Contrast
+            % window, so a setting that comes back on its own when a stain is
+            % selected is never a surprise.
+
+            stains = obj.selectedStains();
+            rows = obj.selectedRows();
+
+            if isscalar(stains)
+                text = "Remembered for " + stains + " and brought back when it is selected.";
+            elseif isempty(rows) || height(rows) == 0
+                text = "Contrast is remembered for each stain.";
+            elseif isempty(stains)
+                text = "Not remembered for a stain: these sections have none.";
+            else
+                text = sprintf("Not remembered for a stain: these sections are of %d stains.", ...
+                    numel(stains));
+            end
         end
 
         function onLayoutOptionChanged(obj)
@@ -2336,6 +2816,95 @@ classdef HistologyImageBrowser < handle
         idx = catalogSortOrder(display, heading, direction)     % Order one column sort gives.
 
         N = normalizeProfiles(profiles, options)  % Rescale profiles for plotting.
+
+        limits = contrastLimits(raw, settings, page)  % Black and white points for one page.
+
+        img = applyContrast(raw, limits, gamma)   % Stretch a page through them.
+
+        [S, ok] = decodeContrast(value, fallback)  % Contrast settings from their saved form.
+
+        function tf = isContrastRange(range)
+            % True for a black and white point that enclose something: two
+            % finite numbers, the white above the black.
+            tf = isnumeric(range) && numel(range) == 2 && all(isfinite(range)) ...
+                && range(2) > range(1);
+        end
+
+        function keys = channelKeys(page, nPlanes, rgb)
+            % Names the fixed ranges of one page are kept under, one per row
+            % CONTRASTLIMITS gives it: "ch" and the page number for a page of
+            % one channel; "rgb" for an RGB page whose colors are kept in
+            % balance; "red", "green" and "blue" for one whose colors are
+            % stretched separately. An RGB page is not named by its page
+            % number, because a composite and the first page of the stack it
+            % was made from are different pictures in different units.
+
+            if nPlanes == 3 && rgb == "separate"
+                keys = ["red", "green", "blue"];
+            elseif nPlanes == 3
+                keys = "rgb";
+            else
+                keys = "ch" + page;
+            end
+        end
+
+        function tf = isChannelKey(key)
+            % True for a name CHANNELKEYS can give, and so for a field a
+            % saved range may be kept under.
+            tf = (isstring(key) || ischar(key)) && isscalar(string(key)) ...
+                && ~isempty(regexp(string(key), "^(ch[1-9]\d*|rgb|red|green|blue)$", "once"));
+        end
+
+        function name = channelKeyName(key)
+            % A channel key in words, for the status bar: "channel 2", "RGB".
+            name = string(key);
+
+            if startsWith(name, "ch")
+                name = "channel " + extractAfter(name, "ch");
+            elseif name == "rgb"
+                name = "RGB";
+            end
+        end
+
+        function limits = fixedLimits(settings, page, nPlanes)
+            % The fixed range of each channel of one page, one row per
+            % channel as CONTRASTLIMITS gives them, and NaN for a channel
+            % that has none or when the percentiles are in force. The rows
+            % that come back NaN are the ones the percentiles still decide.
+
+            keys = HistologyImageBrowser.channelKeys(page, nPlanes, settings.Rgb);
+            limits = NaN(numel(keys), 2);
+
+            if settings.Mode ~= "fixed"
+                return
+            end
+
+            for iKey = 1:numel(keys)
+                if ~isfield(settings.Ranges, keys(iKey))
+                    continue
+                end
+
+                range = settings.Ranges.(keys(iKey));
+
+                if HistologyImageBrowser.isContrastRange(range)
+                    limits(iKey, :) = double(range(:)');
+                end
+            end
+        end
+
+        function text = encodeContrast(S)
+            % Contrast settings as one line of JSON, the form they are saved
+            % in, for the session and for each stain. Text rather than the
+            % struct itself, so what the preferences hold stays a plain value
+            % and a bug report can print it; DECODECONTRAST reads it back.
+            text = string(jsonencode(struct( ...
+                Mode = S.Mode, ...
+                Percentiles = S.Percentiles, ...
+                Ranges = S.Ranges, ...
+                Scope = S.Scope, ...
+                Rgb = S.Rgb, ...
+                Gamma = S.Gamma)));
+        end
 
         function stem = tileStem(ax)
             % Section a tile was drawn for, or "" for an axes that is not one.

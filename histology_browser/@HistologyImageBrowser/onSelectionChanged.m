@@ -61,8 +61,10 @@ obj.updateRoiEditControls();
 
 % The colormap that reads well for one stain rarely reads well for another,
 % so the section now selected comes back in the map its stain was last shown
-% in. Set before the redraw, so the tiles are drawn once.
+% in, and with the contrast it was last shown with. Set before the redraw, so
+% the tiles are drawn once.
 obj.applyStainColormap();
+obj.applyStainContrast();
 
 obj.renderSelection();
 

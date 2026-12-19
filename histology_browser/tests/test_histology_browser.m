@@ -62,6 +62,7 @@ nFailed = nFailed + run_case("ImageJ ROI decoder", @check_roi_decoder);
 nFailed = nFailed + run_case("ImageJ ROI encoder", @check_roi_encoder);
 nFailed = nFailed + run_case("line profile measurement", @check_profile_measurement);
 nFailed = nFailed + run_case("profile normalization", @check_profile_normalization);
+nFailed = nFailed + run_case("contrast and gamma arithmetic", @check_contrast_math);
 nFailed = nFailed + run_case("brain surface detection", @check_surface_detection);
 nFailed = nFailed + run_case("image background level", @check_image_background);
 nFailed = nFailed + run_case("brain surface sidecar", @check_surface_mark_files);
@@ -101,6 +102,8 @@ else
         @() check_incremental_redraw(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("plot context menus", ...
         @() check_plot_context_menus(rootPath, options.metadataCSV));
+    nFailed = nFailed + run_case("contrast on composites, and the Adjust Contrast window", ...
+        @() check_contrast_window(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("sections table sorting and columns", ...
         @() check_catalog_table(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("load without the published tracker", ...
@@ -3106,6 +3109,690 @@ assert(isvalid(app.ImageLayout), "Changing the colormap left the view with no ti
 check_editor_survives_toggle(app);
 check_roi_edit_keeps_images(app);
 check_active_tile_is_marked(app);
+
+end
+
+function check_contrast_math()
+%CHECK_CONTRAST_MATH The stretch behind every tile, on arrays whose answers are
+% known: percentiles and a fixed range put black and white where they say, a
+% fixed range belongs to one channel, gamma bends the middle and leaves the
+% ends alone, an RGB composite keeps its color balance unless it is asked to
+% stretch each color, and the saved form of the settings comes back checked.
+
+auto = struct(Mode = "percentile", Percentiles = [0 100], Ranges = struct(), ...
+    Scope = "each", Rgb = "linked", Gamma = 1);
+
+ramp = 0:100;
+
+L = HistologyImageBrowser.contrastLimits(ramp, auto);
+assert(isequal(L, [0 100]), "The extremes of 0..100 came back as %s", mat2str(L));
+
+img = HistologyImageBrowser.applyContrast(ramp, L, 1);
+assert(max(abs(img - ramp / 100)) < 1e-12, "A full range stretch was not linear");
+
+% Below 1, gamma lifts the middle and leaves black and white alone.
+lifted = HistologyImageBrowser.applyContrast(ramp, L, 0.5);
+assert(abs(lifted(51) - sqrt(0.5)) < 1e-12, ...
+    "Gamma 0.5 put the midpoint at %g rather than %g", lifted(51), sqrt(0.5));
+assert(lifted(1) == 0 && lifted(end) == 1, "Gamma moved black or white");
+
+% A fixed range is taken as given for its own channel, and clips outside it.
+fixed = auto;
+fixed.Mode = "fixed";
+fixed.Ranges = struct(ch1 = [20 80]);
+
+L = HistologyImageBrowser.contrastLimits(ramp, fixed, 1);
+assert(isequal(L, [20 80]), "A fixed range came back as %s", mat2str(L));
+
+img = HistologyImageBrowser.applyContrast(ramp, L, 1);
+assert(img(1) == 0 && img(21) == 0 && img(51) == 0.5 && img(81) == 1 && img(end) == 1, ...
+    "A fixed range of 20 to 80 did not map 0, 20, 50, 80 and 100 to 0, 0, 0.5, 1 and 1");
+
+% Another channel has none of its own, so the percentiles still draw it.
+assert(isequal(HistologyImageBrowser.contrastLimits(ramp, fixed, 2), [0 100]), ...
+    "A range set for channel 1 was used for channel 2");
+
+% Fixed with no range to use falls back to the percentiles rather than
+% drawing every tile black.
+fixed.Ranges = struct();
+assert(isequal(HistologyImageBrowser.contrastLimits(ramp, fixed), [0 100]), ...
+    "Fixed mode with no range did not fall back to the percentiles");
+
+% A composite's range is never taken for a page of one channel: the two are
+% not in the same units.
+fixed.Ranges = struct(rgb = [0 50]);
+assert(isequal(HistologyImageBrowser.contrastLimits(ramp, fixed, 1), [0 100]), ...
+    "A composite's range was used for a page of one channel");
+
+% A page with nothing to stretch comes out black rather than NaN.
+flat = 7 * ones(4);
+img = HistologyImageBrowser.applyContrast(flat, ...
+    HistologyImageBrowser.contrastLimits(flat, auto), 1);
+assert(all(img(:) == 0), "A flat page did not come out black");
+
+% A composite whose red runs the ramp, green half of it, and blue nothing.
+rgb = cat(3, ramp, ramp / 2, zeros(size(ramp)));
+
+L = HistologyImageBrowser.contrastLimits(rgb, auto);
+assert(isequal(size(L), [1 2]), "A composite kept in balance got more than one pair of points");
+
+img = HistologyImageBrowser.applyContrast(rgb, L, 1);
+assert(max(abs(img(:, :, 2) - img(:, :, 1) / 2)) < 1e-12, ...
+    "Keeping the balance changed the ratio of green to red");
+
+% Measured on the brightest color of each pixel. Pooling the three planes
+% would count blue's empty one, and put the median well below red's.
+half = auto;
+half.Percentiles = [0 50];
+L = HistologyImageBrowser.contrastLimits(rgb, half);
+assert(L(2) == 50, "The balanced white point was not taken from the brightest color: %g", L(2));
+
+separate = auto;
+separate.Rgb = "separate";
+
+L = HistologyImageBrowser.contrastLimits(rgb, separate);
+assert(isequal(size(L), [3 2]), "Each color of a composite did not get points of its own");
+
+img = HistologyImageBrowser.applyContrast(rgb, L, 1);
+assert(max(img(:, :, 2)) == 1, "Stretching each color left green short of white");
+assert(all(img(:, :, 3) == 0, "all"), "An empty color came out other than black");
+
+% Under a fixed range, a composite in balance has one range, kept as "rgb",
+% and one stretched color by color has one per color; a color with none of
+% its own is measured as before.
+fixedRgb = auto;
+fixedRgb.Mode = "fixed";
+fixedRgb.Ranges = struct(rgb = [0 50], green = [0 25]);
+
+assert(isequal(HistologyImageBrowser.contrastLimits(rgb, fixedRgb), [0 50]), ...
+    "A composite in balance did not take its one fixed range");
+
+fixedRgb.Rgb = "separate";
+L = HistologyImageBrowser.contrastLimits(rgb, fixedRgb);
+
+assert(isequal(L, [0 100; 0 25; 0 0]), ...
+    "Each color did not take its own fixed range, or its percentiles without one: %s", mat2str(L));
+
+% The names the ranges are kept under.
+assert(HistologyImageBrowser.channelKeys(2, 1, "linked") == "ch2" ...
+    && HistologyImageBrowser.channelKeys(1, 3, "linked") == "rgb" ...
+    && isequal(HistologyImageBrowser.channelKeys(1, 3, "separate"), ["red", "green", "blue"]), ...
+    "A page's channels were not named as expected");
+
+% The saved form comes back as it went.
+S = fixedRgb;
+S.Percentiles = [1 99];
+S.Scope = "all";
+S.Gamma = 0.7;
+
+[back, ok] = HistologyImageBrowser.decodeContrast(HistologyImageBrowser.encodeContrast(S), auto);
+
+assert(ok && isequaln(back, S), "Contrast settings did not survive their saved form");
+
+% Each bad value is dropped on its own, for the fallback's.
+bad = "{""Mode"":""sideways"",""Percentiles"":[5,500]," + ...
+    """Ranges"":{""ch1"":[5,5],""rgb"":[10,200],""bogus"":[1,2]}," + ...
+    """Scope"":""all"",""Rgb"":""separate"",""Gamma"":1000}";
+[back, ok] = HistologyImageBrowser.decodeContrast(bad, auto);
+
+assert(ok && back.Mode == "percentile" && isequal(back.Percentiles, [0 100]) ...
+    && back.Gamma == 1, "A bad saved contrast setting was taken");
+assert(isequal(fieldnames(back.Ranges), {'rgb'}) && isequal(back.Ranges.rgb, [10 200]), ...
+    "The saved ranges were not checked one by one");
+assert(back.Scope == "all" && back.Rgb == "separate", ...
+    "A bad saved contrast setting took the good ones with it");
+
+% Fixed with nothing to be fixed to is not fixed.
+back = HistologyImageBrowser.decodeContrast("{""Mode"":""fixed"",""Ranges"":{""ch1"":[9,3]}}", auto);
+assert(back.Mode == "percentile", "A fixed mode with no usable range was kept");
+
+% And what cannot be read at all leaves the fallback alone.
+for unreadable = ["", "{not json", "[1,2]"]
+    [back, ok] = HistologyImageBrowser.decodeContrast(unreadable, auto);
+    assert(~ok && isequal(back, auto), "Unreadable saved contrast ""%s"" was taken", unreadable);
+end
+
+end
+
+function check_contrast_window(rootPath, metadataCSV)
+%CHECK_CONTRAST_WINDOW Contrast reaches a composite, restretches the tiles in
+% place, and the Adjust Contrast window drives it.
+% The composite is the case that used to fail: an RGB file was drawn exactly as
+% it was written, so neither percentile on the Display panel changed a pixel of
+% it. Every change here is also checked to leave the tiled layout and the
+% pictures in it standing, because a contrast change now restretches in place
+% rather than rebuilding the grid, which is what lets the window's sliders
+% preview while they are dragged.
+
+app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
+closeApp = onCleanup(@() close_if_open(app.Fig));
+
+% From the defaults rather than whatever the person running this left set. The
+% suite puts the saved preferences back when it finishes.
+reset_contrast(app);
+
+app.onResetFilters();
+composites = find(app.View.CompositePath ~= "");
+
+assert(numel(composites) >= 2, "The dataset has fewer than two composites to check");
+
+app.VariantDropDown.Value = "composite";
+app.MaxTilesField.Value = 12;
+app.CatalogTable.Selection = composites(1:2)';
+app.onSelectionChanged();
+
+pictures = tile_pictures(app);
+
+assert(numel(pictures) == 2, "Expected two composite tiles, found %d", numel(pictures));
+assert(all(arrayfun(@(p) size(p.CData, 3) == 3, pictures)), "A composite was not drawn in color");
+
+layout = app.ImageLayout;
+before = {pictures.CData};
+
+% The fault itself: narrowing the percentiles did nothing to a composite.
+app.LowPercentileField.Value = 30;
+app.HighPercentileField.Value = 70;
+app.onDisplayOptionChanged();
+
+check_restretched_in_place(app, layout, pictures, "Narrowing the percentiles");
+assert(~isequal(before, {pictures.CData}), "Narrowing the percentiles changed nothing on a composite");
+
+% A fixed range of the file's own 0 to 255 draws it exactly as it was written.
+% Set for all channels of the marked tile, which for a composite kept in
+% balance is the one: its colors together.
+app.setContrast(Mode = "fixed", Range = [0 255]);
+check_restretched_in_place(app, layout, pictures, "A fixed range");
+
+assert(isequal(app.ContrastRanges, struct(rgb = [0 255])), ...
+    "A composite's fixed range was not kept as its colors' together");
+
+row = app.rowForStem(HistologyImageBrowser.tileStem(ancestor(pictures(1), "axes")));
+written = double(imread(row.CompositePath)) / 255;
+
+assert(max(abs(pictures(1).CData - written), [], "all") < 1e-12, ...
+    "A fixed range of 0 to 255 did not draw the composite as it was written");
+
+% The percentiles choose nothing under a fixed range, and say so.
+assert(app.LowPercentileField.Enable == "off" && app.HighPercentileField.Enable == "off", ...
+    "The percentile fields stayed live under a fixed range");
+assert(display_menu_item(app, "Contrast Percentiles").Enable == "off", ...
+    "The Display menu still offered the percentiles under a fixed range");
+
+% Gamma below 1 lifts the picture and leaves black and white where they were.
+linear = pictures(1).CData;
+app.setContrast(Gamma = 0.5);
+lifted = pictures(1).CData;
+
+assert(mean(lifted, "all") > mean(linear, "all"), "Gamma 0.5 did not brighten the composite");
+assert(all(lifted(linear == 0) == 0) && all(lifted(linear == 1) == 1), ...
+    "Gamma moved black or white");
+
+check_contrast_scope(app);
+check_contrast_dialog(app);
+check_contrast_prefs(app);
+check_contrast_channels(app);
+check_contrast_per_stain(app);
+
+% The window goes when the browser does, rather than staying on top of
+% everything with nothing behind it.
+app.runShortcut("adjustContrast");
+win = app.ContrastWindow;
+close(app.Fig);
+
+assert(~isvalid(win), "The Adjust Contrast window outlived the browser");
+
+end
+
+function check_contrast_scope(app)
+%CHECK_CONTRAST_SCOPE Pooled over every tile, a dimmer section stays dimmer.
+% The mid plane is written at 0.7 of the projection, and a section without one
+% falls back to its projection, so asking for the mid plane of one of each puts
+% a dim tile beside a bright one. Measured on its own, each tile is stretched
+% to the full range and the two come out about as bright as each other; pooled,
+% they share one stretch and the dim one keeps its 0.7.
+
+reset_contrast(app);
+app.onResetFilters();
+
+dim = find(app.View.MidPath ~= "", 1);
+bright = find(app.View.MidPath == "" & app.View.ProjPath ~= "" ...
+    & app.View.NProfiles > 0, 1);
+
+assert(~isempty(dim) && ~isempty(bright), "The dataset lacks a mid plane to set beside a projection");
+
+app.VariantDropDown.Value = "mid";
+app.CatalogTable.Selection = sort([dim bright]);
+app.onSelectionChanged();
+app.ChannelDropDown.Value = 1;
+app.onDisplayOptionChanged();
+
+pictures = tile_pictures(app);
+dimPicture = picture_for(pictures, app.View.Stem(dim));
+brightPicture = picture_for(pictures, app.View.Stem(bright));
+
+each = mean(dimPicture.CData, "all") / mean(brightPicture.CData, "all");
+
+app.setContrast(Scope = "all");
+pooled = mean(dimPicture.CData, "all") / mean(brightPicture.CData, "all");
+
+assert(each > 0.85, "Measured on its own, the dim tile was not stretched up (%.2f of the bright one)", each);
+assert(pooled < 0.8, "Pooled over both tiles, the dim one did not stay dimmer (%.2f of the bright one)", pooled);
+
+% A figure opened from the view is stretched by the same pooled points.
+fig = app.onOpenInFigure();
+closeFigure = onCleanup(@() close_if_open(fig)); %#ok<NASGU>  Closes it on the way out.
+
+copies = findall(fig, Type = "image", Tag = "tilePicture");
+copy = picture_for(copies, app.View.Stem(dim));
+
+assert(isequal(copy.CData, dimPicture.CData), ...
+    "Open in Figure drew the dim tile differently from the browser");
+
+end
+
+function check_contrast_dialog(app)
+%CHECK_CONTRAST_DIALOG The Adjust Contrast window opens on top, follows the
+% settings, and changes them through its own controls.
+
+assert(any(arrayfun(@(b) b.Action == "adjustContrast" && b.Key == "c" ...
+    && isequal(b.Modifier, ["control", "shift"]), HistologyImageBrowser.keyBindings())), ...
+    "Ctrl+Shift+C is not bound to the Adjust Contrast window");
+
+app.onFigureKeyPress(struct(Key = "c", Modifier = {{"control", "shift"}}));
+win = app.ContrastWindow;
+
+assert(~isempty(win) && isvalid(win), "Ctrl+Shift+C opened no window");
+assert(win.WindowStyle == "alwaysontop", "The Adjust Contrast window does not stay on top");
+
+% Asked for again, the one window comes forward rather than a second opening.
+app.runShortcut("adjustContrast");
+assert(isequal(app.ContrastWindow, win), "Asking again replaced the window");
+assert(isscalar(findall(groot, Type = "figure", Tag = "HistologyContrastWindow")), ...
+    "Asking again opened a second window");
+
+% Reachable from the menu and from the tile, not only from the key.
+assert(~isempty(findobj(app.DisplayMenu, "-regexp", "Text", "^Adjust Contrast")), ...
+    "The Display menu has no Adjust Contrast item");
+context_menu_item(app.TileContextMenu, "Adjust Contrast");
+
+ui = app.ContrastUi;
+assert(~isempty(findobj(ui.Axes, Type = "area")), "The window drew no histogram");
+
+% A percentile typed into the Display panel shows up in the window.
+app.LowPercentileField.Value = 5;
+app.onDisplayOptionChanged();
+assert(ui.LowField.Value == 5, "The window did not follow a percentile set on the panel");
+
+% Gamma typed into the window reaches the settings, and its slider follows.
+ui.GammaField.Value = 2;
+ui.GammaField.ValueChangedFcn(ui.GammaField, []);
+
+assert(app.DisplayGamma == 2, "Gamma typed into the window was not taken");
+assert(abs(ui.GammaSlider.Value - 1) < 1e-9, "The gamma slider did not follow the field");
+
+% Dragging a level previews on the tiles without saving anything; the release
+% is what fixes the range. The first move from Auto fixes the range at the
+% picture as it stands, with only the dragged point moved. These tiles are one
+% channel each, so the window has that one channel to set.
+group = char(HistologyImageBrowser.PrefGroup);
+savedContrast = getpref(group, "Contrast");
+key = app.ContrastUi.Channel;
+
+assert(key == "ch1" && ui.ChannelDropDown.Enable == "off", ...
+    "One channel on screen was offered as %s, with a choice", key);
+
+shown = app.ContrastUi.ShownRange;
+newWhite = mean(shown);
+picture = tile_pictures(app);
+picture = picture(1);
+preview = picture.CData;
+
+pause(2 * HistologyImageBrowser.LiveContrastInterval);
+ui.WhiteSlider.ValueChangingFcn(ui.WhiteSlider, struct(Value = newWhite));
+
+assert(app.ContrastMode == "fixed", "Dragging White did not switch to a fixed range");
+assert(~isequal(preview, picture.CData), "Dragging White did not preview on the tiles");
+assert(isequal(getpref(group, "Contrast"), savedContrast), "A drag saved its range before the release");
+
+ui.WhiteSlider.Value = newWhite;
+ui.WhiteSlider.ValueChangedFcn(ui.WhiteSlider, []);
+
+range = app.ContrastRanges.(key);
+
+assert(abs(range(1) - shown(1)) < 1e-9 && abs(range(2) - newWhite) < 1e-9, ...
+    "Moving White put the range at %s rather than %s", mat2str(range), ...
+    mat2str([shown(1) newWhite]));
+assert(getpref(group, "Contrast") == HistologyImageBrowser.encodeContrast(app.contrastSettings()), ...
+    "The released range was not saved");
+assert(ui.ModeDropDown.Value == "fixed" && ui.LowField.Enable == "off", ...
+    "The window did not show the fixed range it had just set");
+
+% Auto goes back to the percentiles and keeps the range for later.
+ui.AutoButton.ButtonPushedFcn(ui.AutoButton, []);
+assert(app.ContrastMode == "percentile", "Auto did not go back to the percentiles");
+assert(isfield(app.ContrastRanges, key), "Auto threw the fixed range away");
+
+% The histogram follows the marked tile.
+stems = app.drawnStems();
+app.setRoiTarget(stems(2));
+label = findobj(app.tileAxes(stems(2)), Tag = "tileTitle");
+assert(contains(ui.Header.Text, string(label.UserData)), ...
+    "The histogram did not move to the tile that was clicked: %s", ui.Header.Text);
+
+% Reset puts everything back as the browser opens.
+ui.ResetButton.ButtonPushedFcn(ui.ResetButton, []);
+assert(app.ContrastMode == "percentile" && isempty(fieldnames(app.ContrastRanges)) ...
+    && app.DisplayGamma == 1 && app.ContrastScope == "each" && app.ContrastRgb == "linked" ...
+    && isequal([app.LowPercentileField.Value, app.HighPercentileField.Value], ...
+        HistologyImageBrowser.DefaultContrastPercentiles), ...
+    "Reset did not go back to the defaults");
+
+% Its own Close button closes it and leaves the settings alone.
+ui.CloseButton.ButtonPushedFcn(ui.CloseButton, []);
+assert(~isvalid(win) && isempty(app.ContrastWindow), "Close left the window open");
+
+end
+
+function check_contrast_prefs(app)
+%CHECK_CONTRAST_PREFS The contrast outlives the session, and a stale saved value
+% is dropped on its own without taking the others with it.
+
+app.setContrast(Mode = "fixed", Range = [100 3000], Scope = "all", Rgb = "separate", Gamma = 0.7);
+ranges = app.ContrastRanges;
+
+assert(~isempty(fieldnames(ranges)), "A fixed range set for all channels set none");
+
+reset_contrast_properties(app);
+app.loadPreferences();
+
+assert(app.ContrastMode == "fixed" && isequal(app.ContrastRanges, ranges) ...
+    && app.ContrastScope == "all" && app.ContrastRgb == "separate" ...
+    && abs(app.DisplayGamma - 0.7) < 1e-12, "The contrast did not survive preferences");
+
+% One bad value costs that value alone.
+group = char(HistologyImageBrowser.PrefGroup);
+setpref(group, "Contrast", "{""Mode"":""sideways"",""Ranges"":{""ch1"":[5,5],""ch9"":[1,2]," + ...
+    """bogus"":[1,2]},""Scope"":""all"",""Rgb"":""separate"",""Gamma"":1000}");
+
+reset_contrast_properties(app);
+app.loadPreferences();
+
+assert(app.ContrastMode == "percentile" && isequal(fieldnames(app.ContrastRanges), {'ch9'}) ...
+    && app.DisplayGamma == 1, "A stale contrast preference was taken");
+assert(app.ContrastScope == "all" && app.ContrastRgb == "separate", ...
+    "A stale contrast preference took the good ones with it");
+
+% And one that cannot be read at all changes nothing.
+setpref(group, "Contrast", "{not json");
+
+reset_contrast_properties(app);
+app.loadPreferences();
+
+assert(app.ContrastMode == "percentile" && isempty(fieldnames(app.ContrastRanges)) ...
+    && app.ContrastScope == "each" && app.DisplayGamma == 1, ...
+    "An unreadable contrast preference changed the contrast");
+
+reset_contrast(app);
+
+end
+
+function check_contrast_channels(app)
+%CHECK_CONTRAST_CHANNELS Each channel keeps a fixed range of its own.
+% A merge's channels are different stains of unrelated brightness, so moving
+% one channel's range has to leave the other exactly as it was, and the range
+% has to follow the channel when it is shown on its own. A composite's colors
+% get a range each in the same way once they are stretched separately.
+
+reset_contrast(app);
+app.onResetFilters();
+
+row = find(app.View.Stain == "WFA-PV" & app.View.ProjPath ~= "" & app.View.NProfiles > 0, 1);
+assert(~isempty(row), "The dataset has no two-channel projection to merge");
+
+app.VariantDropDown.Value = "proj";
+app.CatalogTable.Selection = row;
+app.onSelectionChanged();
+app.ChannelDropDown.Value = "merge";
+app.onDisplayOptionChanged();
+
+picture = tile_pictures(app);
+assert(isscalar(picture) && size(picture.CData, 3) == 3, "The merge was not drawn as one color tile");
+before = picture.CData;
+
+app.runShortcut("adjustContrast");
+ui = app.ContrastUi;
+
+% The window offers each channel, and all of them, and starts on the first.
+assert(isequal(string(ui.ChannelDropDown.ItemsData), ["all", "ch1", "ch2"]), ...
+    "The window offered %s for a two-channel merge", strjoin(string(ui.ChannelDropDown.ItemsData), ", "));
+assert(ui.ChannelDropDown.Value == "ch1", "The window did not start on the first channel");
+assert(numel(findobj(ui.Axes, Type = "area")) == 2, "The merge did not get a histogram per channel");
+
+% Choose the second channel and bring its white down.
+ui.ChannelDropDown.Value = "ch2";
+ui.ChannelDropDown.ValueChangedFcn(ui.ChannelDropDown, []);
+
+shown = app.ContrastUi.ShownRange;
+newWhite = shown(1) + 0.5 * diff(shown);
+
+ui.WhiteField.Value = newWhite;
+ui.WhiteField.ValueChangedFcn(ui.WhiteField, []);
+
+assert(app.ContrastMode == "fixed" && max(abs(app.ContrastRanges.ch2 - [shown(1) newWhite])) < 1e-9, ...
+    "White did not set the second channel's range");
+assert(isfield(app.ContrastRanges, "ch1"), "The first channel was not fixed where it stood");
+
+% The merge draws channel 1 in green and channel 2 in magenta, so green is
+% channel 1 alone and red is channel 2 alone.
+after = picture.CData;
+
+assert(isvalid(picture), "Setting one channel's range rebuilt the tile");
+assert(max(abs(after(:, :, 2) - before(:, :, 2)), [], "all") < 1e-12, ...
+    "Setting the second channel's range moved the first");
+assert(mean(after(:, :, 1), "all") > mean(before(:, :, 1), "all"), ...
+    "Lowering the second channel's white did not brighten it");
+assert(contains(app.describeContrast(), "channel 1") && contains(app.describeContrast(), "channel 2"), ...
+    "The status did not name both channels' ranges: %s", app.describeContrast());
+
+% Shown on its own, the second channel is drawn by its own range too, and the
+% window has only that one channel to offer.
+app.ChannelDropDown.Value = 2;
+app.onDisplayOptionChanged();
+
+picture = tile_pictures(app);
+raw = app.loadDisplayImage(app.resolveImagePath(app.View(row, :)), 2);
+expected = HistologyImageBrowser.applyContrast(raw, app.ContrastRanges.ch2, app.DisplayGamma);
+
+assert(max(abs(picture.CData - expected), [], "all") < 1e-12, ...
+    "Channel 2 on its own was not drawn by its own range");
+assert(isequal(string(ui.ChannelDropDown.ItemsData), "ch2") && ui.ChannelDropDown.Enable == "off", ...
+    "One channel on screen was offered with a choice");
+
+% All channels gives every channel the one range.
+app.ChannelDropDown.Value = "merge";
+app.onDisplayOptionChanged();
+
+ui.ChannelDropDown.Value = "all";
+ui.ChannelDropDown.ValueChangedFcn(ui.ChannelDropDown, []);
+ui.BlackField.Value = 0;
+ui.BlackField.ValueChangedFcn(ui.BlackField, []);
+
+assert(isequal(app.ContrastRanges.ch1, app.ContrastRanges.ch2) && app.ContrastRanges.ch1(1) == 0, ...
+    "All channels did not give the channels one range");
+
+% A composite kept in balance has one range for its colors. Stretched color by
+% color under a fixed range, each color starts from that range -- the same
+% picture -- and can then be moved on its own.
+composite = find(app.View.CompositePath ~= "", 1);
+
+app.VariantDropDown.Value = "composite";
+app.CatalogTable.Selection = composite;
+app.onSelectionChanged();
+app.setContrast(Mode = "fixed", Range = [0 255]);
+
+picture = tile_pictures(app);
+before = picture.CData;
+
+app.setContrast(Rgb = "separate");
+
+assert(all(isfield(app.ContrastRanges, ["red", "green", "blue"])), ...
+    "Stretching each color under a fixed range gave the colors no range");
+assert(isequal(picture.CData, before), "Stretching each color under a fixed range moved the picture");
+
+app.setContrast(Range = [0 128], Channel = "green");
+after = picture.CData;
+
+assert(isequal(after(:, :, 1), before(:, :, 1)) && mean(after(:, :, 2), "all") > mean(before(:, :, 2), "all"), ...
+    "One color's range did not move that color alone");
+
+app.closeContrastWindow();
+reset_contrast(app);
+
+end
+
+function check_contrast_per_stain(app)
+%CHECK_CONTRAST_PER_STAIN The contrast comes back with the stain it was set for.
+% The same rule as the colormap: a selection of one stain records and restores
+% that stain's contrast, a stain with none keeps what is on screen, and a mixed
+% selection is no stain's, so it records nothing.
+
+reset_contrast(app);
+app.onResetFilters();
+
+wfa = find(app.View.Stain == "WFA-PV" & app.View.ProjPath ~= "", 1);
+neun = find(app.View.Stain == "NeuN-DAPI" & app.View.ProjPath ~= "", 1);
+
+assert(~isempty(wfa) && ~isempty(neun), "The dataset lacks two stains to switch between");
+
+app.VariantDropDown.Value = "proj";
+
+select_row(app, wfa);
+app.setContrast(Gamma = 0.6, Percentiles = [2 98]);
+
+assert(isequal(app.ContrastStains, "WFA-PV"), "The contrast was not remembered for its stain");
+
+% A stain with nothing remembered keeps the contrast on screen.
+select_row(app, neun);
+assert(abs(app.DisplayGamma - 0.6) < 1e-12, "A stain with no contrast of its own changed the contrast");
+
+app.setContrast(Gamma = 1.5);
+
+select_row(app, wfa);
+assert(abs(app.DisplayGamma - 0.6) < 1e-12 ...
+    && isequal([app.LowPercentileField.Value, app.HighPercentileField.Value], [2 98]), ...
+    "Selecting WFA-PV again did not bring back its contrast");
+
+select_row(app, neun);
+assert(abs(app.DisplayGamma - 1.5) < 1e-12, "Selecting NeuN-DAPI again did not bring back its contrast");
+
+% A mixed selection keeps what is on screen and records nothing.
+select_row(app, sort([wfa neun]));
+assert(abs(app.DisplayGamma - 1.5) < 1e-12, "A mixed selection changed the contrast");
+
+app.setContrast(Gamma = 3);
+
+select_row(app, wfa);
+assert(abs(app.DisplayGamma - 0.6) < 1e-12, "A mixed selection overwrote WFA-PV's contrast");
+select_row(app, neun);
+assert(abs(app.DisplayGamma - 1.5) < 1e-12, "A mixed selection overwrote NeuN-DAPI's contrast");
+
+% The window says whose contrast it is.
+app.runShortcut("adjustContrast");
+assert(contains(app.ContrastUi.StainNote.Text, "NeuN-DAPI"), ...
+    "The window did not say which stain the contrast is for: %s", app.ContrastUi.StainNote.Text);
+
+select_row(app, sort([wfa neun]));
+assert(contains(app.ContrastUi.StainNote.Text, "2 stains"), ...
+    "The window did not say a mixed selection is no stain's: %s", app.ContrastUi.StainNote.Text);
+
+app.closeContrastWindow();
+
+% Kept for the next session.
+stains = app.ContrastStains;
+settings = app.ContrastStainSettings;
+
+app.ContrastStains = strings(0, 1);
+app.ContrastStainSettings = strings(0, 1);
+app.loadPreferences();
+
+assert(isequal(app.ContrastStains, stains) && isequal(app.ContrastStainSettings, settings), ...
+    "The contrast for each stain did not survive preferences");
+
+% A blank stain or an unreadable setting is dropped on its own.
+group = char(HistologyImageBrowser.PrefGroup);
+setpref(group, "ContrastStains", ["WFA-PV"; "NeuN-DAPI"; ""; "Iba1"]);
+setpref(group, "ContrastStainSettings", [settings(1); "{not json"; settings(1); settings(2)]);
+
+app.loadPreferences();
+
+assert(isequal(app.ContrastStains, ["WFA-PV"; "Iba1"]), ...
+    "Stale stain contrasts were kept: %s", strjoin(app.ContrastStains, ", "));
+
+% Lists that disagree in length say nothing about which went with which.
+setpref(group, "ContrastStainSettings", settings(1));
+app.ContrastStains = strings(0, 1);
+app.ContrastStainSettings = strings(0, 1);
+app.loadPreferences();
+
+assert(isempty(app.ContrastStains), "Stain contrasts were paired from lists of different lengths");
+
+reset_contrast(app);
+
+end
+
+function reset_contrast(app)
+%RESET_CONTRAST Put the browser's contrast back to what it opens with, and
+% forget what was remembered for each stain, so one check cannot hand the next
+% a contrast that comes back with a selection.
+
+app.setContrast(Mode = "percentile", Range = [NaN NaN], Channel = "all", ...
+    Percentiles = HistologyImageBrowser.DefaultContrastPercentiles, ...
+    Scope = "each", Rgb = "linked", Gamma = 1);
+
+app.ContrastStains = strings(0, 1);
+app.ContrastStainSettings = strings(0, 1);
+app.savePreferences();
+
+end
+
+function reset_contrast_properties(app)
+%RESET_CONTRAST_PROPERTIES Clear the contrast behind the browser's back, so only
+% what LOADPREFERENCES restores can set it again.
+
+app.ContrastMode = "percentile";
+app.ContrastRanges = struct();
+app.ContrastScope = "each";
+app.ContrastRgb = "linked";
+app.DisplayGamma = 1;
+
+end
+
+function check_restretched_in_place(app, layout, pictures, what)
+%CHECK_RESTRETCHED_IN_PLACE A contrast change kept the grid and its pictures.
+
+assert(isvalid(layout) && isequal(app.ImageLayout, layout), "%s rebuilt the tiled layout", what);
+assert(all(isvalid(pictures)), "%s redrew the pictures rather than restretching them", what);
+
+end
+
+function pictures = tile_pictures(app)
+%TILE_PICTURES The image object on every drawn tile.
+
+pictures = findall(app.ImageLayout, Type = "image", Tag = "tilePicture");
+
+end
+
+function picture = picture_for(pictures, stem)
+%PICTURE_FOR The picture drawn for one section, among several.
+
+for iPicture = 1:numel(pictures)
+    if HistologyImageBrowser.tileStem(ancestor(pictures(iPicture), "axes")) == stem
+        picture = pictures(iPicture);
+        return
+    end
+end
+
+error("No tile shows %s", stem);
 
 end
 

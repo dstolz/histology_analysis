@@ -46,6 +46,7 @@ apply_roi_names(obj, group);
 
 apply_numeric(obj.LowPercentileField, read_pref(group, "LowPercentile", []));
 apply_numeric(obj.HighPercentileField, read_pref(group, "HighPercentile", []));
+apply_contrast(obj, group);
 apply_numeric(obj.MaxTilesField, read_pref(group, "MaxTiles", []));
 
 apply_checkbox(obj.ShowRoiCheck, read_pref(group, "ShowRoi", []));
@@ -195,6 +196,73 @@ for iMonitor = 1:size(monitors, 1)
         return
     end
 end
+
+end
+
+function apply_contrast(obj, group)
+%APPLY_CONTRAST Restore what the Adjust Contrast window last set, and the
+% contrast remembered for each stain.
+% DECODECONTRAST takes each setting on its own merits and keeps the one in
+% force for any that does not hold up, so one bad value costs that value alone
+% rather than the lot. The percentiles were restored just above from their own
+% two preferences, which older releases also read, and stand when the saved
+% contrast has none of its own.
+
+[S, ok] = HistologyImageBrowser.decodeContrast(read_pref(group, "Contrast", ""), ...
+    obj.contrastSettings());
+
+if ok
+    obj.useContrastSettings(S);
+end
+
+apply_stain_contrasts(obj, group);
+
+obj.updateContrastControls();
+
+end
+
+function apply_stain_contrasts(obj, group)
+%APPLY_STAIN_CONTRASTS Restore the contrast remembered for each stain.
+% The pairs are dropped rather than trusted when the two saved lists disagree in
+% length, as the colormaps are. A stain whose saved contrast cannot be read at
+% all is dropped on its own; one that can is kept as DECODECONTRAST checked it,
+% against the browser's defaults, so what is held from here on is clean.
+
+stains = read_pref(group, "ContrastStains", strings(0, 1));
+settings = read_pref(group, "ContrastStainSettings", strings(0, 1));
+
+if ~is_text(stains) || ~is_text(settings)
+    return
+end
+
+stains = string(stains(:));
+settings = string(settings(:));
+
+if isempty(stains) || numel(stains) ~= numel(settings)
+    return
+end
+
+defaults = struct(Mode = "percentile", ...
+    Percentiles = HistologyImageBrowser.DefaultContrastPercentiles, ...
+    Ranges = struct(), Scope = "each", Rgb = "linked", Gamma = 1);
+
+keep = false(size(stains));
+
+for iStain = 1:numel(stains)
+    if ismissing(stains(iStain)) || strtrim(stains(iStain)) == ""
+        continue
+    end
+
+    [S, ok] = HistologyImageBrowser.decodeContrast(settings(iStain), defaults);
+
+    if ok
+        settings(iStain) = HistologyImageBrowser.encodeContrast(S);
+        keep(iStain) = true;
+    end
+end
+
+obj.ContrastStains = stains(keep);
+obj.ContrastStainSettings = settings(keep);
 
 end
 

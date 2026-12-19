@@ -20,6 +20,17 @@ setpref(group, "Variant", obj.VariantDropDown.Value);
 setpref(group, "Colormap", obj.ColormapDropDown.Value);
 setpref(group, "LowPercentile", obj.LowPercentileField.Value);
 setpref(group, "HighPercentile", obj.HighPercentileField.Value);
+
+% The whole contrast, as the Adjust Contrast window set it, percentiles and all.
+% A fixed range is in the units of the images it was set on, so it is kept for
+% the next session the way the percentiles are: a lab looking at one stain all
+% week should not have to set it every morning. One line of text rather than a
+% preference per setting, because the ranges are a list of channels of any
+% length, and because the contrast remembered for each stain below is in the
+% same form and comes back through the same checks.
+setpref(group, "Contrast", HistologyImageBrowser.encodeContrast(obj.contrastSettings()));
+setpref(group, "ContrastStains", obj.ContrastStains);
+setpref(group, "ContrastStainSettings", obj.ContrastStainSettings);
 setpref(group, "MaxTiles", obj.MaxTilesField.Value);
 setpref(group, "ShowRoi", obj.ShowRoiCheck.Value);
 setpref(group, "ShowBand", obj.ShowBandCheck.Value);

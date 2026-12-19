@@ -32,6 +32,11 @@ choice(obj, obj.DisplayMenu, obj.BackgroundDropDown, "Background");
 number(obj, obj.DisplayMenu, {obj.LowPercentileField, obj.HighPercentileField}, ...
     "Contrast Percentiles", "%g - %g %%", Separator = true, ...
     Prompts = ["Lower percentile", "Upper percentile"]);
+
+% Everything else about contrast is in its own window rather than on the menu:
+% a fixed range is two numbers in the image's own units, which are best set
+% against the histogram the window draws, and gamma wants to be dragged.
+action(obj, obj.DisplayMenu, "Adjust Contrast...", "adjustContrast");
 number(obj, obj.DisplayMenu, {obj.MaxTilesField}, ...
     "Max Tiles", "%g", Prompts = "Images drawn at once");
 
