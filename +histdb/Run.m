@@ -22,7 +22,8 @@ classdef Run < handle
     %   subject_id      the one subject the run is about ("" for several)
     %   code_version    the commit, "-dirty" with uncommitted changes
     %                   (histology_code_version); code_text, matlab_release
-    %   host, os_user, started_at, finished_at, status, error
+    %   host, os_user, started_at, finished_at, status, error (host and
+    %                   os_user as Windows, macOS and Linux each give them)
     %   db_username, person_id, person_email   who the lab database client
     %                   is set up for on this computer (histdb.capturing or
     %                   not); "" without the client. It is who the run is
@@ -237,7 +238,7 @@ classdef Run < handle
                 "code_text", code.Text, ...
                 "matlab_release", code.MatlabRelease, ...
                 "host", histdb.Run.host(), ...
-                "os_user", string(getenv("USERNAME")), ...
+                "os_user", osUser(), ...
                 "db_username", who.db_username, ...
                 "person_id", who.person_id, ...
                 "person_email", who.person_email, ...
@@ -289,9 +290,41 @@ classdef Run < handle
     methods (Static)
         function d = fallbackFolder()
             %FALLBACKFOLDER Where a record goes when its outputs' folder cannot take it.
-            base = string(getenv("LOCALAPPDATA"));
-            if base == ""; base = string(tempdir); end
+            %   This platform's folder for a user's application data:
+            %     Windows  %LOCALAPPDATA%\histology_analysis\provenance
+            %     macOS    ~/Library/Application Support/histology_analysis/provenance
+            %     Linux    $XDG_DATA_HOME/histology_analysis/provenance, else
+            %              ~/.local/share/histology_analysis/provenance
+            %   and the temporary folder's histology_analysis/provenance
+            %   (histdb.Run.temporaryFolder) only when none can be found.
+            base = "";
+            if ispc
+                base = string(getenv("LOCALAPPDATA"));
+            elseif ismac
+                home = string(getenv("HOME"));
+                if home ~= ""
+                    base = string(fullfile(home, "Library", "Application Support"));
+                end
+            else
+                base = string(getenv("XDG_DATA_HOME"));
+                if ~startsWith(base, "/")
+                    base = "";
+                    home = string(getenv("HOME"));
+                    if home ~= ""
+                        base = string(fullfile(home, ".local", "share"));
+                    end
+                end
+            end
+            if base == ""
+                d = histdb.Run.temporaryFolder();
+                return
+            end
             d = string(fullfile(base, "histology_analysis", "provenance"));
+        end
+
+        function d = temporaryFolder()
+            %TEMPORARYFOLDER The fallback folder when this platform gives none (histdb.backfill looks there too).
+            d = string(fullfile(tempdir, "histology_analysis", "provenance"));
         end
     end
 
@@ -328,8 +361,7 @@ classdef Run < handle
         end
 
         function h = host()
-            h = string(getenv("COMPUTERNAME"));
-            if h == ""; h = string(getenv("HOSTNAME")); end
+            h = hostName();
         end
 
         function warn(ME)
