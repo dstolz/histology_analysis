@@ -1,6 +1,11 @@
-function status = enqueue(file)
-%HISTDB.ENQUEUE Put a run's provenance record in the lab database client's outbox, to be sent when it can be.
-%   status = histdb.enqueue(file)         % the record file histdb.Run wrote
+function [kept, status, why] = recordAnalysis(file)
+%HISTDB.RECORDANALYSIS Keep a run's provenance record in the lab database client's outbox, as an analysis event.
+%   kept = histdb.recordAnalysis(file)                  % the record file histdb.Run wrote
+%   [kept, status, why] = histdb.recordAnalysis(file)
+%
+% The door's record<What> for this program's one kind of event (INTEGRATING.md,
+% "One shape for every program"). histdb.Run calls it when a run finishes, and
+% histdb.backfill for records kept while the database was off.
 %
 % The record becomes one analysis event (labclient.Bundles.event, tool "histology_analysis") whose id is
 % the run's id: its inputs and outputs are the files the run read and wrote
@@ -9,23 +14,30 @@ function status = enqueue(file)
 % artifact in Replaces, and the event is sent after the earlier run's record
 % when that is in the outbox), the subject is the run's one subject or none, and the code version,
 % parameters and environment are the record's. The event is always built from
-% the record file as written, so a record put in the outbox now and one put
-% there later by histdb.backfill, from this computer or another and whatever
-% the folder is called there, has the same digest, and the database writes
-% it once whichever arrives (it keeps the record's digest with the event).
+% the record file as written, so a record kept now and one kept later by
+% histdb.backfill, from this computer or another and whatever the folder is
+% called there, has the same digest, and the database writes it once
+% whichever arrives (it keeps the record's digest with the event).
 %
 % Who the run is recorded for is the record's too: the database login and
 % person set up on the computer that made the run (db_username, person_id,
-% person_email), with its host and os_user. A record queued under another
+% person_email), with its host and os_user. A record kept under another
 % login is held by the client until that person says "send as me". Only a
-% record that names no login (made without the client) is queued as the
+% record that names no login (made without the client) is recorded for the
 % login set up here.
 %
 % Returns
-%   status: "off" when this computer keeps no records for the database
-%       (histdb.capturing), else labclient.Outbox.put's answer: "added",
-%       "unchanged" or "replaced". Errors from the client are raised; the
-%       callers (histdb.Run, histdb.backfill) catch them.
+%   kept: true when the record is in the outbox: put there now, there
+%       already (the same record), or replacing one not sent yet. False when
+%       this computer keeps no records for the lab database
+%       (histdb.capturing), or when it could not be put there: that goes to
+%       the log in one line, "Lab database: the run was not recorded
+%       (<reason>)."
+%   status: "off", "failed", or labclient.Outbox.put's answer: "added",
+%       "unchanged" or "replaced".
+%   why: the reason when status is "failed", else "".
+%
+% Never an error.
 %
 % See also HISTDB.RUN, HISTDB.BACKFILL, LABCLIENT.BUNDLES.
 
@@ -33,13 +45,28 @@ arguments
     file (1,1) string
 end
 
+kept = false;
 status = "off";
+why = "";
 if ~histdb.capturing()
     return
 end
 
+try
+    [status, kept] = keep(file);
+catch ME
+    status = "failed";
+    why = string(ME.message);
+    warning("histdb:NotRecorded", "Lab database: the run was not recorded (%s).", why);
+end
+
+end
+
+function [status, kept] = keep(file)
+%KEEP Build the analysis event from the record FILE and put it in the outbox; errors are the caller's.
+
 % The file as written, never the struct the run still holds: the same text
-% gives the same event, however often and from wherever it is enqueued.
+% gives the same event, however often and from wherever it is kept.
 rec = jsondecode(fileread(file));
 
 inputs = labclient.Bundles.noItems();
@@ -117,10 +144,11 @@ b = labclient.Bundles.event( ...
     Inputs = inputs, ...
     Outputs = outputs, ...
     After = unique(after, "stable"), ...
-    CapturedAt = string(rec.finished_at));   % the record's own time, so the bundle is the same bytes however often it is queued
+    CapturedAt = string(rec.finished_at));   % the record's own time, so the bundle is the same bytes however often it is kept
 
 b = labclient.Bundles.seal(b);
 status = string(labclient.Outbox.put(b));
+kept = true;
 labclient.DB.outboxChanged();
 
 end

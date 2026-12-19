@@ -13,26 +13,28 @@ function r = backfill(roots, opts)
 % and in the fallback folder (histdb.Run.fallbackFolder, and the temporary
 % folder's, histdb.Run.temporaryFolder, used when this platform gives no
 % folder for application data), and puts each one
-% the outbox does not hold yet, in any state, into it (histdb.enqueue). A
+% the outbox does not hold yet, in any state, into it (histdb.recordAnalysis). A
 % record sent before is not sent again; a record sent twice is written once by
 % the database anyway (its id and digest).
 %
 % Whose runs. A record made with the client names the database login it was
-% made under, and is recorded for that person whoever queues it (the client
-% holds a record of another login until that person, or you, says "send as
-% me"). A record made without the client names only the operating-system user.
-% When that is you, it is queued as yours. When it is someone else, it is
-% left out and counted (others): queued from here it would be recorded as
-% your work. Others = true queues those too, as the login set up here; the
-% record still says which user and computer made the run.
+% made under, and is recorded for that person whoever puts it in the outbox
+% (the client holds a record of another login until that person, or you,
+% says "send as me"). A record made without the client names only the
+% operating-system user. When that is you, it is kept as yours. When it is
+% someone else, it is left out and counted (others): kept from here it would
+% be recorded as your work. Others = true keeps those too, as the login set
+% up here; the record still says which user and computer made the run.
 %
 % Returns
 %   r: struct with found (records seen), queued (put in the outbox now),
 %      already (in the outbox before), others (left out: another user's runs
-%      that name no login), failed (could not be read or queued),
+%      that name no login), failed (could not be read or kept),
 %      problems (one line per failure) and message.
 %
-% See also HISTDB.RUN, HISTDB.ENQUEUE.
+% Never an error.
+%
+% See also HISTDB.RUN, HISTDB.RECORDANALYSIS.
 
 arguments
     roots string = strings(0, 1)
@@ -45,7 +47,7 @@ me = lower(osUser());
 
 if ~histdb.capturing()
     r.message = "This computer keeps no records for the lab database (the client cannot be used, " + ...
-        "or the database is turned off here), so nothing was queued.";
+        "or the database is turned off here), so nothing was put in the outbox.";
     return
 end
 
@@ -66,7 +68,7 @@ end
 files = unique(files, "stable");
 [~, names, exts] = fileparts(files);
 [~, order] = sort(names + exts);
-files = files(order);   % by file name, which starts with the time: an earlier run is queued first
+files = files(order);   % by file name, which starts with the time: an earlier run is kept first
 
 for file = reshape(files, 1, [])
     try
@@ -83,19 +85,27 @@ for file = reshape(files, 1, [])
             r.others = r.others + 1;
             continue
         end
-        histdb.enqueue(file);
-        r.queued = r.queued + 1;
+        [kept, status, why] = histdb.recordAnalysis(file);
+        if kept
+            r.queued = r.queued + 1;
+        else
+            if status == "off"
+                why = "this computer keeps no records for the lab database";
+            end
+            r.failed = r.failed + 1;
+            r.problems(end + 1, 1) = file + ": " + why;
+        end
     catch ME
         r.failed = r.failed + 1;
         r.problems(end + 1, 1) = file + ": " + string(ME.message);
     end
 end
 
-r.message = sprintf("%d provenance record(s) found: %d queued now, %d already in the outbox, %d failed.", ...
-    r.found, r.queued, r.already, r.failed);
+r.message = sprintf("%d provenance record(s) found: %d put in the outbox now, %d in it already, " + ...
+    "%d could not be kept.", r.found, r.queued, r.already, r.failed);
 if r.others > 0
     r.message = r.message + sprintf(" %d left out: runs of another user that name no database login " + ...
-        "(queue them from that user's account, or with Others = true as yours).", r.others);
+        "(keep them from that user's account, or with Others = true as yours).", r.others);
 end
 
 end

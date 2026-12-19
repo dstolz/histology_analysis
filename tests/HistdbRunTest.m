@@ -179,8 +179,13 @@ classdef HistdbRunTest < matlab.unittest.TestCase
             tc.verifyFalse(histdb.capturing());
             r = histdb.backfill(tc.Folder);
             tc.verifyEqual(r.queued, 0);
-            tc.verifySubstring(r.message, "nothing was queued");
-            tc.verifyEqual(histdb.enqueue("no such file.json"), "off");
+            tc.verifySubstring(r.message, "nothing was put in the outbox");
+            [kept, status] = histdb.recordAnalysis("no such file.json");
+            tc.verifyFalse(kept);
+            tc.verifyEqual(status, "off");
+            res = histdb.flush();
+            tc.verifyEqual(res.sent, 0);
+            tc.verifySubstring(res.message, "Nothing was sent");
             q = histdb.suspend(); %#ok<NASGU> clearing it must do nothing
             clear q
             tc.verifyFalse(histdb.start(), "no client: no sender to start");

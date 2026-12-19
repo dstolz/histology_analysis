@@ -215,10 +215,10 @@ classdef HistdbClientTest < matlab.unittest.TestCase
             r2 = tc.writeAgain("second, longer");
             s.Enabled = true;
             labclient.Settings.save(s);
-            tc.verifyEqual(histdb.enqueue(r2.SidecarFile), "added");
+            tc.verifyEqual(statusOf(r2.SidecarFile), "added");
             before = labclient.Outbox.read(r2.RunId);
-            tc.verifyEqual(histdb.enqueue(r1.SidecarFile), "added");
-            tc.verifyEqual(histdb.enqueue(r2.SidecarFile), "unchanged", "the same bundle: one digest");
+            tc.verifyEqual(statusOf(r1.SidecarFile), "added");
+            tc.verifyEqual(statusOf(r2.SidecarFile), "unchanged", "the same bundle: one digest");
             tc.verifyEqual(labclient.Outbox.read(r2.RunId), before);
             labclient.Sync.flush(Budget = 10);
             tc.verifyEqual(labclient.Outbox.stateOf(r1.RunId), "done");
@@ -307,7 +307,9 @@ classdef HistdbClientTest < matlab.unittest.TestCase
         function theSameRecordQueuedTwiceIsOneRecord(tc)
             run = tc.oneRun();
             file = run.finish();
-            tc.verifyEqual(histdb.enqueue(file), "unchanged");
+            [kept, status] = histdb.recordAnalysis(file);
+            tc.verifyTrue(kept, "the record is in the outbox");
+            tc.verifyEqual(status, "unchanged");
         end
 
         function anUnreachableServerLeavesItWaiting(tc)
@@ -415,10 +417,37 @@ classdef HistdbClientTest < matlab.unittest.TestCase
             mkdir(elsewhere);
             copy = string(fullfile(elsewhere, name + ext));
             copyfile(file, copy);
-            tc.verifyEqual(histdb.enqueue(copy), "unchanged", "the same record under another folder: one digest");
+            tc.verifyEqual(statusOf(copy), "unchanged", "the same record under another folder: one digest");
             [b, ~] = labclient.Outbox.read(run.RunId);
             tc.verifySubstring(string(b.record.event.attributes_json), name + ext);
             tc.verifyFalse(contains(string(b.record.event.attributes_json), "elsewhere"));
+        end
+
+        function aRecordThatCannotBeKeptIsALineInTheLogAndNoError(tc)
+            bad = tc.writeFile("analysis/.provenance/not-a-record.json", "{ this is not JSON");
+            lastwarn("");
+            [kept, status, why] = histdb.recordAnalysis(bad);   % never an error
+            tc.verifyFalse(kept);
+            tc.verifyEqual(status, "failed");
+            tc.verifyNotEqual(why, "");
+            [msg, id] = lastwarn();
+            tc.verifyEqual(string(id), "histdb:NotRecorded");
+            tc.verifyTrue(startsWith(string(msg), "Lab database: the run was not recorded ("), ...
+                "one line in the log, in the guide's words");
+        end
+
+        function flushSendsWhatWaitsAndNothingWhileARunIsGoing(tc)
+            run = tc.oneRun();
+            run.finish();
+            busy = histdb.suspend();
+            res = histdb.flush(Budget = 5);
+            tc.verifyEqual(res.sent, 0);
+            tc.verifySubstring(res.message, "Nothing was sent");
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "pending");
+            clear busy
+            res = histdb.flush(Budget = 10);
+            tc.verifyEqual(res.sent, 1);
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "done");
         end
 
         function theSenderStartsWithoutAWindow(tc)
@@ -432,4 +461,10 @@ classdef HistdbClientTest < matlab.unittest.TestCase
             tc.verifyNumElements(findall(app.Fig, "Tag", "LabDatabaseMenu"), 1, "Help > Lab Database...");
         end
     end
+end
+
+
+function status = statusOf(file)
+%STATUSOF What histdb.recordAnalysis answered for FILE: "added", "unchanged", ...
+[~, status] = histdb.recordAnalysis(file);
 end

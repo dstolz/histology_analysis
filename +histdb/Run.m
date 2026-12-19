@@ -13,7 +13,7 @@ classdef Run < handle
     % reachable or even installed: the record on disk is the run's provenance,
     % and the database is told of it from there. When this computer keeps
     % records for the database (histdb.capturing), the same record goes to the
-    % lab database client's outbox (histdb.enqueue) and is sent when the server
+    % lab database client's outbox (histdb.recordAnalysis) and is sent when the server
     % answers; otherwise histdb.backfill sends it later.
     %
     % The record holds:
@@ -47,7 +47,7 @@ classdef Run < handle
     % every method catches its own errors and warns (histdb:Provenance)
     % instead. A file larger than MaxHashMB is recorded without its SHA-256.
     %
-    % See also HISTDB.ENQUEUE, HISTDB.BACKFILL, HISTOLOGY_CODE_VERSION.
+    % See also HISTDB.RECORDANALYSIS, HISTDB.BACKFILL, HISTOLOGY_CODE_VERSION.
 
     properties (Constant)
         Format = "histology-provenance/1"
@@ -186,13 +186,10 @@ classdef Run < handle
                 histdb.Run.warn(ME);
                 return
             end
-            try
-                if histdb.enqueue(file) ~= "off"
-                    histdb.start();   % a MATLAB that recorded something sends it: a script has no window to start the sender
-                end
-            catch ME
-                % the record is on disk; only the database was not told (histdb.backfill tells it later)
-                warning("histdb:NotRecorded", "Lab database: the run was not recorded (%s).", ME.message);
+            % Never an error: a record that could not be kept is one line in the
+            % log, and stays on disk for histdb.backfill.
+            if histdb.recordAnalysis(file)
+                histdb.start();   % a MATLAB that recorded something sends it: a script has no window to start the sender
             end
         end
 

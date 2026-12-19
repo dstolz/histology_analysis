@@ -34,7 +34,9 @@ function T = batch_detect_brain_surface(rootPath, options)
 %       "auto" (default): missing marks and marks with source "auto".
 %       "all": every mark, including manual ones.
 %       "none": only ROIs that have no mark.
-%   options.DryRun: Detect and report, but write no sidecar.
+%   options.DryRun: Detect and report, but write no sidecar. A dry run is a
+%       preview: it keeps no provenance record and nothing is recorded in
+%       the lab database.
 %   options.WriteLowConfidence: Write marks the detector reports as low
 %       confidence. True matches the browser, which marks them too.
 %   options.OutputCsv: Where to write the results table. "" writes none.
@@ -95,16 +97,18 @@ end
 % marks and report it wrote, the settings and the code version, kept beside
 % the report (or in the fallback folder). Keeping it never changes what the
 % batch writes. Sending to the lab database waits until the batch is done.
+% A dry run is a preview, and a preview is not recorded: it has no run.
 quiet = histdb.suspend(); %#ok<NASGU>
-run = histdb.Run("histology_analysis/batch_detect_brain_surface", Parameters = struct( ...
-    "Overwrite", options.Overwrite, "DryRun", options.DryRun, ...
-    "WriteLowConfidence", options.WriteLowConfidence, ...
-    "FilenamePattern", options.FilenamePattern));
 markPaths = strings(nJobs, 1);
 for iJob = 1:nJobs
     markPaths(iJob) = string(surface_mark_path(jobs(iJob).roiPath));
 end
+run = [];
 if ~options.DryRun
+    run = histdb.Run("histology_analysis/batch_detect_brain_surface", Parameters = struct( ...
+        "Overwrite", options.Overwrite, ...
+        "WriteLowConfidence", options.WriteLowConfidence, ...
+        "FilenamePattern", options.FilenamePattern));
     run.willWrite(markPaths);
 end
 
@@ -137,14 +141,18 @@ print_summary(T, toc(tStart));
 if options.OutputCsv ~= ""
     writetable(T, options.OutputCsv);
     fprintf("Results written to %s\n", options.OutputCsv);
-    run.output(options.OutputCsv, Kind = "surface_detection_report");
 end
 
-processed = T.Action ~= "skipped" | T.Confidence ~= "none";
-run.input(T.RoiPath(processed), Kind = "roi");
-run.input(T.ImagePath(processed & T.ImagePath ~= ""), Kind = "projection_image", Hash = false);
-run.output(markPaths(T.Action == "written"), Kind = "surface_mark");
-run.finish();
+if ~isempty(run)
+    if options.OutputCsv ~= ""
+        run.output(options.OutputCsv, Kind = "surface_detection_report");
+    end
+    processed = T.Action ~= "skipped" | T.Confidence ~= "none";
+    run.input(T.RoiPath(processed), Kind = "roi");
+    run.input(T.ImagePath(processed & T.ImagePath ~= ""), Kind = "projection_image", Hash = false);
+    run.output(markPaths(T.Action == "written"), Kind = "surface_mark");
+    run.finish();
+end
 
 end
 
