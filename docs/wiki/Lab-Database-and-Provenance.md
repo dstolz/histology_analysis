@@ -23,18 +23,36 @@ These runs keep a provenance record:
 | `batch_detect_brain_surface` | `histology_analysis/batch_detect_brain_surface` | the ROI files and images | the surface marks it wrote, the report CSV |
 | Saving an ROI edit in the browser | `histology_analysis/roi_edit` | the image measured | the `.roi`, values and surface files |
 | ECM Browser **Save plot** / **Save data** | `histology_analysis/ecm_browser_plot` / `_data` | `sourceFiles` of the analysis | the file saved |
+| `crop_roi_image` | `histology_analysis/crop_roi_image` | the image, and the `.roi` file and its surface sidecar when the line is given as a file | the crop |
+| `combine_values_csv(..., outCSV=)` | `histology_analysis/combine_values_csv` | the values files in the table, the tracker CSV | the combined CSV |
+
+`combine_values_csv` keeps a record only when it writes a file (`outCSV`); the browser's own
+combine on **Load** writes none. A combine that stopped before the last file (cancelled, or
+an unreadable file with `continueOnError = false`) is recorded as failed, with how many files
+the table holds. A crop given its line as a struct keeps the line in the record's
+`parameters`, since there is no `.roi` file to name.
 
 Each record is a JSON file in a `.provenance` folder next to the run's first output:
 `<folder>\.provenance\<time>_<step>_<id>.json`. Its format is `histology-provenance/1`. A
-run with no outputs, or whose output folder can't be written, keeps its record in
-`%LOCALAPPDATA%\histology_analysis\provenance`.
+run with no outputs, or whose output folder can't be written, keeps its record in this
+computer's folder for application data:
+
+| Platform | Folder |
+|---|---|
+| Windows | `%LOCALAPPDATA%\histology_analysis\provenance` |
+| macOS | `~/Library/Application Support/histology_analysis/provenance` |
+| Linux | `$XDG_DATA_HOME/histology_analysis/provenance`, else `~/.local/share/histology_analysis/provenance` |
+
+Only when none of these can be found is it the temporary folder's
+`histology_analysis/provenance`. `histdb.backfill` looks in both.
 
 A record holds:
 
 - `run_id`: becomes the event's id in the database.
 - `pipeline_name` and `subject_id`: the subject is set when the run is about one subject.
 - `code_version`: the commit, with `-dirty` when there are uncommitted changes.
-- `matlab_release`, `host`, `os_user`.
+- `matlab_release`, `host`, `os_user` (the computer's name and the operating-system user, on
+  Windows, macOS and Linux alike).
 - `db_username`, `person_id`, `person_email`: the database login and person set up on the
   computer that made the run (empty without the client). The run is recorded for that person,
   whoever puts the record in an outbox.
@@ -83,7 +101,7 @@ the Database window. Nothing is lost meanwhile.
   you map the root.
 - **Whose runs.** A record made with the client is recorded for the login it was made under.
   Queued from another login, it is held until that person sends it, or you choose
-  **Send as me**. A record made without the client names only the Windows user.
+  **Send as me**. A record made without the client names only the operating-system user.
   `histdb.backfill` queues yours and leaves out other users' (it says how many);
   `histdb.backfill(folder, Others = true)` queues those too, as your work.
 - **A subject the database does not know** holds its record until it is assigned.

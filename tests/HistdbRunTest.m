@@ -10,6 +10,10 @@ classdef HistdbRunTest < matlab.unittest.TestCase
         OldNoClient string
     end
 
+    properties (Constant)
+        Stem = "SUBJ-ID-1174IHC_ECM26A260608S1_1A_L_WFA-PV_Z3_260616_1"   % a section name combine_values_csv reads
+    end
+
     methods (TestMethodSetup)
         function withoutClient(tc)
             tc.Folder = string(tempname);
@@ -36,6 +40,18 @@ classdef HistdbRunTest < matlab.unittest.TestCase
             fid = fopen(f, "w");
             fwrite(fid, uint8(char(text)));
             fclose(fid);
+        end
+
+        function f = writeImage(tc, name)
+            %WRITEIMAGE A small one-page 16-bit TIFF in the test's folder.
+            f = string(fullfile(tc.Folder, name));
+            imwrite(uint16(magic(40)), f, "tif", Compression = "none");
+        end
+
+        function f = writeValues(~, folder, name)
+            %WRITEVALUES A values file as the line-measure macro writes it.
+            f = string(fullfile(folder, name));
+            write_values_csv(f, (0:9)', (1:10)');
         end
 
         function rec = onlyRecord(tc, folder)
@@ -125,6 +141,37 @@ classdef HistdbRunTest < matlab.unittest.TestCase
             tc.verifyTrue(isfile(file));
         end
 
+        function theFallbackFolderIsThisPlatformsFolderForApplicationData(tc)
+            home = string(getenv("HOME"));
+            if ispc
+                base = string(getenv("LOCALAPPDATA"));
+            elseif ismac
+                base = "";
+                if home ~= ""; base = string(fullfile(home, "Library", "Application Support")); end
+            else
+                base = string(getenv("XDG_DATA_HOME"));
+                if ~startsWith(base, "/")
+                    base = "";
+                    if home ~= ""; base = string(fullfile(home, ".local", "share")); end
+                end
+            end
+            tc.assumeNotEqual(base, "", "this computer gives no folder for application data");
+            tc.verifyEqual(histdb.Run.fallbackFolder(), ...
+                string(fullfile(base, "histology_analysis", "provenance")), ...
+                "a record with nowhere else to go is kept where it survives a restart");
+        end
+
+        function theRecordNamesTheUserAndTheComputer(tc)
+            out = tc.writeFile("who.txt", "who");
+            run = histdb.Run("histology_analysis/test_step");
+            run.output(out);
+            rec = jsondecode(fileread(run.finish()));
+            user = string(getenv("USERNAME"));
+            if user == ""; user = string(getenv("USER")); end
+            tc.verifyEqual(string(rec.os_user), user, "USERNAME on Windows, USER on macOS and Linux");
+            tc.verifyGreaterThan(strlength(string(rec.host)), 0, "the computer is named on every platform");
+        end
+
         function withoutTheClientNothingIsQueued(tc)
             [ok, why] = histdb.available();
             tc.verifyFalse(ok);
@@ -184,6 +231,97 @@ classdef HistdbRunTest < matlab.unittest.TestCase
             tc.verifyEqual(S.histology, T);
             rec = tc.onlyRecord(tc.Folder);
             tc.verifyEqual(string(rec.pipeline_name), "histology_analysis/browser_export");
+        end
+
+        function aCropKeepsItsProvenance(tc)
+            imagePath = tc.writeImage("sec_proj.tif");
+            roiPath = string(fullfile(tc.Folder, "sec_proj_roi.roi"));
+            roi = struct("x1", 5, "y1", 20, "x2", 35, "y2", 20, "strokeWidth", 5, "surface", 3);
+            write_imagej_roi(roiPath, roi);
+            markPath = string(surface_mark_path(roiPath));
+            write_surface_mark(markPath, roi);
+
+            C = crop_roi_image(imagePath, roiPath, rotate = true);
+
+            rec = tc.onlyRecord(tc.Folder);
+            tc.verifyEqual(string(rec.pipeline_name), "histology_analysis/crop_roi_image");
+            tc.verifyEqual(string(rec.status), "succeeded");
+            tc.verifyNumElements(rec.outputs, 1);
+            tc.verifyEqual(string(rec.outputs(1).path), string(C.outputPath));
+            tc.verifyEqual(string(rec.outputs(1).sha256), sha256File(C.outputPath));
+            tc.verifyEqual(string({rec.inputs.path}), [imagePath, roiPath, markPath], ...
+                "the image, the .roi file and its surface sidecar, in that order");
+            tc.verifyEqual(string({rec.inputs.sha256}), ...
+                [sha256File(imagePath), sha256File(roiPath), sha256File(markPath)]);
+            tc.verifyTrue(rec.parameters.rotate);
+            tc.verifyEqual(string(rec.parameters.surfaceAt), "start");
+            tc.verifyFalse(isfield(rec.parameters, "roi"), "a line read from a file is named by its file");
+        end
+
+        function aCropOfALineGivenAsAStructKeepsTheLine(tc)
+            imagePath = tc.writeImage("sec_proj.tif");
+            roi = struct("x1", 5, "y1", 20, "x2", 35, "y2", 20, "strokeWidth", 5);
+
+            crop_roi_image(imagePath, roi, suffix = "_struct");
+
+            rec = tc.onlyRecord(tc.Folder);
+            tc.verifyNumElements(rec.inputs, 1, "only the image: the line is not a file");
+            tc.verifyEqual(string(rec.inputs(1).path), imagePath);
+            tc.verifyEqual([rec.parameters.roi.x1, rec.parameters.roi.y1, rec.parameters.roi.x2, ...
+                rec.parameters.roi.y2, rec.parameters.roi.strokeWidth], [5 20 35 20 5]);
+            tc.verifyFalse(isfield(rec.parameters.roi, "surface"));
+        end
+
+        function aRefusedCropKeepsNoRecord(tc)
+            imagePath = tc.writeImage("sec_proj.tif");
+            roi = struct("x1", 5, "y1", 20, "x2", 35, "y2", 20, "strokeWidth", 5);
+            crop_roi_image(imagePath, roi);
+            tc.verifyError(@() crop_roi_image(imagePath, roi), "crop_roi_image:exists");
+            tc.verifyNumElements(dir(fullfile(tc.Folder, ".provenance", "*.json")), 1, ...
+                "the crop that was not written has no record");
+        end
+
+        function aCombineThatWritesAFileKeepsItsProvenance(tc)
+            data = fullfile(tc.Folder, "data");
+            v = tc.writeValues(data, tc.Stem + "_values.csv");
+
+            S = combine_values_csv(data);
+            tc.verifyFalse(isfolder(fullfile(data, ".provenance")), "no file written: nothing to record");
+
+            out = string(fullfile(tc.Folder, "out", "combined.csv"));
+            mkdir(fileparts(out));
+            S2 = combine_values_csv(data, outCSV = out);
+            tc.verifyTrue(isequaln(S2.combined, S.combined), "Writing and recording must not change the table.");
+
+            rec = tc.onlyRecord(fileparts(out));
+            tc.verifyEqual(string(rec.pipeline_name), "histology_analysis/combine_values_csv");
+            tc.verifyEqual(string(rec.status), "succeeded");
+            tc.verifyEqual(string(rec.inputs(1).path), v);
+            tc.verifyEqual(string(rec.inputs(1).sha256), sha256File(v));
+            tc.verifyNumElements(rec.inputs, 1);
+            tc.verifyEqual(string(rec.outputs(1).path), out);
+            tc.verifyEqual(string(rec.outputs(1).sha256), sha256File(out));
+            tc.verifyEqual(string(rec.metadata_source.kind), "none");
+            tc.verifyTrue(rec.parameters.continueOnError);
+        end
+
+        function aCancelledCombineIsRecordedAsFailed(tc)
+            data = fullfile(tc.Folder, "data");
+            tc.writeValues(data, tc.Stem + "_values.csv");
+            tc.writeValues(data, replace(tc.Stem, "_260616_1", "_260616_2") + "_values.csv");
+            out = string(fullfile(tc.Folder, "combined.csv"));
+            calls = java.util.concurrent.atomic.AtomicInteger(0);
+
+            S = combine_values_csv(data, outCSV = out, ...
+                cancelRequestedFcn = @() calls.incrementAndGet() >= 2);
+
+            tc.verifyTrue(S.summary.wasCancelled);
+            rec = tc.onlyRecord(tc.Folder);
+            tc.verifyEqual(string(rec.status), "failed");
+            tc.verifySubstring(string(rec.error), "Cancelled by request after 1 of 2 values files");
+            tc.verifyNumElements(rec.inputs, 1, "only the file the table holds");
+            tc.verifyEqual(string(rec.inputs(1).path), S.files.FilePath(S.files.Status == "ok"));
+            tc.verifyEqual(string(rec.outputs(1).path), out, "the file written is named, whatever it holds");
         end
 
         function tableInputsAreTheFilesTheRowsCameFrom(tc)

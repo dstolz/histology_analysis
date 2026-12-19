@@ -12,7 +12,13 @@ function S = combine_values_csv(rootPath, options)
 %
 % Parameters
 %   rootPath: Root folder containing values CSV files.
-%   options.outCSV: Optional path to write the combined table.
+%   options.outCSV: Optional path to write the combined table. A file
+%     written there keeps its provenance in a .provenance folder beside it
+%     (histdb.Run, "histology_analysis/combine_values_csv"): the values files
+%     combined and the tracker CSV, with their SHA-256, and the file written.
+%     A combine that stopped before the last file (cancelled, or an error
+%     with continueOnError = false) is recorded as failed, with how many
+%     files the written table holds. Without outCSV nothing is recorded.
 %   options.metadataCSV: Optional metadata tracker CSV path.
 %   options.metadataTable: Optional tracker already in memory, as from
 %     SECTIONTRACKER when the tracker is read from Google Sheets. Takes
@@ -65,6 +71,15 @@ end
 
 nFiles = numel(files);
 S.summary.nDiscoveredFiles = nFiles;
+
+% Only a combine that writes a file is a run with something to record.
+run = [];
+
+if resolvedOptions.outCSV ~= ""
+    run = histdb.Run("histology_analysis/combine_values_csv", ...
+        Parameters = struct("continueOnError", resolvedOptions.continueOnError), ...
+        MetadataSource = struct("kind", metadataInfo.source));
+end
 
 fileTables = cell(nFiles, 1);
 fileRows = initialize_file_rows(nFiles);
@@ -133,7 +148,8 @@ else
 end
 
 if resolvedOptions.outCSV ~= ""
-    writetable(combined, resolvedOptions.outCSV);
+    write_combined(run, combined, resolvedOptions, metadataInfo, fileRows, nFiles, ...
+        nSucceeded, nFailed, nCancelled);
 end
 
 S.combined = combined;
@@ -150,6 +166,43 @@ S.summary.nFailed = nFailed;
 S.summary.nCancelled = nCancelled;
 S.summary.wasCancelled = nCancelled > 0;
 S.summary.nCombinedRows = height(combined);
+
+end
+
+function write_combined(run, combined, options, metadataInfo, fileRows, nFiles, nSucceeded, nFailed, nCancelled)
+%WRITE_COMBINED Write the combined table to outCSV and keep the provenance of the run.
+% The inputs are the values files that are in the table, hashed now that
+% they have been read, and the tracker CSV when the metadata came from one.
+
+combinedFiles = string([fileRows([fileRows.Status] == "ok").FilePath]);
+run.input(combinedFiles, Kind = "line_profile");
+
+if metadataInfo.source == "csv"
+    run.input(options.metadataCSV, Role = "other", Kind = "section_tracker");
+end
+
+run.willWrite(options.outCSV);
+
+try
+    writetable(combined, options.outCSV);
+catch ME
+    run.fail(ME);
+    rethrow(ME);
+end
+
+run.output(options.outCSV, Role = "derived", Kind = "combined_profiles");
+
+if nCancelled > 0
+    run.finish(Status = "failed", Error = sprintf( ...
+        "Cancelled by request after %d of %d values files; the table written holds the %d combined.", ...
+        nSucceeded + nFailed, nFiles, nSucceeded));
+elseif nFailed > 0 && ~options.continueOnError
+    run.finish(Status = "failed", Error = sprintf( ...
+        "Stopped at a values file that could not be read (continueOnError = false) after %d of %d " + ...
+        "values files; the table written holds the %d combined.", nSucceeded + nFailed, nFiles, nSucceeded));
+else
+    run.finish();
+end
 
 end
 

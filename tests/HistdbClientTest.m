@@ -78,6 +78,34 @@ classdef HistdbClientTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function aCombinedTableLeadsBackToTheProfileItWasMadeFrom(tc)
+            stem = "SUBJ-ID-1174IHC_ECM26A260608S1_1A_L_WFA-PV_Z3_260616_1";
+            data = string(fullfile(tc.Top, "SUBJ-1", "s1"));
+            values = string(fullfile(data, stem + "_values.csv"));
+            edit = histdb.Run("histology_analysis/roi_edit");
+            write_values_csv(values, (0:9)', (1:10)');
+            edit.output(values, Kind = "roi_profile");
+            edit.finish();
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(edit.RunId), "done");
+
+            out = string(fullfile(tc.Top, "analysis", "combined.csv"));
+            mkdir(fileparts(out));
+            combine_values_csv(data, outCSV = out);
+            d = dir(fullfile(fileparts(out), ".provenance", "*.json"));
+            tc.assertNumElements(d, 1);
+            rec = jsondecode(fileread(fullfile(d.folder, d.name)));
+            tc.verifyEqual(labclient.Outbox.stateOf(string(rec.run_id)), "pending", "kept in the outbox");
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(string(rec.run_id)), "done");
+
+            made = jsondecode(fileread(edit.SidecarFile));
+            E = tc.Fake.Inputs;
+            tc.verifyTrue(any(lower(E.event_id) == lower(string(rec.run_id)) & ...
+                lower(E.artifact_id) == lower(string(made.outputs.artifact_id))), ...
+                "the combine is an analysis with an input edge to the profile it read");
+        end
+
         function anOverwrittenFileIsRecordedReplaced(tc)
             r1 = tc.writeAgain("first");
             labclient.Sync.flush(Budget = 10);
