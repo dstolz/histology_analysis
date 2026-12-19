@@ -125,16 +125,17 @@ previewTable.Layout.Column = [1 4];
 % than by finding it in a list, so it is a button as well as the first row of
 % the dropdown it sets.
 restoreButton = uibutton(grid, "push", Text = "Restore Default", ...
+    Icon = browser_icon("restore"), ...
     ButtonPushedFcn = @(~, ~) restore_default());
 restoreButton.Layout.Row = 7;
 restoreButton.Layout.Column = 1;
 
-cancelButton = uibutton(grid, "push", Text = "Cancel", ...
+cancelButton = uibutton(grid, "push", Text = "Cancel", Icon = browser_icon("cancel"), ...
     ButtonPushedFcn = @(~, ~) finish(false));
 cancelButton.Layout.Row = 7;
 cancelButton.Layout.Column = 3;
 
-applyButton = uibutton(grid, "push", Text = "Apply", ...
+applyButton = uibutton(grid, "push", Text = "Apply", Icon = browser_icon("check"), ...
     ButtonPushedFcn = @(~, ~) finish(true));
 applyButton.Layout.Row = 7;
 applyButton.Layout.Column = 4;

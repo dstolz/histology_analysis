@@ -30,7 +30,7 @@ tabField.Layout.Column = [2 3];
 
 uilabel(layout, Text = "Service account key:", HorizontalAlignment = "right");
 keyField = uieditfield(layout, "text", Value = obj.SheetCredentials);
-uibutton(layout, Text = "Browse...", ...
+uibutton(layout, Text = "Browse...", Icon = browser_icon("folder-choose"), ...
     ButtonPushedFcn = @(~,~) browse_for_key(dialog, keyField));
 
 status = uilabel(layout, ...
@@ -40,7 +40,7 @@ status = uilabel(layout, ...
 status.Layout.Row = 4;
 status.Layout.Column = [1 3];
 
-testButton = uibutton(layout, Text = "Test Connection");
+testButton = uibutton(layout, Text = "Test Connection", Icon = browser_icon("plug"));
 testButton.Layout.Row = 5;
 testButton.Layout.Column = 1;
 
@@ -60,8 +60,10 @@ uilabel(buttons, Text = "");
 
 accepted = false;
 
-uibutton(buttons, Text = "Cancel", ButtonPushedFcn = @(~,~) close(dialog));
-uibutton(buttons, Text = "OK", ButtonPushedFcn = @(~,~) accept());
+uibutton(buttons, Text = "Cancel", Icon = browser_icon("cancel"), ...
+    ButtonPushedFcn = @(~,~) close(dialog));
+uibutton(buttons, Text = "OK", Icon = browser_icon("check"), ...
+    ButtonPushedFcn = @(~,~) accept());
 
 uiwait(dialog);
 

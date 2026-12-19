@@ -100,12 +100,13 @@ editor.FontName = "Consolas";
 % close request writes to it exactly as the button does.
 outcome = struct(accepted = false, text = body);
 
-cancelButton = uibutton(grid, "push", Text = "Cancel", ...
+cancelButton = uibutton(grid, "push", Text = "Cancel", Icon = browser_icon("cancel"), ...
     ButtonPushedFcn = @(~,~) finish(false));
 cancelButton.Layout.Row = 3;
 cancelButton.Layout.Column = 2;
 
 openButton = uibutton(grid, "push", Text = "Open Issue", ...
+    Icon = browser_icon("external-link"), ...
     ButtonPushedFcn = @(~,~) finish(true));
 openButton.Layout.Row = 3;
 openButton.Layout.Column = 3;
