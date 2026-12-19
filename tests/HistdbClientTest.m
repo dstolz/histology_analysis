@@ -423,6 +423,54 @@ classdef HistdbClientTest < matlab.unittest.TestCase
             tc.verifyFalse(contains(string(b.record.event.attributes_json), "elsewhere"));
         end
 
+        function theEventCarriesTheWholeRecordAndItsFile(tc)
+            run = tc.oneRun();
+            file = run.finish();
+            rec = jsondecode(fileread(file));
+            [b, ~] = labclient.Outbox.read(run.RunId);
+            tc.verifyEqual(string(b.record.event.detail.parameters_json), string(fileread(file)), ...
+                "the parameters are the record, as its file holds it");
+            own = b.record.outputs(string({b.record.outputs.artifact_id}) == string(rec.record_artifact_id));
+            tc.assertNumElements(own, 1, "the record's file is an output of its event");
+            tc.verifyEqual(string(own.path), string(file));
+            tc.verifyEqual(string(own.role), "report");
+            tc.verifyEqual(string(own.kind), "run_record");
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "done");
+            A = tc.Fake.Artifacts;
+            tc.verifyTrue(any(lower(string(A.artifact_id)) == lower(string(rec.record_artifact_id))), ...
+                "the record's file is registered in the database");
+        end
+
+        function anInputIsLinkedWhenItsProducerArrivesLater(tc)
+            s = labclient.Settings.load();
+            s.Enabled = false;                       % the producer's record is kept on disk only
+            labclient.Settings.save(s);
+            made = tc.writeFile("SUBJ-1/s2/p_values.csv", "5,6");
+            producer = histdb.Run("histology_analysis/roi_edit");
+            producer.output(made, Kind = "roi_profile");
+            rec1 = jsondecode(fileread(producer.finish()));
+            s.Enabled = true;
+            labclient.Settings.save(s);
+
+            consumer = histdb.Run("histology_analysis/test_step");
+            consumer.input(made, Kind = "line_profile");
+            consumer.output(tc.writeFile("analysis/from_p.csv", "p"));
+            consumer.finish();
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(consumer.RunId), "done", "sent before its input's producer");
+
+            r = histdb.backfill(tc.Top);
+            tc.verifyEqual(r.queued, 1, "the producer's record, kept now");
+            labclient.Sync.flush(Budget = 20);
+            labclient.Sync.flush(Budget = 20);
+            tc.verifyEqual(labclient.Outbox.stateOf(producer.RunId), "done");
+            E = tc.Fake.Inputs;
+            tc.verifyTrue(any(lower(E.event_id) == lower(consumer.RunId) & ...
+                lower(E.artifact_id) == lower(string(rec1.outputs(1).artifact_id))), ...
+                "the input is linked to the file its producer wrote, though the producer arrived later");
+        end
+
         function aRecordThatCannotBeKeptIsALineInTheLogAndNoError(tc)
             bad = tc.writeFile("analysis/.provenance/not-a-record.json", "{ this is not JSON");
             lastwarn("");

@@ -86,6 +86,60 @@ classdef HistdbRunTest < matlab.unittest.TestCase
             tc.verifyEqual(string(rec.outputs(1).format), "csv");
         end
 
+        function anInputTakesTheIdAnEarlierRecordGaveTheFile(tc)
+            made = tc.writeFile("s/v_values.csv", "1,2");
+            first = histdb.Run("histology_analysis/test_step");
+            first.output(made, Kind = "line_profile");
+            rec1 = jsondecode(fileread(first.finish()));
+
+            out = tc.writeFile("out/table.csv", "t");
+            second = histdb.Run("histology_analysis/test_step");
+            second.input(made, Kind = "line_profile");
+            second.output(out);
+            rec2 = jsondecode(fileread(second.finish()));
+            tc.verifyEqual(string(rec2.inputs(1).artifact_id), string(rec1.outputs(1).artifact_id), ...
+                "the file the first run wrote, by its id: the database links it whichever record arrives first");
+            tc.verifyEqual(string(rec2.inputs(1).sha256), string(rec1.outputs(1).sha256));
+        end
+
+        function anUnhashedInputIsKnownByItsSizeAndTime(tc)
+            made = tc.writeFile("s/w_values.csv", "3,4");
+            first = histdb.Run("histology_analysis/test_step");
+            first.output(made);
+            rec1 = jsondecode(fileread(first.finish()));
+
+            second = histdb.Run("histology_analysis/test_step");
+            second.input(made, Hash = false);
+            second.output(tc.writeFile("out/u.csv", "u"));
+            rec2 = jsondecode(fileread(second.finish()));
+            tc.verifyEqual(string(rec2.inputs(1).artifact_id), string(rec1.outputs(1).artifact_id));
+            tc.verifyEqual(string(rec2.inputs(1).sha256), string(rec1.outputs(1).sha256), ...
+                "the SHA-256 the earlier record holds for the file as it is");
+        end
+
+        function anInputNoRecordNamesHasNoId(tc)
+            in = tc.writeFile("loose.txt", "loose");
+            run = histdb.Run("histology_analysis/test_step");
+            run.input(in);
+            run.output(tc.writeFile("out/o.txt", "o"));
+            rec = jsondecode(fileread(run.finish()));
+            tc.verifyEqual(string(rec.inputs(1).artifact_id), "", "never a guess");
+            tc.verifyEqual(string(rec.inputs(1).sha256), sha256Text("loose"));
+        end
+
+        function theRecordNamesAnIdForItsOwnFile(tc)
+            run = histdb.Run("histology_analysis/test_step");
+            run.output(tc.writeFile("r.txt", "r"));
+            rec = jsondecode(fileread(run.finish()));
+            tc.verifyMatches(string(rec.record_artifact_id), "^[0-9a-f]{8}-[0-9a-f]{4}-4");
+            tc.verifyNotEqual(string(rec.record_artifact_id), string(rec.outputs(1).artifact_id));
+        end
+
+        function filesAreHashedHereUpToTheClientsLimit(tc)
+            tc.verifyEqual(histdb.Run.hashLimitBytes(), 256 * 2^20, ...
+                "without the client, the client's default HashInProcessMB");
+        end
+
         function overwrittenBytesAreNamed(tc)
             out = tc.writeFile("o.txt", "old");
             run = histdb.Run("histology_analysis/test_step");

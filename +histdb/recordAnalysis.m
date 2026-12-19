@@ -7,13 +7,23 @@ function [kept, status, why] = recordAnalysis(file)
 % "One shape for every program"). histdb.Run calls it when a run finishes, and
 % histdb.backfill for records kept while the database was off.
 %
-% The record becomes one analysis event (labclient.Bundles.event, tool "histology_analysis") whose id is
-% the run's id: its inputs and outputs are the files the run read and wrote
-% (with their SHA-256, so the database can tell copies and earlier versions
-% apart; an output that overwrote an earlier run's file names that file's
-% artifact in Replaces, and the event is sent after the earlier run's record
-% when that is in the outbox), the subject is the run's one subject or none, and the code version,
-% parameters and environment are the record's. The event is always built from
+% The record becomes one analysis event (labclient.Bundles.event, tool
+% "histology_analysis") whose id is the run's id, by the lab database's rules
+% as the lab's other programs record theirs:
+%   - parameters: the record itself, its file's JSON text as written;
+%   - inputs: the files the run read, each by the artifact id an earlier
+%     record gave it (the database links it to the event that wrote it
+%     whichever record reaches it first), else by its SHA-256 (found when the
+%     database has the file), else listed by the client as unresolved;
+%   - outputs: the files the run wrote, with their SHA-256 (so the database
+%     can tell copies and earlier versions apart; an output that overwrote an
+%     earlier run's file names that file's artifact in Replaces, and the event
+%     is sent after the earlier run's record when that is in the outbox), and
+%     the record's own file beside them (role report, kind run_record, its
+%     record_artifact_id). An output too large to hash in MATLAB is hashed by
+%     the client out of process, started here;
+%   - the subject is the run's one subject or none, and the code version and
+%     environment are the record's. The event is always built from
 % the record file as written, so a record kept now and one kept later by
 % histdb.backfill, from this computer or another and whatever the folder is
 % called there, has the same digest, and the database writes it once
@@ -67,13 +77,14 @@ function [status, kept] = keep(file)
 
 % The file as written, never the struct the run still holds: the same text
 % gives the same event, however often and from wherever it is kept.
-rec = jsondecode(fileread(file));
+recordText = readTextUtf8(file);
+rec = jsondecode(recordText);
 
 inputs = labclient.Bundles.noItems();
 for f = asList(rec.inputs)
     inputs(end + 1) = labclient.Bundles.item(string(f.path), Role = string(f.role), ...
         Kind = string(f.kind), Format = string(f.format), Sha256 = string(f.sha256), ...
-        Snapshot = snapshotOf(f)); %#ok<AGROW>
+        ArtifactId = member(f, "artifact_id"), Snapshot = snapshotOf(f)); %#ok<AGROW>
 end
 
 outputs = labclient.Bundles.noItems();
@@ -98,6 +109,10 @@ for f = asList(rec.outputs)
         ArtifactId = string(f.artifact_id), Replaces = replaces, Attributes = attributes, ...
         Snapshot = snapshotOf(f)); %#ok<AGROW>
 end
+own = ownFile(rec, file);
+if ~isempty(own)
+    outputs(end + 1) = own;
+end
 
 environment = struct("app", string(rec.app), "code_text", string(rec.code_text), ...
     "matlab_release", string(rec.matlab_release), "host", string(rec.host), ...
@@ -106,7 +121,7 @@ environment = struct("app", string(rec.app), "code_text", string(rec.code_text),
 detail = struct( ...
     "pipeline_name", string(rec.pipeline_name), ...
     "code_version", string(rec.code_version), ...
-    "parameters_json", string(jsonencode(rec.parameters)), ...
+    "parameters_json", recordText, ...   % the whole record, as its file holds it
     "environment_json", string(jsonencode(environment)), ...
     "started_at", string(rec.started_at), ...
     "finished_at", string(rec.finished_at), ...
@@ -150,7 +165,54 @@ b = labclient.Bundles.seal(b);
 status = string(labclient.Outbox.put(b));
 kept = true;
 labclient.DB.outboxChanged();
+startLarge(b);
 
+end
+
+function it = ownFile(rec, file)
+%OWNFILE The record's own file as an output of its event, or [] when it is not beside the outputs.
+%   The file the record names by its record_artifact_id is the one Run wrote
+%   beside its first output (<folder>/.provenance/<name>), whichever copy of
+%   it is read here, so the same record gives the same bundle. A record kept
+%   in the fallback folder (no outputs, or a folder that could not take it)
+%   is not under a storage root, and would hold its event: it is not named.
+it = [];
+id = member(rec, "record_artifact_id");
+outs = asList(rec.outputs);
+if id == "" || isempty(outs)
+    return
+end
+[~, recName, recExt] = fileparts(file);
+beside = string(fullfile(fileparts(string(outs(1).path)), ".provenance", recName + recExt));
+if ~isfile(beside)
+    return
+end
+h = sha256File(file);
+if sha256File(beside) ~= h
+    return
+end
+it = labclient.Bundles.item(beside, Role = "report", Kind = "run_record", Format = "json", ...
+    Sha256 = h, ArtifactId = id);
+end
+
+function startLarge(b)
+%STARTLARGE Start the client's out-of-process hashing of the outputs too large to hash in MATLAB.
+%   The client's timer would start them too (labclient.Hasher.work); this
+%   starts them at once, as the lab's other programs do. A job that cannot be
+%   started is a warning: the record is in the outbox, and the timer tries again.
+o = b.record.outputs;
+if isempty(o); return; end
+limit = labclient.Hasher.limitBytes();
+for k = 1:numel(o)
+    if strlength(string(o(k).sha256)) == 64 || ~(double(o(k).bytes) > limit)
+        continue
+    end
+    try
+        labclient.Hasher.start(o(k), b.bundle_id + "_" + k, "histology_analysis");
+    catch ME
+        warning("histdb:Hash", "The lab database client could not start hashing %s: %s", o(k).path, ME.message);
+    end
+end
 end
 
 function list = asList(x)

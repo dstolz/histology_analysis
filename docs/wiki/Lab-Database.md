@@ -62,13 +62,39 @@ A record holds:
 - `started_at`, `finished_at`, `status` and `error`.
 - `parameters`: the settings the run used. For an ECM Browser export, these are the view, as
   **Copy code** would write it.
-- `inputs` and `outputs`: each file's path, size, time and SHA-256. An output that
-  overwrote a file also has `replaces_sha256`, the hash of the bytes it replaced. When the earlier run's record (found by file name and SHA-256) is in the same `.provenance` folder, it also has
-  `replaces_artifact_id` and `replaces_run_id`, so the database records the earlier file as
-  replaced and keeps one present file at the path. Without that record nothing is guessed.
-  An output that holds the same bytes an earlier record names for that file has that record's
-  `artifact_id`: it is the same file, and the database registers a file's bytes once. When
-  several earlier records name the bytes, the first one is used.
+- `record_artifact_id`: the id of the record's own file in the database.
+- `inputs` and `outputs`: each file's path, size, time, SHA-256 and `artifact_id`.
+  - An input that an earlier record in the `.provenance` folder beside it names as it is now
+    (the same SHA-256, or, when it was not hashed, the same size and time) has that record's
+    `artifact_id`, so the database links the input to the run that wrote it whichever of the
+    two records reaches it first. Any other input has none: nothing is guessed.
+  - An output that overwrote a file also has `replaces_sha256`, the hash of the bytes it
+    replaced. When the earlier run's record (found by file name and SHA-256, or size and time)
+    is in the same `.provenance` folder, it also has `replaces_artifact_id` and
+    `replaces_run_id`, so the database records the earlier file as replaced and keeps one
+    present file at the path. Without that record nothing is guessed.
+  - An output that holds the same bytes an earlier record names for that file has that
+    record's `artifact_id`: it is the same file, and the database registers a file's bytes
+    once. When several earlier records name the bytes, the first one is used.
+
+Files are hashed as the lab database client hashes them: up to its **HashInProcessMB**
+(256 MB unless set otherwise in the Database window) in MATLAB, when the run ends. A larger
+output is recorded without its SHA-256, and the client hashes it in a separate process once
+the record is kept, so no run waits for it. A larger file that a run writes again at its place
+with the size it had is hashed in MATLAB after all, when the hash of the version before is
+known: only its bytes say whether it is the same file or a new one that replaces it. A larger
+input is recorded without its SHA-256 unless an earlier record names it as it is.
+
+In the lab database each record is one analysis event, recorded by the same rules as the lab's
+other programs record theirs:
+
+- its parameters are the whole record, the JSON text of its file;
+- its inputs are linked by `artifact_id` where the record has one, else by SHA-256 (when the
+  database has that file at that place); any other input is listed in the event as
+  unresolved;
+- its outputs are the files the run wrote and the record's own file (role `report`, kind
+  `run_record`), when the record is in the `.provenance` folder beside them. A record kept in
+  the folder for application data is not under a storage root, so its file is not registered.
 
 ## When it is sent
 

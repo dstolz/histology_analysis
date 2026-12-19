@@ -53,6 +53,13 @@ How it is built here:
 - A record names the login it was made under (`db_username`, `person_id`, `person_email`), and
   `histdb.recordAnalysis` records it for that login. Everything in the bundle's record comes from the
   record file, never from the computer that keeps it (its digest must be the same everywhere).
+- The event follows the client's rules as `ephys_analysis` (`pipeline/LabCapture.m`) does:
+  `parameters_json` is the record file's text; an input carries the `artifact_id` an earlier
+  record beside it gave the file (by SHA-256, or size and time when unhashed), else its SHA-256;
+  the record's own file is an output (`report` / `run_record`, `record_artifact_id`) when it is
+  beside the outputs; files are hashed in MATLAB up to `labclient.Hasher.limitBytes`
+  (`Run.hashLimitBytes`), larger outputs by the client out of process (started at once), and a
+  larger output rewritten at its place with the same size is hashed when the old hash is known.
 - The analyses must give the same results with and without the client (`HistdbInvarianceTest`).
 
 ## Tests
