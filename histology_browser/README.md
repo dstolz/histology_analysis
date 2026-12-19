@@ -377,8 +377,10 @@ it mirrors and then runs that control's own callback, so a menu choice and a cli
 the same path, and `syncDisplayMenu` pushes the panel's state back the other way. Dropdowns
 become checked submenus, checkboxes become checked items, and the numeric settings (contrast
 percentiles, max tiles, profile size, ROI band width) become items that prompt for a value
-and show it in their own label. Anything that already has a keyboard shortcut routes through
-`runShortcut`, so menu, key, and button converge on one implementation.
+and show it in their own label. **Adjust Contrast...** opens the window described under
+[Adjusting the contrast](#adjusting-the-contrast). Anything that already has a keyboard
+shortcut routes through `runShortcut`, so menu, key, and button converge on one
+implementation.
 
 `Help` holds the keyboard shortcut list, a link that opens the
 [Gerbil Atlas Explorer](https://dstolz.github.io/GerbilAtlasExplorer/gerbil_atlas_explorer.html)
@@ -585,6 +587,82 @@ axes and have nothing to say about a pixel in a tile, so `onProfileOptionChanged
 straight to `renderProfilePlot` rather than through the render-key comparison described under
 **Redrawing only what changed**.
 
+## Adjusting the contrast
+
+The two fields on the Display panel set each tile's black and white points as percentiles of
+its own pixels, so a dim section and a bright one both fill the screen. **Contrast...** beside
+them opens a window for what those two numbers cannot do. **Display > Adjust Contrast...**, a
+tile's right-click menu and `Ctrl+Shift+C` open it too; that is the key Fiji uses for its
+Brightness/Contrast window.
+
+- **Black** and **White** fix a range, in image units, for the channel chosen under
+  **Channel**, the same in every tile, so sections can be compared by eye. The first move
+  starts from the range the marked tile is showing, and every other channel is fixed where it
+  stands, so nothing jumps.
+- **Gamma** bends the curve between black and white, `out = in ^ gamma` as in `imadjust` and
+  ImageJ. Below 1 lifts faint staining, above 1 sinks it.
+- **Measured on** says where the percentiles are taken. `Each tile` takes them from that tile
+  alone. `All tiles together` pools every tile on screen, which keeps the order of brightness
+  across sections and still ignores the outliers a fixed range has to be set around.
+- **RGB images** says how a composite is stretched. `Keep color balance` stretches the three
+  colors together, by percentiles of the brightest color at each pixel, so the balance the
+  file was exported with stays. `Stretch each color` uses each color's own percentiles, which
+  brings up a stain that was exported dim.
+
+The window is a `uifigure` with `WindowStyle = "alwaysontop"`, and it is not modal: the browser
+keeps working underneath it, and it closes with the browser. Its histogram is of the marked
+tile, so clicking another tile shows that tile's. The counts are on a log scale, because a
+section is mostly slide. The black and white points that tile is drawn with are drawn over
+them, and so is the transfer curve, dashed. While a slider is being dragged, the tiles are
+restretched at most every `LiveContrastInterval` seconds; the setting is saved when the slider
+is let go.
+
+Composites used to ignore the percentiles: an RGB file was scaled by its peak and drawn as it
+was, so the contrast fields did nothing on the `Composite` rendition. Every rendition now goes
+through the same two static functions, `contrastLimits` (where the points are) and
+`applyContrast` (the stretch and the gamma). The tiles, **Open in Figure** and the histogram
+all take their pixels from `tilePixels`, and **Export View** captures the tiles, so what is
+shown and what is exported cannot drift apart.
+
+Contrast and gamma are display settings. The profiles, the `*values.csv` files and every
+measurement read the original pixels.
+
+### One range per channel
+
+A fixed range belongs to one channel. `ContrastRanges` is a struct whose field names are channel
+keys (`channelKeys`): `ch1`, `ch2` and so on for the pages of a stack, `rgb` for a composite
+kept in balance, and `red`, `green` and `blue` for one stretched color by color. The channels
+of one section are different stains of unrelated brightness, so one range for all of them left
+the dimmer one black. A composite has keys of its own, apart from the stack's, because an 8-bit
+RGB file and a 16-bit page are not in the same units, and a range set on one would draw the
+other black or white.
+
+`fixedLimits` gives a page the ranges its channels have, and `contrastLimits` measures the
+percentiles only for the channels that have none. That keeps a slider drag under a fixed range
+from sorting every tile's pixels on every frame. `pageContrastLimits` lays the fixed ranges over
+the pooled percentiles in the same way under `All tiles together`.
+
+`tileChannels` lists a tile's channels with their keys, names and colors. The window's
+**Channel** list, the histogram's series, and "all channels" in `setContrast` all come from
+it. When a range is set while the percentiles are in force, `setContrast` fixes every other
+channel of the marked tile at the points it is drawn with, so the other channels do not change.
+Switching a composite between `Keep color balance` and `Stretch each color` under a fixed range
+carries the range across. Each color takes the `rgb` range, which draws the same picture. Going
+back, `rgb` takes the span from the lowest black to the highest white, which keeps every color's
+range inside it.
+
+### Remembered for each stain
+
+`rememberStainContrast` and `applyStainContrast` follow the rule the colormap has always had.
+When the selection is all one stain, each contrast change is recorded for that stain, and
+selecting that stain again brings it back before the tiles are drawn. A stain with nothing
+recorded keeps the contrast on screen. A selection of several stains is no stain's, so it
+records nothing and restores nothing. The settings are kept as the JSON `encodeContrast`
+writes, in `ContrastStains` and `ContrastStainSettings`, and saved as two string arrays. The
+contrast in force is saved as one more such line, under `Contrast`. All of them come back through
+`decodeContrast`, which checks every value on its own, so a stale value is replaced and the rest
+are kept. A stain whose saved line cannot be read at all is dropped.
+
 ## Keyboard shortcuts
 
 uifigure menus ignore the `Accelerator` property, so every shortcut is bound on the figure
@@ -612,6 +690,7 @@ rendered from it, so a shortcut cannot be advertised in one place and bound in a
 | `Ctrl+Shift+B` | Click on the image to mark the brain surface |
 | `Esc` | Leave ROI editing |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` | Line ROI / sampling band / intensity shading / brain surface marks on or off |
+| `Ctrl+Shift+C` | Open the contrast and gamma window |
 | `Ctrl+Shift+D` / `Ctrl+Shift+P` | Hide or show the data column / the display row |
 | `Ctrl+H` | Hide or show both together |
 | `Ctrl+O` | Redraw the view in a normal figure |
@@ -707,11 +786,14 @@ intensity shading, the band grid, the state badge, the tile title, or a profile 
 only from bare axes.
 
 A tile's menu names the section it came up on at the top, then offers the rendition, the
-channel, the colormap, the panel background, the four overlay switches, **Edit ROI**,
-**Draw Line**, **Open Containing Folder**, **Open in Fiji**, **Open in Figure** and **Export
-View**. The four per-tile items act on the tile that was actually right-clicked rather than on
-the first selected row: they point the ROI controls at that section — the same thing a plain left-click
-on the tile does — and then run the same action the button and the keyboard shortcut run.
+channel, the colormap, the panel background, **Adjust Contrast...**, the four overlay
+switches, **Edit ROI**, **Draw Line**, **Open Containing Folder**, **Open in Fiji**, **Open in
+Figure** and **Export View**. The four per-tile items act on the tile that was actually
+right-clicked rather than on the first selected row: they point the ROI controls at that
+section — the same thing a plain left-click on the tile does — and then run the same action
+the button and the keyboard shortcut run. **Adjust Contrast...** marks the clicked tile the
+same way, so the window opens on that tile's histogram, except while an ROI is being edited:
+then it leaves the mark where it is rather than raise the unsaved-ROI question.
 The selection is left alone, so the other sections stay on screen; an earlier version narrowed
 the selection to the clicked row instead, which blew that tile up to full screen in the act of
 asking to edit it. The profile plot's menu carries where the plot sits and the three
@@ -745,8 +827,17 @@ well as at the end of the drag. It falls back to a full redraw only when
 there is no tile to update: the layout may not have been built yet, or the section may have
 failed to read and be showing a placeholder, which has no image coordinates to put a line in.
 
-Changes that alter the pixels or the set of tiles — the rendition, the channel, the
-colormap, the contrast percentiles, **Max tiles**, and the background — still rebuild the
-whole layout, because they have to. Every display control shares one callback, so which of
-the two happened is settled by comparing the settings in force against the ones the tiles on
-screen were drawn from, rather than by trusting each control to route itself.
+A contrast change keeps the layout too. The percentiles, the fixed range, the gamma, the
+scope and the RGB mode change what each picture's pixels map to, not which pictures there are
+or where they sit, so `refreshTileImages` restretches each tile's `CData` in place and the
+overlays are redrawn on top. That is what lets the Adjust Contrast sliders preview while they
+are dragged. The render key is split in two for this: `tileRenderKey` names the tiles and
+`contrastRenderKey` how they are stretched, and when only the second has changed, the tiles
+are restretched. A tile whose pixels come back a different size, for example a file that was
+rewritten meanwhile, sends the whole view back through `renderSelection`.
+
+Changes that alter which pixels are shown or the set of tiles — the rendition, the channel,
+the colormap, **Max tiles**, and the background — still rebuild the whole layout, because they
+have to. Every display control shares one callback, so which of the three happened is settled
+by comparing the settings in force against the ones the tiles on screen were drawn from,
+rather than by trusting each control to route itself.

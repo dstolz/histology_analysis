@@ -50,6 +50,7 @@ instead when a field was the last thing you clicked.
 | `Ctrl+2` | Sampling band on or off |
 | `Ctrl+3` | Shade the ROI by intensity, or not |
 | `Ctrl+4` | Brain surface marks on or off |
+| `Ctrl+Shift+C` | Open the contrast and gamma window |
 | `Ctrl+Shift+D` | Hide or show the lookup and catalog column |
 | `Ctrl+Shift+P` | Hide or show the display controls above the tiles |
 | `Ctrl+H` | Hide or show the data column and the display row together |
