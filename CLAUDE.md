@@ -28,7 +28,7 @@ Before changing anything about it, read `external/CarasLabDB-client/INTEGRATING.
 
 How it is built here:
 
-- `histdb.available` loads the client with `useLabClient(10)` and registers the tool; it is false
+- `histdb.available` loads the client with `useLabClient(14)` and registers the tool; it is false
   (with a sentence, its second output) when the submodule is not checked out, MATLAB is older than
   R2024b, or `HISTDB_NO_CLIENT=1`. Everything else in `histdb` does nothing when it says false.
 - `histdb.Run` writes a provenance record (`histology-provenance/1`) beside the outputs whether or
