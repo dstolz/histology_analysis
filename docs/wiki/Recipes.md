@@ -257,7 +257,7 @@ C = crop_roi_image(projPath, roiPath, rotate = true, padding = 50, suffix = "_AC
   ROI coordinates are in that image's pixels.
 - **Provenance.** Each crop keeps a record of the image and ROI files it was cut from, the
   settings and the code version, in a `.provenance` folder beside it (see
-  [Lab Database and Provenance](Lab-Database-and-Provenance)).
+  [Lab database](Lab-Database)).
 - **Without rotation.** The crop is the band's bounding box, and the pixel values are the
   original ones.
 - **With `rotate = true`.**

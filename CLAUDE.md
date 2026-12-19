@@ -31,21 +31,28 @@ How it is built here:
 - `histdb.available` loads the client with `useLabClient(14)` and registers the tool; it is false
   (with a sentence, its second output) when the submodule is not checked out, MATLAB is older than
   R2024b, or `HISTDB_NO_CLIENT=1`. Everything else in `histdb` does nothing when it says false.
+- The door has the guide's names: `available`, `start`, `suspend`, `flush`, `lamp`, `openWindow`,
+  `recordAnalysis` (this program's record<What>) and `isolate`. None of them throws; what one
+  could not do is one line in the log, `Lab database: the run was not recorded (<reason>).`
 - `histdb.Run` writes a provenance record (`histology-provenance/1`) beside the outputs whether or
-  not the client is here; `histdb.enqueue` turns a record file into an analysis event in the
-  outbox, and `histdb.backfill` queues records that were written while the client was off.
+  not the client is here; `histdb.recordAnalysis` turns a record file into an analysis event in the
+  outbox, and `histdb.backfill` keeps records that were written while the client was off. A
+  preview (`batch_detect_brain_surface(..., DryRun = true)`) has no run and no record.
 - Both `addpath_nogit.m` files keep the submodule out of the path; do not `genpath` the repository
   without that exclusion.
-- The lamp (`histdb.lamp`) is at the right end of the status bar of both apps, and
-  **Help ▸ Lab Database...** opens the Database window in both. The histology browser has no
-  Ctrl+Shift+D for it: that key is its data-column toggle.
+- The lamp (`histdb.lamp`) is at the right end of the status bar of both apps, in a 190 px
+  column, and **Help ▸ Lab Database...** opens the Database window in both (neither has a File
+  menu). In the histology browser Ctrl+Shift+D opens it too; its data column is Ctrl+Shift+L. The
+  ECM Browser has no keyboard shortcuts.
+- The wiki page is `docs/wiki/Lab-Database.md`, "Lab database", with the guide's sections in
+  the guide's order.
 - The sender starts with the lamp and when a
   run's record goes to the outbox (`histdb.start`). An output with the bytes an earlier record
   names for that file takes that record's `artifact_id`; `earlierOutput` returns the earliest
   record of the bytes, the one whose artifact the database holds.
 - A record names the login it was made under (`db_username`, `person_id`, `person_email`), and
-  `histdb.enqueue` records it for that login. Everything in the bundle's record comes from the
-  record file, never from the computer that queues it (its digest must be the same everywhere).
+  `histdb.recordAnalysis` records it for that login. Everything in the bundle's record comes from the
+  record file, never from the computer that keeps it (its digest must be the same everywhere).
 - The analyses must give the same results with and without the client (`HistdbInvarianceTest`).
 
 ## Tests

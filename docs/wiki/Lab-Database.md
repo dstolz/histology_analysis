@@ -1,4 +1,4 @@
-# Lab Database and Provenance
+# Lab database
 
 Every analysis run keeps a record of what it read, what it wrote, and the code and settings
 that produced it. This record is the run's **provenance**. It is saved as a small file next to
@@ -20,7 +20,7 @@ These runs keep a provenance record:
 | `histdb.saveTracked` (used by `S_ECManalysis` to save the browser export) | `histology_analysis/browser_export` | the values, ROI and surface files of the table's rows | the `.mat` |
 | `ecm_attach_project_info(..., SaveTo=)` | `histology_analysis/ecm_attach_project` | the project sheet CSV, `InputFiles` | the saved `full.mat` |
 | `ecm_export_for_r` | `histology_analysis/ecm_export_for_r` | the `full.mat` | the profiles and sections CSVs |
-| `batch_detect_brain_surface` | `histology_analysis/batch_detect_brain_surface` | the ROI files and images | the surface marks it wrote, the report CSV |
+| `batch_detect_brain_surface` (not with `DryRun = true`) | `histology_analysis/batch_detect_brain_surface` | the ROI files and images | the surface marks it wrote, the report CSV |
 | Saving an ROI edit in the browser | `histology_analysis/roi_edit` | the image measured | the `.roi`, values and surface files |
 | ECM Browser **Save plot** / **Save data** | `histology_analysis/ecm_browser_plot` / `_data` | `sourceFiles` of the analysis | the file saved |
 | `crop_roi_image` | `histology_analysis/crop_roi_image` | the image, and the `.roi` file and its surface sidecar when the line is given as a file | the crop |
@@ -31,6 +31,9 @@ combine on **Load** writes none. A combine that stopped before the last file (ca
 an unreadable file with `continueOnError = false`) is recorded as failed, with how many files
 the table holds. A crop given its line as a struct keeps the line in the record's
 `parameters`, since there is no `.roi` file to name.
+
+A preview is not recorded: `batch_detect_brain_surface(..., DryRun = true)` writes no mark and
+keeps no record. The tests keep nothing in your outbox (see [Testing](#testing)).
 
 Each record is a JSON file in a `.provenance` folder next to the run's first output:
 `<folder>\.provenance\<time>_<step>_<id>.json`. Its format is `histology-provenance/1`. A
@@ -69,13 +72,14 @@ A record holds:
 
 ## When it is sent
 
-Each run's record goes to this program's outbox on this computer, named `histology_analysis`,
+Each run's record is kept on this computer, in this program's outbox (`histology_analysis`),
 when the run ends. A timer of the client sends what waits, one record at a time, when the
 server answers. The timer starts when the histology browser or the ECM Browser opens, and when
-a run puts a record in the outbox, so a script with no window sends too (`histdb.start()`
-starts it by hand). Nothing is sent while `batch_detect_brain_surface` runs.
+a run's record is kept, so a script with no window sends too (`histdb.start()` starts it by
+hand; `histdb.flush()` sends at once, after a run). Nothing is sent while
+`batch_detect_brain_surface` runs.
 
-Work done while the database was off is recorded afterwards from the records on disk:
+Work done while the database was off can be recorded afterwards, from the records on disk:
 `histdb.backfill("D:/GM6001_HISTOLOGY")` puts every record the outbox doesn't hold yet into it.
 Running it twice is harmless, from this computer or another: the database writes a record once.
 
@@ -84,12 +88,10 @@ Running it twice is harmless, from this computer or another: the database writes
 Set up the database in the Database window, where you enter the server, your login and the
 storage roots. Every lab program on the computer shares that setup, one password and one
 sender. Open the window from the lamp at the right end of the status bar of the histology
-browser or the ECM Browser, from **Help ▸ Lab Database...** in either, or with
-`histdb.openWindow()`. From then on, each run's record also goes to the outbox. The lamp shows
-the state and how many records wait or need you.
-
-The histology browser has no Ctrl+Shift+D for the Database window, the key the lab's other
-programs use: there it hides and shows the data column.
+browser or the ECM Browser, from **Help ▸ Lab Database...** in either, with Ctrl+Shift+D in
+the histology browser (the key every lab program gives it; the data column is Ctrl+Shift+L
+there), or with `histdb.openWindow()`. From then on, each run's record is also kept for the
+lab database. The lamp shows the state and how many records wait or need you.
 
 ## Records that need you
 
@@ -100,10 +102,10 @@ the Database window. Nothing is lost meanwhile.
   (the lab NAS). A record whose files are under no root mapped on this computer is held until
   you map the root.
 - **Whose runs.** A record made with the client is recorded for the login it was made under.
-  Queued from another login, it is held until that person sends it, or you choose
+  Kept under another login, it is held until that person sends it, or you choose
   **Send as me**. A record made without the client names only the operating-system user.
-  `histdb.backfill` queues yours and leaves out other users' (it says how many);
-  `histdb.backfill(folder, Others = true)` queues those too, as your work.
+  `histdb.backfill` keeps yours and leaves out other users' (it says how many);
+  `histdb.backfill(folder, Others = true)` keeps those too, as your work.
 - **A subject the database does not know** holds its record until it is assigned.
 
 ## Working without the client
@@ -126,11 +128,17 @@ the door, the lamp, the menu entry and the records are to look in every lab prog
   out, MATLAB is older than R2024b, or another program in the same MATLAB already loaded an
   older client. Programs used together in one MATLAB should have their submodules on the same
   client commit.
-- `histdb.start(Parent=)`, `histdb.suspend()`, `histdb.lamp(grid, Row=, Column=, Parent=)`
-  and `histdb.openWindow(Parent=)` are the sender, the pause for a batch, the lamp and the
-  Database window. `histdb.Run` makes a run's record, `histdb.enqueue` puts a record file in
-  the outbox and `histdb.backfill` the ones left on disk. `histdb.isolate()` is for tests.
-  None of them raises an error.
+- The door has the guide's names: `histdb.start(Parent=)` (the sender), `histdb.suspend()`
+  (the pause for a run), `histdb.flush(Budget=)` (send now, after a run, never during one),
+  `histdb.lamp(grid, Row=, Column=, Parent=)`, `histdb.openWindow(Parent=)` (the Database
+  window), `histdb.recordAnalysis(file)` (this program's one kind of event: it keeps a run's
+  provenance record in the outbox as an analysis event, and returns whether it was kept) and
+  `histdb.isolate()` (for tests). None of them raises an error; what one could not do is one
+  line in the log, `Lab database: the run was not recorded (<reason>).`
+- `histdb.Run` makes a run's provenance record and calls `histdb.recordAnalysis` when the run
+  finishes; `histdb.backfill` keeps the records left on disk. `histdb.capturing()` is the
+  client's answer to whether records are kept here (`labclient.Sync.enabled`).
+- The tool's name is `histology_analysis`, the repository's name.
 
 ### Testing
 
@@ -148,4 +156,8 @@ tools\Run-Tests.ps1 -WithoutClient          # as on a computer without the clien
 `HistdbInvarianceTest` runs the ECM pipeline with no client, with the database off, with the
 server unreachable and with it answering. It checks that the tables, the CSVs for R and the
 prepared analysis are the same every time. `HistdbClientTest` checks that records reach the
-outbox and are sent once. Both use the client's fake server, so no database is needed.
+outbox and are sent once, that a record that cannot be kept costs only a line in the log, and
+that an analysis has an input edge to the file it read. `HistdbMissingSubmoduleTest` checks
+that a missing submodule turns recording off with a sentence. They use the client's fake
+server, so no database is needed. `-WithoutClient` sets `HISTDB_NO_CLIENT=1`, which only the
+tests use: it makes `histdb.available()` false, as on a computer without the client.
