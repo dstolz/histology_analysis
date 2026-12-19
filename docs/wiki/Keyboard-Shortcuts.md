@@ -51,7 +51,7 @@ instead when a field was the last thing you clicked.
 | `Ctrl+3` | Shade the ROI by intensity, or not |
 | `Ctrl+4` | Brain surface marks on or off |
 | `Ctrl+Shift+C` | Open the contrast and gamma window |
-| `Ctrl+Shift+D` | Hide or show the lookup and catalog column |
+| `Ctrl+Shift+L` | Hide or show the lookup and catalog column |
 | `Ctrl+Shift+P` | Hide or show the display controls above the tiles |
 | `Ctrl+H` | Hide or show the data column and the display row together |
 | `Ctrl+O` | Redraw the view in a normal figure |
@@ -63,6 +63,7 @@ instead when a field was the last thing you clicked.
 | Keys | Action |
 |---|---|
 | `F1` | Show the shortcut list |
+| `Ctrl+Shift+D` | Open the Database window of the [lab database](Lab-Database) |
 
 ## Interactive tools
 

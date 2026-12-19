@@ -11,7 +11,10 @@ function [tf, why] = available(opts)
 % histdb does nothing when it says false.
 %
 % The client is loaded once per MATLAB with useLabClient (interface version
-% 10), and this program is registered with it as the tool "histology_analysis".
+% 14, the submodule's), and this program is registered with it as the tool
+% "histology_analysis". When another program in the same MATLAB loaded an
+% older client first, the answer is false and WHY names both copies: update
+% that program's submodule, or use a MATLAB of its own.
 % It needs MATLAB R2024b or later; on an older release, or with the submodule
 % not checked out (git submodule update --init), the answer is false and WHY
 % says so. The environment variable HISTDB_NO_CLIENT=1 makes the answer false
@@ -52,7 +55,7 @@ if isempty(known)
             folder = fullfile(root, "external", "CarasLabDB-client");
             if isfile(fullfile(folder, "useLabClient.m"))
                 addpath(folder);
-                [known, reason] = useLabClient(10);
+                [known, reason] = useLabClient(14);
                 if known
                     labclient.Sync.registerTool("histology_analysis");
                 end

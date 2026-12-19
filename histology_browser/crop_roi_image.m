@@ -30,6 +30,14 @@ function C = crop_roi_image(imagePath, roi, options)
 % Lines are drawn starting outside the tissue, so the start is taken as the
 % surface end; surfaceAt = "end" says a line was drawn the other way.
 %
+% Each crop keeps its provenance in a .provenance folder beside it (histdb.Run,
+% "histology_analysis/crop_roi_image"): the image, the .roi file and its
+% surface sidecar it was cut from, with their SHA-256, the settings below
+% (and the line, when it was given as a struct), the code version and the
+% file written. When the lab database is set up on this computer the record
+% also goes to its outbox. Keeping it never changes the crop or stops it
+% being written.
+%
 % Parameters
 %   imagePath: The image the ROI was drawn against. ROI coordinates are pixels
 %       of the image profiles are measured from -- the projection, ProjPath in
@@ -129,6 +137,21 @@ else
     nPages = 1;
 end
 
+% The crop's provenance record, started once the crop is known to be possible.
+run = histdb.Run("histology_analysis/crop_roi_image", Parameters = crop_parameters(roi, options));
+run.input(imagePath, Kind = "section_image");
+
+if isstring(roi) || ischar(roi)
+    run.input(string(roi), Kind = "roi");
+    markPath = string(surface_mark_path(string(roi)));
+
+    if isfile(markPath)
+        run.input(markPath, Kind = "surface_mark");
+    end
+end
+
+run.willWrite(outputPath);
+
 pages = cell(nPages, 1);
 nOutside = 0;
 
@@ -142,11 +165,19 @@ for iPage = 1:nPages
     end
 end
 
-if strcmp(format, "tiff")
-    write_tiff(outputPath, pages, info);
-else
-    imwrite(pages{1}, outputPath);
+try
+    if strcmp(format, "tiff")
+        write_tiff(outputPath, pages, info);
+    else
+        imwrite(pages{1}, outputPath);
+    end
+catch ME
+    run.fail(ME);
+    rethrow(ME);
 end
+
+run.output(outputPath, Role = "derived", Kind = "roi_crop");
+run.finish();
 
 C = struct( ...
     "outputPath", outputPath, ...
@@ -162,6 +193,35 @@ C = struct( ...
 
 if options.rotate
     C.rowStep = G.step;
+end
+
+end
+
+function P = crop_parameters(roi, options)
+%CROP_PARAMETERS The settings a crop was cut with, for its provenance record.
+% The output folder is left out: it is a path of this computer, and the
+% record names the file written. A line given as a struct has no file for the
+% record to name, so its geometry is kept here instead.
+
+P = struct( ...
+    "rotate", options.rotate, ...
+    "surfaceAt", options.surfaceAt, ...
+    "padding", options.padding, ...
+    "interpolation", options.interpolation, ...
+    "fillValue", options.fillValue, ...
+    "suffix", options.suffix, ...
+    "overwrite", options.overwrite);
+
+if isstruct(roi) && isscalar(roi)
+    geometry = struct();
+
+    for name = ["x1", "y1", "x2", "y2", "strokeWidth", "surface"]
+        if isfield(roi, name)
+            geometry.(name) = roi.(name);
+        end
+    end
+
+    P.roi = geometry;
 end
 
 end

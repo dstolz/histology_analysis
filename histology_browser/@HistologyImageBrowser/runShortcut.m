@@ -118,6 +118,9 @@ switch action
     case "showShortcuts"
         obj.onShowShortcuts();
 
+    case "labDatabase"
+        histdb.openWindow(Parent = obj.Fig);
+
     otherwise
         % A binding naming an action with no arm here is a coding slip rather
         % than something the user did, so it is reported as one.

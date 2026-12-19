@@ -691,13 +691,14 @@ rendered from it, so a shortcut cannot be advertised in one place and bound in a
 | `Esc` | Leave ROI editing |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` | Line ROI / sampling band / intensity shading / brain surface marks on or off |
 | `Ctrl+Shift+C` | Open the contrast and gamma window |
-| `Ctrl+Shift+D` / `Ctrl+Shift+P` | Hide or show the data column / the display row |
+| `Ctrl+Shift+L` / `Ctrl+Shift+P` | Hide or show the data column / the display row |
 | `Ctrl+H` | Hide or show both together |
 | `Ctrl+O` | Redraw the view in a normal figure |
 | `Ctrl+Shift+O` | Open the marked section's image and ROIs in Fiji |
 | `Ctrl+P` | Export the view to an image file |
 | `Ctrl+Shift+F` | Open the folder holding the marked section's image |
 | `F1` | Show the shortcut list |
+| `Ctrl+Shift+D` | Open the Database window of the lab database |
 
 Every shortcut carries a modifier. Bare letters are not bound: a uifigure hands key presses
 to `WindowKeyPressFcn` whether or not an edit field has the caret, so typing into the search

@@ -4,7 +4,7 @@ function tf = capturing()
 %   and the client's database class usable). False, never an error, without the
 %   client.
 %
-% See also HISTDB.AVAILABLE, HISTDB.ENQUEUE.
+% See also HISTDB.AVAILABLE, HISTDB.RECORDANALYSIS.
 
 tf = false;
 if ~histdb.available()

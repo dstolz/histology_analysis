@@ -78,6 +78,34 @@ classdef HistdbClientTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function aCombinedTableLeadsBackToTheProfileItWasMadeFrom(tc)
+            stem = "SUBJ-ID-1174IHC_ECM26A260608S1_1A_L_WFA-PV_Z3_260616_1";
+            data = string(fullfile(tc.Top, "SUBJ-1", "s1"));
+            values = string(fullfile(data, stem + "_values.csv"));
+            edit = histdb.Run("histology_analysis/roi_edit");
+            write_values_csv(values, (0:9)', (1:10)');
+            edit.output(values, Kind = "roi_profile");
+            edit.finish();
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(edit.RunId), "done");
+
+            out = string(fullfile(tc.Top, "analysis", "combined.csv"));
+            mkdir(fileparts(out));
+            combine_values_csv(data, outCSV = out);
+            d = dir(fullfile(fileparts(out), ".provenance", "*.json"));
+            tc.assertNumElements(d, 1);
+            rec = jsondecode(fileread(fullfile(d.folder, d.name)));
+            tc.verifyEqual(labclient.Outbox.stateOf(string(rec.run_id)), "pending", "kept in the outbox");
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(string(rec.run_id)), "done");
+
+            made = jsondecode(fileread(edit.SidecarFile));
+            E = tc.Fake.Inputs;
+            tc.verifyTrue(any(lower(E.event_id) == lower(string(rec.run_id)) & ...
+                lower(E.artifact_id) == lower(string(made.outputs.artifact_id))), ...
+                "the combine is an analysis with an input edge to the profile it read");
+        end
+
         function anOverwrittenFileIsRecordedReplaced(tc)
             r1 = tc.writeAgain("first");
             labclient.Sync.flush(Budget = 10);
@@ -187,10 +215,10 @@ classdef HistdbClientTest < matlab.unittest.TestCase
             r2 = tc.writeAgain("second, longer");
             s.Enabled = true;
             labclient.Settings.save(s);
-            tc.verifyEqual(histdb.enqueue(r2.SidecarFile), "added");
+            tc.verifyEqual(statusOf(r2.SidecarFile), "added");
             before = labclient.Outbox.read(r2.RunId);
-            tc.verifyEqual(histdb.enqueue(r1.SidecarFile), "added");
-            tc.verifyEqual(histdb.enqueue(r2.SidecarFile), "unchanged", "the same bundle: one digest");
+            tc.verifyEqual(statusOf(r1.SidecarFile), "added");
+            tc.verifyEqual(statusOf(r2.SidecarFile), "unchanged", "the same bundle: one digest");
             tc.verifyEqual(labclient.Outbox.read(r2.RunId), before);
             labclient.Sync.flush(Budget = 10);
             tc.verifyEqual(labclient.Outbox.stateOf(r1.RunId), "done");
@@ -279,7 +307,9 @@ classdef HistdbClientTest < matlab.unittest.TestCase
         function theSameRecordQueuedTwiceIsOneRecord(tc)
             run = tc.oneRun();
             file = run.finish();
-            tc.verifyEqual(histdb.enqueue(file), "unchanged");
+            [kept, status] = histdb.recordAnalysis(file);
+            tc.verifyTrue(kept, "the record is in the outbox");
+            tc.verifyEqual(status, "unchanged");
         end
 
         function anUnreachableServerLeavesItWaiting(tc)
@@ -387,10 +417,85 @@ classdef HistdbClientTest < matlab.unittest.TestCase
             mkdir(elsewhere);
             copy = string(fullfile(elsewhere, name + ext));
             copyfile(file, copy);
-            tc.verifyEqual(histdb.enqueue(copy), "unchanged", "the same record under another folder: one digest");
+            tc.verifyEqual(statusOf(copy), "unchanged", "the same record under another folder: one digest");
             [b, ~] = labclient.Outbox.read(run.RunId);
             tc.verifySubstring(string(b.record.event.attributes_json), name + ext);
             tc.verifyFalse(contains(string(b.record.event.attributes_json), "elsewhere"));
+        end
+
+        function theEventCarriesTheWholeRecordAndItsFile(tc)
+            run = tc.oneRun();
+            file = run.finish();
+            rec = jsondecode(fileread(file));
+            [b, ~] = labclient.Outbox.read(run.RunId);
+            tc.verifyEqual(string(b.record.event.detail.parameters_json), string(fileread(file)), ...
+                "the parameters are the record, as its file holds it");
+            own = b.record.outputs(string({b.record.outputs.artifact_id}) == string(rec.record_artifact_id));
+            tc.assertNumElements(own, 1, "the record's file is an output of its event");
+            tc.verifyEqual(string(own.path), string(file));
+            tc.verifyEqual(string(own.role), "report");
+            tc.verifyEqual(string(own.kind), "run_record");
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "done");
+            A = tc.Fake.Artifacts;
+            tc.verifyTrue(any(lower(string(A.artifact_id)) == lower(string(rec.record_artifact_id))), ...
+                "the record's file is registered in the database");
+        end
+
+        function anInputIsLinkedWhenItsProducerArrivesLater(tc)
+            s = labclient.Settings.load();
+            s.Enabled = false;                       % the producer's record is kept on disk only
+            labclient.Settings.save(s);
+            made = tc.writeFile("SUBJ-1/s2/p_values.csv", "5,6");
+            producer = histdb.Run("histology_analysis/roi_edit");
+            producer.output(made, Kind = "roi_profile");
+            rec1 = jsondecode(fileread(producer.finish()));
+            s.Enabled = true;
+            labclient.Settings.save(s);
+
+            consumer = histdb.Run("histology_analysis/test_step");
+            consumer.input(made, Kind = "line_profile");
+            consumer.output(tc.writeFile("analysis/from_p.csv", "p"));
+            consumer.finish();
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(consumer.RunId), "done", "sent before its input's producer");
+
+            r = histdb.backfill(tc.Top);
+            tc.verifyEqual(r.queued, 1, "the producer's record, kept now");
+            labclient.Sync.flush(Budget = 20);
+            labclient.Sync.flush(Budget = 20);
+            tc.verifyEqual(labclient.Outbox.stateOf(producer.RunId), "done");
+            E = tc.Fake.Inputs;
+            tc.verifyTrue(any(lower(E.event_id) == lower(consumer.RunId) & ...
+                lower(E.artifact_id) == lower(string(rec1.outputs(1).artifact_id))), ...
+                "the input is linked to the file its producer wrote, though the producer arrived later");
+        end
+
+        function aRecordThatCannotBeKeptIsALineInTheLogAndNoError(tc)
+            bad = tc.writeFile("analysis/.provenance/not-a-record.json", "{ this is not JSON");
+            lastwarn("");
+            [kept, status, why] = histdb.recordAnalysis(bad);   % never an error
+            tc.verifyFalse(kept);
+            tc.verifyEqual(status, "failed");
+            tc.verifyNotEqual(why, "");
+            [msg, id] = lastwarn();
+            tc.verifyEqual(string(id), "histdb:NotRecorded");
+            tc.verifyTrue(startsWith(string(msg), "Lab database: the run was not recorded ("), ...
+                "one line in the log, in the guide's words");
+        end
+
+        function flushSendsWhatWaitsAndNothingWhileARunIsGoing(tc)
+            run = tc.oneRun();
+            run.finish();
+            busy = histdb.suspend();
+            res = histdb.flush(Budget = 5);
+            tc.verifyEqual(res.sent, 0);
+            tc.verifySubstring(res.message, "Nothing was sent");
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "pending");
+            clear busy
+            res = histdb.flush(Budget = 10);
+            tc.verifyEqual(res.sent, 1);
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "done");
         end
 
         function theSenderStartsWithoutAWindow(tc)
@@ -401,7 +506,21 @@ classdef HistdbClientTest < matlab.unittest.TestCase
             app = HistologyImageBrowser();
             tc.addTeardown(@() delete(app.Fig));
             tc.verifyNumElements(findall(app.Fig, "Tag", "LabClientLamp"), 1, "the lamp is in the status bar");
-            tc.verifyNumElements(findall(app.Fig, "Tag", "LabDatabaseMenu"), 1, "Help > Lab Database...");
+            menu = findall(app.Fig, "Tag", "LabDatabaseMenu");
+            tc.verifyNumElements(menu, 1, "Help > Lab Database...");
+            tc.verifyTrue(startsWith(string(menu.Text), "Lab Database..."));
+            keys = HistologyImageBrowser.keyBindings();
+            tc.verifyTrue(any(arrayfun(@(b) b.Action == "labDatabase" && b.Key == "d" ...
+                && isequal(b.Modifier, ["control", "shift"]), keys)), ...
+                "Ctrl+Shift+D opens the Database window, as in every lab program");
+            tc.verifyTrue(any(arrayfun(@(b) b.Action == "toggleDataColumn" && b.Key == "l" ...
+                && isequal(b.Modifier, ["control", "shift"]), keys)), "the data column is Ctrl+Shift+L");
         end
     end
+end
+
+
+function status = statusOf(file)
+%STATUSOF What histdb.recordAnalysis answered for FILE: "added", "unchanged", ...
+[~, status] = histdb.recordAnalysis(file);
 end

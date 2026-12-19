@@ -13,7 +13,7 @@ classdef Run < handle
     % reachable or even installed: the record on disk is the run's provenance,
     % and the database is told of it from there. When this computer keeps
     % records for the database (histdb.capturing), the same record goes to the
-    % lab database client's outbox (histdb.enqueue) and is sent when the server
+    % lab database client's outbox (histdb.recordAnalysis) and is sent when the server
     % answers; otherwise histdb.backfill sends it later.
     %
     % The record holds:
@@ -22,36 +22,55 @@ classdef Run < handle
     %   subject_id      the one subject the run is about ("" for several)
     %   code_version    the commit, "-dirty" with uncommitted changes
     %                   (histology_code_version); code_text, matlab_release
-    %   host, os_user, started_at, finished_at, status, error
+    %   host, os_user, started_at, finished_at, status, error (host and
+    %                   os_user as Windows, macOS and Linux each give them)
     %   db_username, person_id, person_email   who the lab database client
     %                   is set up for on this computer (histdb.capturing or
     %                   not); "" without the client. It is who the run is
     %                   recorded for, whoever puts the record in an outbox
     %   parameters      the settings the run was made with (a JSON object)
     %   metadata_source where the sections' metadata came from (kind, as_of)
-    %   inputs, outputs path, bytes, mtime, sha256, role, kind, format; an
-    %                   output also has artifact_id (minted here, so the record
-    %                   is the same however often it is sent; an output that
-    %                   holds the bytes an earlier record beside it names for
-    %                   that file has that record's artifact_id: the same
-    %                   file, not a second one) and
-    %                   replaces_sha256 (the bytes it overwrote, willWrite);
-    %                   when the earlier run's record is beside the output
-    %                   and names those bytes at that path, also
+    %   record_artifact_id  the artifact id of this record's own file: it is
+    %                   an output of its event in the lab database (role
+    %                   report, kind run_record; histdb.recordAnalysis)
+    %   inputs, outputs path, bytes, mtime, sha256, role, kind, format,
+    %                   artifact_id. An input has the artifact_id an earlier
+    %                   record beside it gave the same file (the same SHA-256,
+    %                   or, when it is not hashed, the same size and time), so
+    %                   the database links the input to the event that wrote it
+    %                   whichever record reaches it first; "" when no record
+    %                   names it. An output's artifact_id is minted here (so
+    %                   the record is the same however often it is sent), or
+    %                   is the one an earlier record beside it gave the same
+    %                   bytes: the same file, not a second one. An output also
+    %                   has replaces_sha256 (the bytes it overwrote,
+    %                   willWrite); when the earlier run's record is beside
+    %                   the output and names that file, also
     %                   replaces_artifact_id and replaces_run_id (that file's
     %                   artifact and the run that wrote it). A record without
     %                   these members means "not known", never "none".
     %
+    % Hashing follows the lab database client's rule: a file up to its
+    % HashInProcessMB (labclient.Hasher.limitBytes; 256 MB, DefaultHashMB,
+    % without the client) is hashed here, in MATLAB; a larger output is
+    % recorded without its SHA-256, and the client hashes it out of process
+    % when the record is in its outbox. A larger output written again at its
+    % place with the size it had is hashed here after all, when the SHA-256 of
+    % the version before is known (an earlier record names it, or it is read
+    % once before it is overwritten): only its bytes say whether it is that
+    % file or one that replaces it. A larger input is recorded without its
+    % SHA-256 unless an earlier record names it as it is.
+    %
     % Nothing here may change what an analysis computes or writes, or stop it:
     % every method catches its own errors and warns (histdb:Provenance)
-    % instead. A file larger than MaxHashMB is recorded without its SHA-256.
+    % instead.
     %
-    % See also HISTDB.ENQUEUE, HISTDB.BACKFILL, HISTOLOGY_CODE_VERSION.
+    % See also HISTDB.RECORDANALYSIS, HISTDB.BACKFILL, HISTOLOGY_CODE_VERSION.
 
     properties (Constant)
         Format = "histology-provenance/1"
         App = "histology_analysis"
-        MaxHashMB = 512
+        DefaultHashMB = 256   % the client's default HashInProcessMB, used without the client
     end
 
     properties (SetAccess = private)
@@ -68,8 +87,9 @@ classdef Run < handle
     end
 
     properties (Access = private)
-        Previous = []   % containers.Map path -> SHA-256 before the write (made in the constructor)
-        PreviousFile = []   % containers.Map path -> struct(artifact_id, run_id) of the earlier record of those bytes
+        Previous = []   % containers.Map path -> struct(sha256, bytes) of the file before the write (made in the constructor)
+        PreviousFile = []   % containers.Map path -> struct(artifact_id, run_id, sha256) of the earlier record of that file
+        HashLimit = Inf     % files up to this many bytes are hashed here (hashLimitBytes, once per run)
     end
 
     methods
@@ -87,14 +107,17 @@ classdef Run < handle
             obj.Parameters = opts.Parameters;
             obj.MetadataSource = opts.MetadataSource;
             obj.StartedAt = datetime("now", "TimeZone", "local");
-            obj.Previous = containers.Map("KeyType", "char", "ValueType", "char");
+            obj.Previous = containers.Map("KeyType", "char", "ValueType", "any");
             obj.PreviousFile = containers.Map("KeyType", "char", "ValueType", "any");
+            obj.HashLimit = histdb.Run.hashLimitBytes();
         end
 
         function input(obj, paths, opts)
-            %INPUT Note files the run read, as they are now (size, time, SHA-256).
+            %INPUT Note files the run read, as they are now (size, time, SHA-256, artifact id).
             %   Hash=false records only the size and time: for a large file
             %   read where a person is waiting (an image behind an ROI save).
+            %   A file an earlier record beside it names as it is now takes
+            %   that record's artifact_id (and its SHA-256, when not hashed).
             arguments
                 obj
                 paths string
@@ -107,7 +130,13 @@ classdef Run < handle
                 for p = reshape(paths, 1, [])
                     p = absolutePath(p); %#ok<FXSET>
                     if any(string({obj.Inputs.path}) == p); continue; end
-                    obj.Inputs(end + 1) = histdb.Run.describe(p, opts.Role, opts.Kind, "", opts.Hash);
+                    f = histdb.Run.describe(p, opts.Role, opts.Kind, "", opts.Hash, obj.HashLimit);
+                    known = earlierOutput(p, f.sha256, struct("bytes", f.bytes, "mtime", f.mtime));
+                    if ~isempty(known)
+                        f.artifact_id = known.artifact_id;
+                        if strlength(f.sha256) == 0; f.sha256 = known.sha256; end
+                    end
+                    obj.Inputs(end + 1) = f;
                 end
             catch ME
                 histdb.Run.warn(ME);
@@ -116,6 +145,9 @@ classdef Run < handle
 
         function willWrite(obj, paths)
             %WILLWRITE Before a file is overwritten in place, note the bytes it holds now (replaces_sha256).
+            %   A file over the hash limit is hashed only when an earlier
+            %   record names it as it is now (size and time): the record's
+            %   SHA-256 when it has one, else one read of the file here.
             arguments
                 obj
                 paths string
@@ -127,13 +159,23 @@ classdef Run < handle
                     if isKey(obj.Previous, char(p)) || ~isfile(p)
                         continue
                     end
-                    d = dir(p);
-                    if d.bytes <= histdb.Run.MaxHashMB * 2^20
-                        obj.Previous(char(p)) = char(sha256File(p));
-                        earlier = earlierOutput(p, obj.Previous(char(p)));
+                    snap = fileSnapshot(p);
+                    before = struct("sha256", "", "bytes", snap.bytes);
+                    if snap.bytes <= obj.HashLimit
+                        before.sha256 = sha256File(p);
+                        earlier = earlierOutput(p, before.sha256);
+                    else
+                        earlier = earlierOutput(p, "", snap);
                         if ~isempty(earlier)
-                            obj.PreviousFile(char(p)) = earlier;
+                            before.sha256 = earlier.sha256;
+                            if strlength(before.sha256) == 0
+                                before.sha256 = sha256File(p);   % a recorded file about to be written again: its bytes decide
+                            end
                         end
+                    end
+                    obj.Previous(char(p)) = before;
+                    if ~isempty(earlier)
+                        obj.PreviousFile(char(p)) = earlier;
                     end
                 end
             catch ME
@@ -185,13 +227,10 @@ classdef Run < handle
                 histdb.Run.warn(ME);
                 return
             end
-            try
-                if histdb.enqueue(file) ~= "off"
-                    histdb.start();   % a MATLAB that recorded something sends it: a script has no window to start the sender
-                end
-            catch ME
-                % the record is on disk; only the database was not told (histdb.backfill tells it later)
-                warning("histdb:NotRecorded", "Lab database: the run was not recorded (%s).", ME.message);
+            % Never an error: a record that could not be kept is one line in the
+            % log, and stays on disk for histdb.backfill.
+            if histdb.recordAnalysis(file)
+                histdb.start();   % a MATLAB that recorded something sends it: a script has no window to start the sender
             end
         end
 
@@ -205,22 +244,29 @@ classdef Run < handle
         function rec = record(obj, status, err)
             outs = obj.Outputs;
             for k = 1:numel(outs)
-                f = histdb.Run.describe(outs(k).path, outs(k).role, outs(k).kind, "", true);
+                f = histdb.Run.describe(outs(k).path, outs(k).role, outs(k).kind, "", true, obj.HashLimit);
+                before = [];
+                if isKey(obj.Previous, char(outs(k).path))
+                    before = obj.Previous(char(outs(k).path));
+                end
+                if strlength(f.sha256) == 0 && ~isempty(before) && strlength(before.sha256) == 64 ...
+                        && isequal(double(before.bytes), double(f.bytes))
+                    % over the limit, written again at its place with the size it had: only the
+                    % bytes say whether it is that file or a new one, so it is hashed here
+                    f.sha256 = sha256File(f.path);
+                end
                 f.artifact_id = newId();
                 if strlength(f.sha256) > 0
                     % the bytes an earlier run wrote here: that file, under its artifact
                     same = earlierOutput(f.path, f.sha256);
                     if ~isempty(same); f.artifact_id = same.artifact_id; end
                 end
-                if isKey(obj.Previous, char(outs(k).path))
-                    before = string(obj.Previous(char(outs(k).path)));
-                    if before ~= f.sha256
-                        f.replaces_sha256 = before;
-                        if isKey(obj.PreviousFile, char(outs(k).path))
-                            earlier = obj.PreviousFile(char(outs(k).path));
-                            f.replaces_artifact_id = earlier.artifact_id;
-                            f.replaces_run_id = earlier.run_id;
-                        end
+                if ~isempty(before) && strlength(before.sha256) > 0 && before.sha256 ~= f.sha256
+                    f.replaces_sha256 = before.sha256;
+                    if isKey(obj.PreviousFile, char(outs(k).path))
+                        earlier = obj.PreviousFile(char(outs(k).path));
+                        f.replaces_artifact_id = earlier.artifact_id;
+                        f.replaces_run_id = earlier.run_id;
                     end
                 end
                 outs(k) = f;
@@ -237,7 +283,7 @@ classdef Run < handle
                 "code_text", code.Text, ...
                 "matlab_release", code.MatlabRelease, ...
                 "host", histdb.Run.host(), ...
-                "os_user", string(getenv("USERNAME")), ...
+                "os_user", osUser(), ...
                 "db_username", who.db_username, ...
                 "person_id", who.person_id, ...
                 "person_email", who.person_email, ...
@@ -247,6 +293,7 @@ classdef Run < handle
                 "error", err, ...
                 "parameters", histdb.Run.encodable(obj.Parameters), ...
                 "metadata_source", histdb.Run.encodable(obj.MetadataSource), ...
+                "record_artifact_id", newId(), ...
                 "inputs", {num2cell(obj.Inputs)}, ...
                 "outputs", {num2cell(outs)});
         end
@@ -289,9 +336,54 @@ classdef Run < handle
     methods (Static)
         function d = fallbackFolder()
             %FALLBACKFOLDER Where a record goes when its outputs' folder cannot take it.
-            base = string(getenv("LOCALAPPDATA"));
-            if base == ""; base = string(tempdir); end
+            %   This platform's folder for a user's application data:
+            %     Windows  %LOCALAPPDATA%\histology_analysis\provenance
+            %     macOS    ~/Library/Application Support/histology_analysis/provenance
+            %     Linux    $XDG_DATA_HOME/histology_analysis/provenance, else
+            %              ~/.local/share/histology_analysis/provenance
+            %   and the temporary folder's histology_analysis/provenance
+            %   (histdb.Run.temporaryFolder) only when none can be found.
+            base = "";
+            if ispc
+                base = string(getenv("LOCALAPPDATA"));
+            elseif ismac
+                home = string(getenv("HOME"));
+                if home ~= ""
+                    base = string(fullfile(home, "Library", "Application Support"));
+                end
+            else
+                base = string(getenv("XDG_DATA_HOME"));
+                if ~startsWith(base, "/")
+                    base = "";
+                    home = string(getenv("HOME"));
+                    if home ~= ""
+                        base = string(fullfile(home, ".local", "share"));
+                    end
+                end
+            end
+            if base == ""
+                d = histdb.Run.temporaryFolder();
+                return
+            end
             d = string(fullfile(base, "histology_analysis", "provenance"));
+        end
+
+        function d = temporaryFolder()
+            %TEMPORARYFOLDER The fallback folder when this platform gives none (histdb.backfill looks there too).
+            d = string(fullfile(tempdir, "histology_analysis", "provenance"));
+        end
+
+        function b = hashLimitBytes()
+            %HASHLIMITBYTES Files up to this many bytes are hashed in MATLAB: the client's rule.
+            %   labclient.Hasher.limitBytes (its setting HashInProcessMB) with
+            %   the client here, else the client's default, DefaultHashMB.
+            b = histdb.Run.DefaultHashMB * 2^20;
+            try
+                if histdb.available()
+                    b = double(labclient.Hasher.limitBytes());
+                end
+            catch
+            end
         end
     end
 
@@ -302,7 +394,7 @@ classdef Run < handle
                 "replaces_artifact_id", "", "replaces_run_id", "");
         end
 
-        function f = describe(p, role, kind, artifactId, hash)
+        function f = describe(p, role, kind, artifactId, hash, limit)
             f = histdb.Run.blank(p);
             f.role = role;
             f.kind = kind;
@@ -312,7 +404,7 @@ classdef Run < handle
             s = fileSnapshot(p);
             f.bytes = s.bytes;
             f.mtime = s.mtime;
-            if hash && isfinite(s.bytes) && s.bytes <= histdb.Run.MaxHashMB * 2^20
+            if hash && isfinite(s.bytes) && s.bytes <= limit
                 f.sha256 = sha256File(p);
             end
         end
@@ -328,8 +420,7 @@ classdef Run < handle
         end
 
         function h = host()
-            h = string(getenv("COMPUTERNAME"));
-            if h == ""; h = string(getenv("HOSTNAME")); end
+            h = hostName();
         end
 
         function warn(ME)
