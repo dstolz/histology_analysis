@@ -81,9 +81,11 @@ choice is remembered.
 Select one row to see it large. Shift- or Ctrl-click to compare several side by side, up to
 **Max tiles** (default 12). The buttons:
 
+- **Load**: scan the root folder and build the catalog, as **Dataset > Load Dataset** does (Ctrl+L)
 - **Up and down arrows**: the previous and the next section (Ctrl+Up / Ctrl+Down)
 - **Select All** (Ctrl+A)
 - **Open Folder** (Ctrl+Shift+F)
+- **Columns...**: which columns the table shows, and in what order
 
 With the [Sheets API tracker](Section-Tracker#option-c-reading-and-writing-over-the-sheets-api),
 **Ctrl+M** marks every selected section `Measured` in the tracker. Once everything selected is

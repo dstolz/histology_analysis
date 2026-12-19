@@ -38,6 +38,7 @@ dlg = uiprogressdlg(obj.Fig, ...
     Value = 0);
 
 obj.LoadMenu.Enable = "off";
+obj.LoadButton.Enable = "off";
 restoreMenu = onCleanup(@() restore_load_menu(obj, dlg));
 
 try
@@ -228,6 +229,10 @@ function restore_load_menu(obj, dlg)
 
 if isvalid(obj.LoadMenu)
     obj.LoadMenu.Enable = "on";
+end
+
+if isvalid(obj.LoadButton)
+    obj.LoadButton.Enable = "on";
 end
 
 if isvalid(dlg)

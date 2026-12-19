@@ -79,6 +79,7 @@ classdef HistologyImageBrowser < handle
 
         CatalogTable matlab.ui.control.Table
         CountLabel matlab.ui.control.Label
+        LoadButton matlab.ui.control.Button
         PreviousButton matlab.ui.control.Button
         NextButton matlab.ui.control.Button
         SelectAllButton matlab.ui.control.Button
