@@ -2240,6 +2240,11 @@ assert(app.DataColumnMenu.Checked == "off", "The View menu missed the data colum
 app.onToggleDataColumn();
 assert(tool.State == "on", "The data column switch did not follow the View menu");
 
+% The Contrast tool says how the tiles are stretched now, as its button does.
+tool = mirror_tool(app, app.ContrastButton);
+assert(string(tool.Tooltip) == "Contrast: " + string(app.ContrastButton.Tooltip), ...
+    "The Contrast tool's tooltip is not its button's: %s", tool.Tooltip);
+
 % Save stands for a button that is grey until an edit starts.
 save = mirror_tool(app, app.SaveRoiButton);
 assert(save.Enable == app.SaveRoiButton.Enable, "The Save tool is not greyed with Save ROI");

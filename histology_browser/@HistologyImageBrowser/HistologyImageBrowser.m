@@ -1439,6 +1439,10 @@ classdef HistologyImageBrowser < handle
             obj.ContrastButton.Tooltip = "Black and white points, gamma, and how " + ...
                 "composites are stretched, in a window that stays on top. Now: " + ...
                 obj.describeContrast() + "." + obj.shortcutHint("adjustContrast");
+
+            % The toolbar's Contrast tool carries the same tooltip, and not
+            % every caller syncs the Display menu, which would bring it along.
+            obj.syncToolbar();
         end
 
         function pages = displayPages(obj, imagePath)

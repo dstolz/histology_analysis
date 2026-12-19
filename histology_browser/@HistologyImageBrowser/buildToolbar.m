@@ -14,8 +14,9 @@ function buildToolbar(obj)
 % across whenever the panel settles.
 %
 % The tools are in the order the work goes: the dataset, moving through its
-% sections, editing a line ROI, which overlays are drawn, which panels are on
-% screen, and getting the view out of the window.
+% sections, editing a line ROI, how the tiles are drawn -- their contrast and
+% the overlays -- which panels are on screen, and getting the view out of the
+% window.
 %
 % See also SYNCTOOLBAR, BUILDDISPLAYPANEL, KEYBINDINGS.
 
@@ -62,6 +63,7 @@ tools = [ ...
     button(obj.MarkSurfaceButton)
     button(obj.ClearSurfaceButton)
     gap
+    button(obj.ContrastButton)
     switcher(obj.ShowRoiCheck, "roi-line")
     switcher(obj.ShowBandCheck, "ov-band")
     switcher(obj.ColorByIntensityCheck, "ov-shade")

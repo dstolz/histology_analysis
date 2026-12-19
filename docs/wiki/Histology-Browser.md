@@ -40,7 +40,7 @@ shortcut. From left to right:
 | **Dataset** | Choose the root folder; Load Dataset (Ctrl+L) |
 | **Sections** | First, previous, next and last section; Select All; Reset filters; mark the selection **Measured** (Ctrl+M) |
 | **Line ROI** | Edit ROI (stays pressed while you edit); Draw Line; Add ROI; Save ROI; Revert; Detect, Mark and Clear the brain surface |
-| **Overlays** | Line ROI, Sampling band, Shade ROI by intensity, Band grid, Brain surface: pressed means drawn |
+| **Drawing** | Contrast... (Ctrl+Shift+C); then the overlays Line ROI, Sampling band, Shade ROI by intensity, Band grid, Brain surface: pressed means drawn |
 | **Panels** | Data column, Display row: pressed means on screen |
 | **Output** | Open in Figure, Export View, Export Data..., Open in Fiji, Open Folder |
 | **Help** | Keyboard shortcuts (F1) |
