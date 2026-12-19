@@ -458,7 +458,15 @@ classdef HistdbClientTest < matlab.unittest.TestCase
             app = HistologyImageBrowser();
             tc.addTeardown(@() delete(app.Fig));
             tc.verifyNumElements(findall(app.Fig, "Tag", "LabClientLamp"), 1, "the lamp is in the status bar");
-            tc.verifyNumElements(findall(app.Fig, "Tag", "LabDatabaseMenu"), 1, "Help > Lab Database...");
+            menu = findall(app.Fig, "Tag", "LabDatabaseMenu");
+            tc.verifyNumElements(menu, 1, "Help > Lab Database...");
+            tc.verifyTrue(startsWith(string(menu.Text), "Lab Database..."));
+            keys = HistologyImageBrowser.keyBindings();
+            tc.verifyTrue(any(arrayfun(@(b) b.Action == "labDatabase" && b.Key == "d" ...
+                && isequal(b.Modifier, ["control", "shift"]), keys)), ...
+                "Ctrl+Shift+D opens the Database window, as in every lab program");
+            tc.verifyTrue(any(arrayfun(@(b) b.Action == "toggleDataColumn" && b.Key == "l" ...
+                && isequal(b.Modifier, ["control", "shift"]), keys)), "the data column is Ctrl+Shift+L");
         end
     end
 end

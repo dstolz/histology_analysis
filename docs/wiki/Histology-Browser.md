@@ -26,7 +26,7 @@ If more than one tracker source is given, the order of preference is **Sheets AP
 sections from the synthetic test dataset, and the image content and traces are illustrative.*
 
 The left **data column** (1–2) is for finding sections. The right side (3–5) is for looking at
-them. You can hide either part: **View > Show/Hide Data Column** (Ctrl+Shift+D),
+them. You can hide either part: **View > Show/Hide Data Column** (Ctrl+Shift+L),
 **Show/Hide Display Row** (Ctrl+Shift+P), or both at once (Ctrl+H).
 
 ### Toolbar
