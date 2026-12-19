@@ -29,6 +29,25 @@ The left **data column** (1–2) is for finding sections. The right side (3–5)
 them. You can hide either part: **View > Show/Hide Data Column** (Ctrl+Shift+D),
 **Show/Hide Display Row** (Ctrl+Shift+P), or both at once (Ctrl+H).
 
+### Toolbar
+
+The row of icons along the top repeats the controls you use most, so they stay in reach even
+with both panels hidden. Hold the pointer over an icon to see its name, what it does and its
+shortcut. From left to right:
+
+| Group | Tools |
+|---|---|
+| **Dataset** | Choose the root folder; Load Dataset (Ctrl+L) |
+| **Sections** | First, previous, next and last section; Select All; Reset filters; mark the selection **Measured** (Ctrl+M) |
+| **Line ROI** | Edit ROI (stays pressed while you edit); Draw Line; Add ROI; Save ROI; Revert; Detect, Mark and Clear the brain surface |
+| **Overlays** | Line ROI, Sampling band, Shade ROI by intensity, Band grid, Brain surface: pressed means drawn |
+| **Panels** | Data column, Display row: pressed means on screen |
+| **Output** | Open in Figure, Export View, Export Data..., Open in Fiji, Open Folder |
+| **Help** | Keyboard shortcuts (F1) |
+
+Each tool does exactly what the button, switch or menu item of the same name does, and is greyed
+out whenever that control is.
+
 ### 1 · Look Up: find sections
 
 - **Search box.** Space-separated terms, and a row must match *every* term. It searches subject,
@@ -62,7 +81,7 @@ choice is remembered.
 Select one row to see it large. Shift- or Ctrl-click to compare several side by side, up to
 **Max tiles** (default 12). The buttons:
 
-- **< Prev / Next >** (Ctrl+Up / Ctrl+Down)
+- **Up and down arrows**: the previous and the next section (Ctrl+Up / Ctrl+Down)
 - **Select All** (Ctrl+A)
 - **Open Folder** (Ctrl+Shift+F)
 

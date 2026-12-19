@@ -61,6 +61,10 @@ obj.buildViewMenu();
 % SHORTCUTHINT, so it is built once the bindings it reads from are reachable.
 obj.buildHelpMenu();
 
+% The toolbar repeats controls from every panel, so it is built once they all
+% exist. A uifigure puts it along the top whenever it is made.
+obj.buildToolbar();
+
 % Built last so every panel exists before the first status message is written.
 obj.buildStatusBar(obj.MainGrid);
 

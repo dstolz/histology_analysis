@@ -1763,6 +1763,8 @@ assert(~isempty(app.Selection), "Nothing was selected after loading");
 
 check_dataset_menu(app, rootPath, metadataCSV);
 check_open_root_button(app, rootPath);
+check_button_icons(app);
+check_toolbar(app);
 
 % Filtering to a single subject must narrow the view.
 subject = app.Catalog.SubjectID(find(app.Catalog.SubjectID ~= "", 1));
@@ -2169,6 +2171,122 @@ assert(contains(string(app.OpenRootButton.Tooltip), rootPath), ...
 assert(contains(func2str(app.OpenRootButton.ButtonPushedFcn), "onOpenRootFolder"), ...
     "The Open Root button does not open the root folder: %s", ...
     func2str(app.OpenRootButton.ButtonPushedFcn));
+
+end
+
+function check_button_icons(app)
+%CHECK_BUTTON_ICONS Every button on the panels shows an icon, and the file is there.
+% A missing icon file is no error to BROWSER_ICON, which hands back no icon so
+% the window still opens, so this is the one place a lost or misnamed file shows.
+
+buttons = [findall(app.ContentGrid, "Type", "uibutton"); ...
+    findall(app.ContentGrid, "Type", "uistatebutton")];
+assert(numel(buttons) >= 20, "Found only %d buttons on the panels", numel(buttons));
+
+for iButton = 1:numel(buttons)
+    B = buttons(iButton);
+    icon = string(B.Icon);
+    assert(icon ~= "" && isfile(icon), "The ""%s"" button has no icon", ...
+        strjoin([string(B.Text), string(B.Tooltip)], " / "));
+end
+
+% The two arrows are the only buttons with no words, so their tooltips say
+% which way they go.
+assert(startsWith(string(app.PreviousButton.Tooltip), "Previous section"), ...
+    "The up arrow does not say what it is: %s", app.PreviousButton.Tooltip);
+assert(startsWith(string(app.NextButton.Tooltip), "Next section"), ...
+    "The down arrow does not say what it is: %s", app.NextButton.Tooltip);
+
+end
+
+function check_toolbar(app)
+%CHECK_TOOLBAR The toolbar stands for the panels' controls and follows them.
+% Each tool must show what its control shows, whichever of the two is used, and
+% a tool standing for a greyed button must be greyed with it.
+
+assert(~isempty(app.Toolbar) && isvalid(app.Toolbar), "The window has no toolbar");
+
+tools = app.Toolbar.Children;
+assert(numel(tools) >= 25, "The toolbar has only %d tools", numel(tools));
+
+for iTool = 1:numel(tools)
+    assert(~isempty(tools(iTool).Icon), "A toolbar tool has no icon: %s", tools(iTool).Tooltip);
+    assert(strlength(string(tools(iTool).Tooltip)) > 0, "A toolbar tool has no tooltip");
+end
+
+% A switch follows its checkbox when the checkbox is changed some other way...
+tool = mirror_tool(app, app.ShowRoiCheck);
+assert(startsWith(string(tool.Tooltip), "Line ROI: "), ...
+    "The Line ROI switch is not named in its tooltip: %s", tool.Tooltip);
+
+was = app.ShowRoiCheck.Value;
+app.runShortcut("toggleRoiOverlay");
+assert(tool.State == matlab.lang.OnOffSwitchState(~was), ...
+    "The Line ROI switch did not follow Ctrl+1");
+
+% ...and a click on the switch is a click on the checkbox.
+tool.State = matlab.lang.OnOffSwitchState(was);
+tool.ClickedCallback(tool, []);
+assert(app.ShowRoiCheck.Value == was, "Clicking the Line ROI switch did not change the overlay");
+assert(tool.State == matlab.lang.OnOffSwitchState(was), "The Line ROI switch shows the wrong state");
+
+% A panel switch hides its panel, and the View menu says so too.
+tool = panel_tool(app, "panel-left");
+tool.State = "off";
+tool.ClickedCallback(tool, []);
+assert(app.DataColumnHidden, "The data column switch did not hide the data column");
+assert(app.DataColumnMenu.Checked == "off", "The View menu missed the data column going");
+
+app.onToggleDataColumn();
+assert(tool.State == "on", "The data column switch did not follow the View menu");
+
+% Save stands for a button that is grey until an edit starts.
+save = mirror_tool(app, app.SaveRoiButton);
+assert(save.Enable == app.SaveRoiButton.Enable, "The Save tool is not greyed with Save ROI");
+
+editable = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath), 1);
+
+if isempty(editable)
+    return
+end
+
+app.CatalogTable.Selection = editable;
+app.onSelectionChanged();
+
+% The pencil starts and finishes an edit the way the Edit ROI button does.
+edit = mirror_tool(app, app.EditRoiButton);
+edit.State = "on";
+edit.ClickedCallback(edit, []);
+leaveEdit = onCleanup(@() app.exitRoiEdit(false));
+
+assert(app.RoiEditStem == app.View.Stem(editable), "The pencil did not start an ROI edit");
+assert(app.EditRoiButton.Value, "The pencil left the Edit ROI button up");
+assert(save.Enable == "on", "The Save tool stayed grey through an edit");
+
+edit.State = "off";
+edit.ClickedCallback(edit, []);
+assert(app.RoiEditStem == "", "The pencil did not finish the edit");
+assert(save.Enable == "off", "The Save tool stayed live after the edit");
+
+end
+
+function tool = mirror_tool(app, control)
+%MIRROR_TOOL The toolbar tool that stands for one panel control.
+
+M = app.ToolbarMirrors;
+match = arrayfun(@(m) isa(m.Control, "handle") && m.Control == control, M);
+assert(nnz(match) == 1, "No single toolbar tool stands for that control");
+tool = M(match).Tool;
+
+end
+
+function tool = panel_tool(app, icon)
+%PANEL_TOOL The toolbar switch that shows or hides one panel, by its icon.
+
+M = app.ToolbarMirrors;
+match = [M.Kind] == "panel" & [M.Name] == icon;
+assert(nnz(match) == 1, "No toolbar switch has the %s icon", icon);
+tool = M(match).Tool;
 
 end
 

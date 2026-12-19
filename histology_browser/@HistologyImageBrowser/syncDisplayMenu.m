@@ -10,7 +10,12 @@ function syncDisplayMenu(obj)
 % shrinks a custom color, but the other three never change, and rebuilding all
 % of them on every redraw would throw away and remake menu items for nothing.
 %
-% See also BUILDDISPLAYMENU, PROMPTDISPLAYNUMBER.
+% The toolbar mirrors the same controls, so it is brought along first, even
+% before the menu exists.
+%
+% See also BUILDDISPLAYMENU, PROMPTDISPLAYNUMBER, SYNCTOOLBAR.
+
+obj.syncToolbar();
 
 if isempty(obj.DisplayMirrors)
     return

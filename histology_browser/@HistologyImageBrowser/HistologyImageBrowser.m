@@ -61,6 +61,11 @@ classdef HistologyImageBrowser < handle
         ReportBugMenu matlab.ui.container.Menu
         RequestFeatureMenu matlab.ui.container.Menu
 
+        % The tools along the top of the window, and what each one stands for,
+        % so SYNCTOOLBAR can copy the panels' state onto them.
+        Toolbar matlab.ui.container.Toolbar
+        ToolbarMirrors struct = struct([])
+
         TrackerLinkLabel matlab.ui.control.Hyperlink
         SearchField matlab.ui.control.EditField
         SubjectList matlab.ui.control.ListBox
@@ -1744,6 +1749,9 @@ classdef HistologyImageBrowser < handle
             obj.DisplayRowMenu.Checked = matlab.lang.OnOffSwitchState(~obj.DisplayRowHidden);
             obj.AllPanelsMenu.Checked = matlab.lang.OnOffSwitchState( ...
                 ~obj.DataColumnHidden && ~obj.DisplayRowHidden);
+
+            % The toolbar's two panel switches say the same.
+            obj.syncToolbar();
         end
 
         function tf = keyTargetIsTextEntry(obj)
