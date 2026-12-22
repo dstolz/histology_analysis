@@ -3118,17 +3118,41 @@ classdef HistologyImageBrowser < handle
             root = string(fileparts(fileparts(mfilename("fullpath"))));
         end
 
-        function key = nextRoiKey(usedKeys)
+        function key = nextRoiKey(usedKeys, roiPaths)
             % Name the next ROI a section gains: the first letter it is not
             % already using. Letters rather than numbers, because the label
             % goes into a filename beside the section's own name, where "_B_"
             % cannot be mistaken for part of the section, slide, or z index
             % that surround it.
+            %
+            % A letter is also in use when one of the section's .roi files is
+            % named for it. MACRO_Batch_LineMeasure writes every line as
+            % "_proj_roi.roi", the file key A is saved to, even when its
+            % profile files the ROI under a region such as ACx, so the keys
+            % alone would offer A and the save would overwrite that line.
+            %
+            % Parameters
+            %   usedKeys: Keys the section already has.
+            %   roiPaths: The section's .roi files, "" where an ROI has none.
 
-            usedKeys = string(usedKeys(:));
+            arguments
+                usedKeys string
+                roiPaths string = strings(0, 1)
+            end
+
+            usedKeys = usedKeys(:);
+            roiPaths = roiPaths(roiPaths ~= "");
+            taken = usedKeys;
+
+            for iPath = 1:numel(roiPaths)
+                info = parse_histology_filename(roiPaths(iPath));
+                taken(end + 1, 1) = histology_roi_key(info.roi); %#ok<AGROW>
+            end
+
             letters = string(char((double('A'):double('Z'))'));
 
-            free = letters(~ismember(letters, usedKeys));
+            % Whatever the case, since Windows gives "_b_" and "_B_" one file.
+            free = letters(~ismember(letters, upper(taken)));
 
             if isempty(free)
                 % Twenty-six lines across one section is far past what the

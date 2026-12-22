@@ -24,6 +24,11 @@ why an action was refused.
 **Add ROI says to select exactly one section.**
 Adding an ROI works on one section at a time. Narrow the selection to that section.
 
+**Saving a new ROI says the file already exists.**
+A `.roi` or `*values.csv` with that name appeared after the data was loaded, for example from
+Fiji. The browser won't overwrite it, and nothing was written. Load the data again to pick the
+file up.
+
 **Many sections show `unparsed name`.**
 Their file names don't follow the built-in convention. They're still browsable, but they have no
 subject, stain, and so on to filter by. Describe your convention under **Dataset > Filename

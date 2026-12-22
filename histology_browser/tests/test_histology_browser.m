@@ -96,6 +96,8 @@ else
         @() check_workspace_export(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("ROI edit grid", ...
         @() check_roi_edit_grid(rootPath, options.metadataCSV));
+    nFailed = nFailed + run_case("adding an ROI keeps the ones on disk", ...
+        @check_add_roi_keeps_files);
     nFailed = nFailed + run_case("brain surface marking", ...
         @() check_surface_marking(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("custom filename pattern", ...
@@ -769,6 +771,16 @@ assert(HistologyImageBrowser.nextRoiKey(strings(0, 1)) == "A", ...
     "The first ROI of a section was not A");
 assert(HistologyImageBrowser.nextRoiKey(["A"; "B"]) == "C", ...
     "The third ROI of a section was not C");
+% A section whose line the macro measured is filed under its region, but its
+% .roi is the unlabelled file that A would be written to, so A is not free.
+assert(HistologyImageBrowser.nextRoiKey("ACx", "C:/d/sec_proj_roi.roi") == "B", ...
+    "A new ROI took the key whose .roi file a region-named ROI holds");
+assert(HistologyImageBrowser.nextRoiKey("ACx", "C:/d/sec_proj_ACx_roi.roi") == "A", ...
+    "A was passed over though no ROI holds its .roi file");
+assert(HistologyImageBrowser.nextRoiKey("ACx", "") == "A", ...
+    "A was passed over for an ROI that has no .roi file");
+assert(HistologyImageBrowser.nextRoiKey(["A"; "b"]) == "C", ...
+    "A key differing only in case was offered, which is the same file on Windows");
 assert(HistologyImageBrowser.nextRoiKey(["A"; "C"]) == "B", ...
     "A gap in the letters was not filled");
 
@@ -2042,11 +2054,95 @@ check_roi_scope(app);
 
 end
 
+function check_add_roi_keeps_files()
+%CHECK_ADD_ROI_KEEPS_FILES Adding an ROI must never write over another's files.
+% MACRO_Batch_LineMeasure leaves "_proj_roi.roi" beside "_proj_ACxvalues.csv",
+% one ROI keyed ACx whose .roi file is the unlabelled one that key A is saved
+% to. Adding an ROI saves at once, so taking A there would replace the line ACx
+% was measured on. This check writes, so it has a dataset of its own.
+
+if exist("images.roi.Line", "class") ~= 8
+    return
+end
+
+[rootPath, metadataCSV] = make_test_dataset(string(tempname));
+dropDataset = onCleanup(@() rmdir(rootPath, "s"));
+
+app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
+closeApp = onCleanup(@() delete(app));
+
+app.onResetFilters();
+
+index = find(cellfun(@(k) isequal(string(k), "ACx"), app.View.RoiKeys), 1);
+assert(~isempty(index), "The dataset has no section with one ROI named by region");
+
+stem = string(app.View.Stem(index));
+roiPath = string(app.View.RoiPaths{index});
+valuesPath = string(app.View.RoiValues{index});
+assert(endsWith(roiPath, "_proj_roi.roi"), ...
+    "The region's .roi file is not the unlabelled one: %s", roiPath);
+
+roiBytes = read_bytes(roiPath);
+valuesBytes = read_bytes(valuesPath);
+
+app.MaxTilesField.Value = 1;
+select_row(app, index);
+app.onAddRoi();
+leaveEdit = onCleanup(@() app.exitRoiEdit(false));
+
+assert(isequal(read_bytes(roiPath), roiBytes), "Add ROI overwrote the region's .roi file");
+assert(isequal(read_bytes(valuesPath), valuesBytes), "Add ROI overwrote the region's values file");
+assert(app.RoiEditKey == "B", "Add ROI opened %s rather than B", app.RoiEditKey);
+assert(~app.RoiEditDirty, "The added ROI was not saved as it was placed");
+assert(isequal(app.roiKeysForRow(app.editedRow()), ["ACx"; "B"]), ...
+    "The added ROI was not listed on its section");
+
+app.exitRoiEdit(false);
+
+% Read back from disk, the section has to hold both, each with its own files.
+C = build_histology_image_catalog(rootPath);
+row = C(C.Stem == stem, :);
+assert(isequal(row.RoiKeys{1}, ["B"; "ACx"]), ...
+    "The section read back as %s", strjoin(row.RoiKeys{1}, ", "));
+assert(row.RoiPaths{1}(2) == roiPath && row.RoiValues{1}(2) == valuesPath, ...
+    "The region lost its files to the added ROI");
+assert(all(row.RoiPaths{1} ~= "") && all(row.RoiValues{1} ~= ""), ...
+    "An ROI read back without one of its files");
+
+% A file that appeared after the load, as when Fiji is run with the browser
+% open, is on nobody's list, so the save itself has to refuse it.
+latePath = replace(roiPath, "_proj_roi.roi", "_proj_C_roi.roi");
+copyfile(roiPath, latePath);
+
+app.onAddRoi();
+
+assert(app.RoiEditKey == "C", "Add ROI opened %s rather than C", app.RoiEditKey);
+assert(isequal(read_bytes(latePath), roiBytes), ...
+    "Saving a new ROI overwrote a .roi file the browser had not loaded");
+assert(~isfile(replace(roiPath, "_proj_roi.roi", "_proj_C_values.csv")), ...
+    "A refused save wrote its values file");
+assert(app.RoiEditDirty, "A refused save was reported as saved");
+
+app.exitRoiEdit(false);
+
+end
+
+function bytes = read_bytes(path)
+%READ_BYTES A file's exact contents, to tell whether anything wrote to it.
+
+fid = fopen(path, "r");
+assert(fid >= 0, "Could not open %s", path);
+closeFile = onCleanup(@() fclose(fid));
+bytes = fread(fid, inf, "*uint8");
+
+end
+
 function check_roi_scope(app)
 %CHECK_ROI_SCOPE An edit must reach the chosen ROI and no other.
 % Nothing is saved here either: what is checked is that the browser knows
 % which of a section's ROIs the handles are on, so that the one being dragged
-% is the only one whose profile stops being the file on disk.
+% is the only one whose profile stops being the file on disk. Adding an ROI does
+% save, so it is checked on a dataset of its own in CHECK_ADD_ROI_KEEPS_FILES.
 
 row = app.editedRow();
 
@@ -2055,21 +2151,6 @@ if height(row) ~= 1
 end
 
 keys = app.roiKeysForRow(row);
-
-% Adding an ROI is the one part of this that works on a section with only one
-% to begin with, so it is checked whatever the dataset holds. Nothing is
-% written, so the section is left exactly as it was found.
-expected = HistologyImageBrowser.nextRoiKey(keys);
-
-app.onAddRoi();
-
-assert(app.RoiEditKey == expected, ...
-    "Add ROI opened %s rather than %s", app.RoiEditKey, expected);
-assert(app.RoiEditDirty, "A brand new ROI was not marked unsaved");
-assert(ismember(expected, app.roiKeysForRow(app.editedRow())), ...
-    "The added ROI was not listed on its section");
-
-app.exitRoiEdit(false);
 
 if numel(keys) < 2
     return

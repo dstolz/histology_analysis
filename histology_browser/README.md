@@ -85,7 +85,8 @@ the ROI as `<base>_roi.roi`, which leaves the two halves of one line disagreeing
 `_proj_roi.roi` beside `_proj_ACxvalues.csv`. They are paired anyway: an unlabelled `.roi`
 with no profile of its own is given to a profile that has no `.roi` of its own, since only
 one line could have produced both. That section reads as one ROI keyed `ACx`, not as two
-half-empty ones.
+half-empty ones. Its line still lives in the file key `A` would use, so **Add ROI** passes over
+`A` there and starts at `B`.
 
 Keys are only ever letters, so `Name ROIs…` in the display panel says what they measure —
 `A` is `ACx`, `B` is `S1`. Those names are what the overlay caption, the profile legend, the

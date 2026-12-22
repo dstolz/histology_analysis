@@ -21,7 +21,9 @@ function onSaveRoiEdits(obj)
 %
 % Files that do not exist yet are created without asking. A new line is saved
 % the moment it is placed (see ONTOGGLEEDITROI and ONDRAWROI), so a prompt here
-% would stand between every added ROI and its data.
+% would stand between every added ROI and its data. For the same reason a file
+% that is there already, but is not listed as this ROI's, stops the save: it
+% holds another line, or one Fiji wrote since the load.
 %
 % Each save keeps its provenance beside the files (histdb.Run,
 % "histology_analysis/roi_edit", the section folder's .provenance): the image
@@ -66,6 +68,18 @@ if paths.roiPath == ""
     return
 end
 
+occupied = occupied_path(paths);
+
+if occupied ~= ""
+    obj.setError("%s already exists and is not listed as ROI %s, so nothing was saved.", ...
+        filename(occupied), obj.roiName(key));
+    uialert(obj.Fig, sprintf("%s already exists, but the browser does not have it as ROI %s of " ...
+        + "this section. Nothing was written, so that file is unchanged. Load the data again " ...
+        + "to pick it up.", filename(occupied), obj.roiName(key)), "Save Failed");
+
+    return
+end
+
 obj.setBusy("Saving ROI %s of %s ...", obj.roiName(key), row.Stem);
 
 surfacePath = string(surface_mark_path(paths.roiPath));
@@ -90,6 +104,7 @@ try
     surface = write_surface_mark(surface_mark_path(paths.roiPath), geometry);
 catch ME
     run.fail(ME);
+    remove_new_files(paths);
     obj.setError("Could not save %s: %s", row.Stem, ME.message);
     uialert(obj.Fig, ME.message, "Save Failed");
 
@@ -171,6 +186,36 @@ paths.valuesPath = entry.valuesPath;
 if paths.valuesPath == ""
     paths.valuesPath = fullfile(folder, base + "_values.csv");
     paths.isNewValues = true;
+end
+
+end
+
+function occupied = occupied_path(paths)
+%OCCUPIED_PATH The file a new ROI would overwrite, "" when there is none.
+% Only a path this save made up is checked. One the catalog gave for the ROI is
+% its own file, and rewriting that is what saving an edit means.
+
+occupied = "";
+
+if paths.isNewRoi && isfile(paths.roiPath)
+    occupied = paths.roiPath;
+elseif paths.isNewValues && isfile(paths.valuesPath)
+    occupied = paths.valuesPath;
+end
+
+end
+
+function remove_new_files(paths)
+%REMOVE_NEW_FILES Take away what a failed save had created.
+% OCCUPIED_PATH found nothing at these paths, so whatever is there now came from
+% the save that failed. Left behind, it would stop the next try.
+
+if paths.isNewRoi && isfile(paths.roiPath)
+    delete(paths.roiPath);
+end
+
+if paths.isNewValues && isfile(paths.valuesPath)
+    delete(paths.valuesPath);
 end
 
 end

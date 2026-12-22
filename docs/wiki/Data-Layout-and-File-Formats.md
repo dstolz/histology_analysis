@@ -106,7 +106,8 @@ tied together by a label in their filenames:
   in the browser. Names are stored as a MATLAB preference, so no file is renamed.
 - **Mismatched names are paired automatically.** An unlabelled `.roi` that has no profile of its
   own is paired with a profile that has no `.roi` of its own. So `_proj_roi.roi` beside
-  `_proj_ACxvalues.csv` reads as one ROI keyed `ACx`.
+  `_proj_ACxvalues.csv` reads as one ROI keyed `ACx`. **Add ROI** on that section starts at `B`,
+  because `_proj_roi.roi` is the file key `A` would use.
 
 ## `*values.csv`: the profile
 
