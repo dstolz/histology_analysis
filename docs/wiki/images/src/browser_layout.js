@@ -47,21 +47,22 @@ lbl(colX[0], 294, 'No dataset loaded.', { fill: C.muted });
 btn(colX[3], 294, colW[3], 'Reset');
 callout(LX + LW - 6, 66, '1');
 
-panel(LX, 330, LW, 400, 'Sections');
+// The section buttons are a row of their own above the panel.
+let bx = LX;
+[['Load', 50], ['\u2191', 30], ['\u2193', 30], ['Select All', 76], ['Open Folder', 86], ['Columns...', 76]]
+  .forEach(([s, w]) => { btn(bx, 330, w, s); bx += w + 4; });
+panel(LX, 356, LW, 374, 'Sections');
 const heads = [['Subject', 56], ['Section', 48], ['Hemi', 36], ['Stain', 56], ['Plate', 36], ['Prof', 32], ['ROI', 60], ['Images', 40], ['Status', 20]];
-let hx = LX + 8; rect(LX + 8, 350, LW - 16, 344, { fill: '#fff' });
-out.push(`<rect x="${LX + 8.5}" y="350.5" width="${LW - 17}" height="20" fill="#eef0f3"/>`);
-heads.forEach(([h, w]) => { text(hx + 4, 364, h, { size: 10, bold: true }); hx += w * (LW - 16) / 384; });
+let hx = LX + 8; rect(LX + 8, 376, LW - 16, 344, { fill: '#fff' });
+out.push(`<rect x="${LX + 8.5}" y="376.5" width="${LW - 17}" height="20" fill="#eef0f3"/>`);
+heads.forEach(([h, w]) => { text(hx + 4, 390, h, { size: 10, bold: true }); hx += w * (LW - 16) / 384; });
 for (let r = 0; r < 15; r++) {
-  const y = 376 + r * 20.5;
+  const y = 402 + r * 20.5;
   if (r === 2 || r === 3) out.push(`<rect x="${LX + 9}" y="${y - 3}" width="${LW - 18}" height="20" fill="#dbeafe"/>`);
   let x = LX + 8;
   heads.forEach(([h, w], i) => { out.push(`<rect x="${x + 4}" y="${y + 4}" width="${Math.max(10, w * (LW - 16) / 384 * (0.35 + 0.1 * ((r * 3 + i) % 5)))}" height="7" rx="2" fill="${r === 2 || r === 3 ? '#93c5fd' : '#e5e7eb'}"/>`); x += w * (LW - 16) / 384; });
 }
-const sb = ['< Prev', 'Next >', 'Select All', 'Open Folder', 'Columns...'];
-const bw = (LW - 16 - 16) / 5;
-sb.forEach((s, i) => btn(LX + 8 + i * (bw + 4), 700, bw, s));
-callout(LX + LW - 6, 334, '2');
+callout(LX + LW - 6, 360, '2');
 
 // ---------- Right column: Display / Images / Profiles ----------
 const RX = 426, RW = W - 18 - RX;
@@ -73,7 +74,7 @@ let y = 82;
 // Image
 heading(y, 'Image');
 dd(gx, y, 78, 'Projection');
-lbl(gx + 84, y, 'Channel'); dd(gx + 128, y, 78, 'Ch 1 (WFA)');
+btn(gx + 84, y, 18, '\u2190'); dd(gx + 106, y, 78, 'Ch 1 (WFA)'); btn(gx + 188, y, 18, '\u2192');
 lbl(gx + 212, y, 'Colormap'); dd(gx + 262, y, 58, 'gray');
 lbl(gx + 326, y, 'Contrast %'); field(gx + 382, y, 34, '0.5', { right: true }); field(gx + 420, y, 34, '99.7', { right: true });
 lbl(gx + 462, y, 'Background'); dd(gx + 523, y, 74, 'Light gray');

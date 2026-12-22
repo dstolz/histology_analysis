@@ -171,10 +171,10 @@ end
 source.Stem = stem;
 source.ImagePath = imagePath;
 
-% The tile key covers the selection, the rendition and the channel, which is
+% The key covers the selection, the rendition and the channel, which is
 % everything that decides which pixels are counted; the RGB handling decides
 % whether a composite is counted as one series or three.
-source.Key = obj.tileRenderKey() + "|" + stem + "|" + S.Rgb;
+source.Key = obj.channelRenderKey() + "|" + stem + "|" + S.Rgb;
 
 label = tile_label(obj, stem);
 
@@ -188,21 +188,11 @@ end
 end
 
 function label = tile_label(obj, stem)
-%TILE_LABEL The words the tile is titled with, or its stem when it has none.
+%TILE_LABEL What the tile's title calls the section, or its stem when it has none.
+% Without the channel a side by side tile adds, since the histogram is of all
+% of the section's channels.
 
-label = stem;
-
-ax = obj.tileAxes(stem);
-
-if isempty(ax)
-    return
-end
-
-title = findobj(ax, Tag = "tileTitle");
-
-if isscalar(title) && strlength(string(title.UserData)) > 0
-    label = string(title.UserData);
-end
+label = HistologyImageBrowser.tileStamp(obj.tileAxes(stem), "Label", stem);
 
 end
 

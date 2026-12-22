@@ -6,7 +6,8 @@ function renderSelection(obj)
 % not are routed elsewhere: ONDISPLAYOPTIONCHANGED sends an overlay option to
 % REFRESHOVERLAYS, and every step of an ROI edit goes to REFRESHROIEDIT.
 %
-% See also REFRESHOVERLAYS, REFRESHROIEDIT, DRAWIMAGETILE, RENDERPROFILEPLOT.
+% See also REFRESHOVERLAYS, REFRESHROIEDIT, TILELAYOUT, DRAWTILES,
+% RENDERPROFILEPLOT.
 
 % Recorded before anything is drawn rather than after, so that every way out of
 % this function -- including the early return on an empty selection -- leaves
@@ -47,24 +48,21 @@ end
 if obj.showImages()
     obj.applyImageBackground();
 
-    obj.ImageLayout = tiledlayout(obj.ImagePanel, "flow", ...
-        Padding = "tight", ...
-        TileSpacing = "tight");
-
-    colors = HistologyImageBrowser.tileColors(nDrawn);
+    drawnRows = rows(1:nDrawn, :);
+    obj.ImageLayout = obj.tileLayout(obj.ImagePanel, drawnRows);
 
     % Which tile Edit ROI and Draw Line will act on is not something the
     % pictures say, and finding out by pressing the button and watching a line
     % land on the wrong section is a poor way to be told. It is marked only
     % when there is a choice to mark: with one tile drawn, the mark would be
     % on the only thing it could be on.
-    activeStem = obj.activeRoiStem();
+    activeStem = "";
 
-    for iRow = 1:nDrawn
-        ax = nexttile(obj.ImageLayout);
-        isActive = nDrawn > 1 && string(rows.Stem(iRow)) == activeStem;
-        obj.drawImageTile(ax, rows(iRow, :), colors(iRow, :), isActive);
+    if nDrawn > 1
+        activeStem = obj.activeRoiStem();
     end
+
+    obj.drawTiles(obj.ImageLayout, drawnRows, activeStem);
 end
 
 obj.renderProfilePlot();

@@ -50,6 +50,9 @@ instead when a field was the last thing you clicked.
 | `Ctrl+2` | Sampling band on or off |
 | `Ctrl+3` | Shade the ROI by intensity, or not |
 | `Ctrl+4` | Brain surface marks on or off |
+| `Ctrl+K` | Show the next channel, at the same zoom |
+| `Ctrl+Shift+K` | Show the previous channel, at the same zoom |
+| `Ctrl+J` | Put the channels side by side, or go back to one |
 | `Ctrl+Shift+C` | Open the contrast and gamma window |
 | `Ctrl+Shift+L` | Hide or show the lookup and catalog column |
 | `Ctrl+Shift+P` | Hide or show the display controls above the tiles |

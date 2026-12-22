@@ -24,10 +24,12 @@ end
 
 tiles = findobj(obj.ImageLayout, Type = "axes");
 
-if numel(tiles) < 2
-    % One tile, or none. A lone tile is still swept, because it may have been
-    % drawn as the marked one and had the rest of the selection taken away
-    % from beside it.
+stems = arrayfun(@(ax) HistologyImageBrowser.tileStem(ax), tiles);
+
+if numel(unique(stems)) < 2
+    % One section, or none, though its channels may each have a tile. A lone
+    % section is still swept, because it may have been drawn as the marked one
+    % and had the rest of the selection taken away from beside it.
     for iTile = 1:numel(tiles)
         HistologyImageBrowser.markTile(tiles(iTile), false);
     end

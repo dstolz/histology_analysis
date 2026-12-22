@@ -1,4 +1,4 @@
-function [img, imageSize, reason] = tilePixels(obj, imagePath)
+function [img, imageSize, reason] = tilePixels(obj, imagePath, channel)
 %TILEPIXELS The pixels one tile shows: read, stretched, and ready to draw.
 % DRAWIMAGETILE draws a tile from these and REFRESHTILEIMAGES restretches one
 % in place from them, so a tile drawn fresh and a tile redrawn after a contrast
@@ -11,6 +11,10 @@ function [img, imageSize, reason] = tilePixels(obj, imagePath)
 % includes an RGB composite, which used to be handed straight through on the
 % grounds that Fiji had already set its contrast when it wrote it -- and which
 % therefore ignored every contrast setting the browser offered.
+%
+% Parameters
+%   channel: Page to read, or "merge". The Channel list's choice by default; a
+%       side by side tile passes the page it is fixed to.
 %
 % Returns
 %   img: H-by-W in [0 1] for one channel, which the tile puts through its
@@ -25,10 +29,10 @@ function [img, imageSize, reason] = tilePixels(obj, imagePath)
 arguments
     obj
     imagePath (1,1) string
+    channel = obj.ChannelDropDown.Value
 end
 
 settings = obj.contrastSettings();
-channel = obj.ChannelDropDown.Value;
 
 if isequal(channel, "merge")
     [img, imageSize, reason] = merged_pixels(obj, imagePath, settings);

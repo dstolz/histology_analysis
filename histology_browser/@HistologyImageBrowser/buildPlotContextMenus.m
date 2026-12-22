@@ -42,6 +42,8 @@ uimenu(obj.TileContextMenu, ...
 % -- What this tile shows -------------------------------------------------
 choice(obj, obj.TileContextMenu, obj.VariantDropDown, "Image", Separator = true);
 choice(obj, obj.TileContextMenu, obj.ChannelDropDown, "Channel");
+item(obj, obj.TileContextMenu, "Next Channel", "nextChannel", ...
+    @() obj.runShortcut("nextChannel"));
 choice(obj, obj.TileContextMenu, obj.ColormapDropDown, "Colormap");
 choice(obj, obj.TileContextMenu, obj.BackgroundDropDown, "Background");
 
@@ -357,6 +359,6 @@ if stem == ""
     return
 end
 
-ready = obj.setRoiTarget(stem);
+ready = obj.setRoiTarget(stem, HistologyImageBrowser.tilePage(obj.ContextAxes));
 
 end

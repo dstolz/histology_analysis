@@ -87,6 +87,8 @@ classdef HistologyImageBrowser < handle
 
         VariantDropDown matlab.ui.control.DropDown
         ChannelDropDown matlab.ui.control.DropDown
+        PreviousChannelButton matlab.ui.control.Button
+        NextChannelButton matlab.ui.control.Button
         ColormapDropDown matlab.ui.control.DropDown
         ContrastButton matlab.ui.control.Button
         LowPercentileField matlab.ui.control.NumericEditField
@@ -320,6 +322,10 @@ classdef HistologyImageBrowser < handle
         % can be restretched where they stand.
         RenderTilesKey string = ""
 
+        % Channel choice to go back to when the side by side view is switched
+        % off: the page, or "merge", that was last shown one to a section.
+        SingleChannel = 1
+
         % Axes the last right-click landed on, so a context menu item can act
         % on the tile under the pointer rather than on the first selected row.
         ContextAxes = []
@@ -347,6 +353,11 @@ classdef HistologyImageBrowser < handle
         % Which section, only. Which of that section's ROIs is ACTIVEROIKEY,
         % chosen from the ROI dropdown rather than by clicking.
         RoiTargetStem string = ""
+
+        % Channel whose tile carries the draggable handles when a section's
+        % channels are side by side: the one last clicked, or NaN for the first.
+        RoiTargetPage double = NaN
+
         RoiEditGeom struct = struct()   % Unsaved x1, y1, x2, y2, strokeWidth, name.
         RoiEditDirty logical = false    % True when the edit differs from the file.
 
@@ -723,7 +734,11 @@ classdef HistologyImageBrowser < handle
 
         renderSelection(obj)            % Draw the selected images and profiles.
 
-        drawImageTile(obj, ax, row, tileColor, isActive)  % Draw one image with its overlay.
+        layout = tileLayout(obj, parent, rows)  % Make the grid the tiles go in.
+
+        drawTiles(obj, layout, rows, activeStem)  % Draw every tile into that grid.
+
+        drawImageTile(obj, ax, row, tileColor, isActive, options)  % Draw one image with its overlay.
 
         drawRoiOverlay(obj, ax, row, tileColor) % Draw every line ROI and sampling band.
 
@@ -741,7 +756,7 @@ classdef HistologyImageBrowser < handle
 
         [img, imageSize, reason] = loadDisplayImage(obj, imagePath, page)  % Load and cache one image.
 
-        [img, imageSize, reason] = tilePixels(obj, imagePath)  % One tile's pixels, stretched.
+        [img, imageSize, reason] = tilePixels(obj, imagePath, channel)  % One tile's pixels, stretched.
 
         limits = pageContrastLimits(obj, page, raw, settings)  % Black and white for one page.
 
@@ -771,7 +786,7 @@ classdef HistologyImageBrowser < handle
 
         onToggleEditRoi(obj, key)       % Enter or leave ROI editing.
 
-        targeted = setRoiTarget(obj, stem)  % Point the ROI controls at one drawn tile.
+        targeted = setRoiTarget(obj, stem, page)  % Point the ROI controls at one drawn tile.
 
         markRoiTarget(obj)              % Move the ROI target mark to the right tile.
 
@@ -1217,10 +1232,12 @@ classdef HistologyImageBrowser < handle
             %
             % RENDERSELECTION tears the tiled layout down and builds it again,
             % which rereads every image and restretches every pixel. A new
-            % variant, channel, colormap, tile cap, or background is worth
-            % that. A new contrast or gamma is not: the same images go in the
-            % same tiles, only stretched differently, so REFRESHTILEIMAGES
-            % gives the pictures new pixels where they stand. And switching
+            % variant, colormap, tile cap, or background is worth that, and so
+            % is putting the channels side by side. A new contrast, gamma or
+            % channel is not: the same sections stay in the same tiles, so
+            % REFRESHTILEIMAGES gives the pictures new pixels where they
+            % stand, which is also what keeps the zoom while channels are
+            % compared. And switching
             % the sampling band on changes no pixel at all, so only the
             % overlay graphics are redrawn.
             %
@@ -1240,6 +1257,10 @@ classdef HistologyImageBrowser < handle
             obj.updateContrastControls();
             obj.syncDisplayMenu();
 
+            if ~obj.channelsSplit()
+                obj.SingleChannel = obj.ChannelDropDown.Value;
+            end
+
             if obj.displayRenderKey() == obj.RenderKey
                 obj.refreshOverlays();
                 return
@@ -1252,15 +1273,80 @@ classdef HistologyImageBrowser < handle
                 return
             end
 
+            % The selection has not moved, so the new tiles open on the part
+            % of each section the old ones were zoomed to.
+            views = obj.zoomedViews();
             obj.renderSelection();
+            obj.restoreViews(views);
+        end
+
+        function views = zoomedViews(obj)
+            % Where each drawn section is zoomed to, one entry per section
+            % that is not showing the whole of its image.
+
+            views = struct(Stem = {}, ImageSize = {}, XLim = {}, YLim = {});
+
+            if isempty(obj.ImageLayout) || ~isvalid(obj.ImageLayout)
+                return
+            end
+
+            stems = obj.drawnStems();
+
+            for iStem = 1:numel(stems)
+                % One of its tiles speaks for a section; they are linked.
+                ax = obj.tileAxes(stems(iStem));
+                imageSize = HistologyImageBrowser.tileStamp(ax, "ImageSize", []);
+
+                if isempty(imageSize)
+                    continue
+                end
+
+                if isequal(ax.XLim, [1 imageSize(2)]) && isequal(ax.YLim, [1 imageSize(1)])
+                    continue
+                end
+
+                views(end + 1) = struct(Stem = stems(iStem), ImageSize = imageSize, ...
+                    XLim = ax.XLim, YLim = ax.YLim); %#ok<AGROW>
+            end
+        end
+
+        function restoreViews(obj, views)
+            % Zoom each section's tiles to where ZOOMEDVIEWS found them. A
+            % section now drawn from an image of another size is left whole,
+            % because the same limits would be another place in it.
+
+            for iView = 1:numel(views)
+                V = views(iView);
+                tiles = obj.sectionTiles(V.Stem);
+                same = arrayfun(@(ax) isequal(V.ImageSize, ...
+                    HistologyImageBrowser.tileStamp(ax, "ImageSize", [])), tiles);
+                tiles = tiles(same);
+
+                % The whole image is recorded as the view to go back to, on
+                % every tile before any is moved: they are linked, so moving
+                % the first moves the rest.
+                for iTile = 1:numel(tiles)
+                    zoom(tiles(iTile), "reset");
+                end
+
+                for iTile = 1:numel(tiles)
+                    tiles(iTile).XLim = V.XLim;
+                    tiles(iTile).YLim = V.YLim;
+                end
+            end
         end
 
         function key = displayRenderKey(obj)
             % Summarize everything the drawn pixels depend on as one string:
-            % which tiles there are and what is read into them, then how
-            % those pixels are stretched. Split in two because the second half
-            % alone can change without the tiles having to be rebuilt.
-            key = obj.tileRenderKey() + "|" + obj.contrastRenderKey();
+            % which tiles there are, which channel is in them, then how those
+            % pixels are stretched. Split up because the last two can change
+            % without the tiles having to be rebuilt.
+            key = obj.channelRenderKey() + "|" + obj.contrastRenderKey();
+        end
+
+        function key = channelRenderKey(obj)
+            % Summarize which tiles there are and the channel read into them.
+            key = obj.tileRenderKey() + "|" + string(obj.ChannelDropDown.Value);
         end
 
         function key = contrastRenderKey(obj)
@@ -1286,7 +1372,12 @@ classdef HistologyImageBrowser < handle
         end
 
         function key = tileRenderKey(obj)
-            % Summarize which tiles there are and what is read into them.
+            % Summarize which tiles there are and which files they show.
+            %
+            % Whether the channels are side by side is part of it, because
+            % that decides how many tiles there are. Which single channel is
+            % shown is not: CHANNELRENDERKEY adds it, and a change of that
+            % alone is drawn into the tiles already there.
             %
             % The selection is part of it because the tiles are drawn from it,
             % and the tile cap is part of it because it decides how many of
@@ -1296,16 +1387,15 @@ classdef HistologyImageBrowser < handle
             % including it would make every band toggle after a resize of the
             % profile split pay for a full redraw it does not need.
 
-            % The channel dropdown reports a number for a page and the text
-            % "merge" for the composite, a dropdown with no ItemsData reports
-            % a char row, and the background is a triplet, so every value is
-            % converted to string first and only then laid out flat. Indexing
+            % A dropdown with no ItemsData reports a char row, and the
+            % background is a triplet, so every value is converted to string
+            % first and only then laid out flat. Indexing
             % the raw value instead would take a char row apart letter by
             % letter, which still compares correctly but reads as nonsense the
             % first time anyone prints the key while debugging.
             settings = { ...
                 obj.VariantDropDown.Value, ...
-                obj.ChannelDropDown.Value, ...
+                obj.channelsSplit(), ...
                 obj.ColormapDropDown.Value, ...
                 obj.MaxTilesField.Value, ...
                 obj.ImageBackground};
@@ -1469,32 +1559,115 @@ classdef HistologyImageBrowser < handle
         end
 
         function pages = displayPages(obj, imagePath)
-            % Pages of one file a tile draws: the channel chosen, or for the
-            % merge every page up to the four MERGECOLORS has colors for.
-            % TILEPIXELS draws them, and the pooled contrast and the Adjust
+            % Pages of one file a section draws: the channel chosen, every
+            % page when they are side by side, or for the merge every page up
+            % to the four MERGECOLORS has colors for.
+            % The tiles draw them, and the pooled contrast and the Adjust
             % Contrast window's histogram measure them, so all three take the
             % same pages from the same file.
 
             channel = obj.ChannelDropDown.Value;
 
-            if ~isequal(channel, "merge")
+            if isnumeric(channel)
                 pages = double(channel);
                 return
             end
 
+            pages = 1:HistologyImageBrowser.countPages(imagePath);
+
+            if ~obj.channelsSplit()
+                pages = pages(1:min(end, size(HistologyImageBrowser.MergeColors, 1)));
+            end
+        end
+
+        function tf = channelsSplit(obj)
+            % True when each section's channels are drawn side by side, a tile
+            % to a channel, rather than one tile to a section.
+            tf = isequal(obj.ChannelDropDown.Value, "split");
+        end
+
+        function pages = channelChoices(obj)
+            % Channels the arrows step through: those the Channel list offers
+            % that the drawn files really have. The list is made when the
+            % selection moves, so after a change of rendition it can name
+            % pages the new files lack.
+
+            data = obj.ChannelDropDown.ItemsData;
+            pages = [data{cellfun(@isnumeric, data)}];
+
+            stems = obj.drawnStems();
             nPages = 1;
 
-            try
-                [~, ~, ext] = fileparts(imagePath);
+            for iStem = 1:numel(stems)
+                imagePath = obj.resolveImagePath(obj.rowForStem(stems(iStem)));
 
-                if ismember(lower(string(ext)), [".tif", ".tiff"])
-                    nPages = numel(imfinfo(imagePath));
+                % A raw .czi is not counted, because opening one is slow; the
+                % list is taken at its word for it.
+                if endsWith(lower(imagePath), ".czi")
+                    return
                 end
-            catch
-                nPages = 1;
+
+                nPages = max(nPages, HistologyImageBrowser.countPages(imagePath));
             end
 
-            pages = 1:min(nPages, size(HistologyImageBrowser.MergeColors, 1));
+            pages = pages(pages <= nPages);
+        end
+
+        function onStepChannel(obj, step)
+            % Show the next or the previous channel in the same tiles, at the
+            % same zoom, wrapping at the ends. The merge is not one of the
+            % stops, so two channels alternate; stepping from it, or from the
+            % side by side view, starts at the first channel or the last.
+
+            pages = obj.channelChoices();
+
+            if numel(pages) < 2
+                obj.setStatus("There is only one channel to show here.");
+                return
+            end
+
+            at = [];
+
+            if isnumeric(obj.ChannelDropDown.Value)
+                at = find(pages == obj.ChannelDropDown.Value, 1);
+            end
+
+            if ~isempty(at)
+                next = pages(mod(at - 1 + step, numel(pages)) + 1);
+            elseif step > 0
+                next = pages(1);
+            else
+                next = pages(end);
+            end
+
+            obj.chooseFromMenu(obj.ChannelDropDown, next);
+            obj.setStatus("Showing %s.", obj.channelLabel(next));
+        end
+
+        function onToggleChannelSplit(obj)
+            % Put every channel side by side, or go back to the one shown
+            % before that.
+
+            control = obj.ChannelDropDown;
+
+            if obj.channelsSplit()
+                offered = any(cellfun(@(v) isequal(v, obj.SingleChannel), control.ItemsData));
+
+                if offered
+                    obj.chooseFromMenu(control, obj.SingleChannel);
+                else
+                    obj.chooseFromMenu(control, control.ItemsData{1});
+                end
+
+                return
+            end
+
+            if numel(obj.channelChoices()) < 2 || numel(control.ItemsData) < 2
+                obj.setStatus("There is only one channel to show here.");
+                return
+            end
+
+            obj.chooseFromMenu(control, "split");
         end
 
         function channels = tileChannels(obj, imagePath, settings)
@@ -1523,7 +1696,9 @@ classdef HistologyImageBrowser < handle
                 return
             end
 
-            merged = isequal(obj.ChannelDropDown.Value, "merge");
+            % Several pages are told apart by color, whether they are merged
+            % in one tile or side by side.
+            several = ~isnumeric(obj.ChannelDropDown.Value);
             gray = [0.30 0.30 0.30];
             colors = [0.85 0.10 0.10; 0.10 0.60 0.10; 0.10 0.25 0.90];
             names = ["Red", "Green", "Blue"];
@@ -1546,11 +1721,11 @@ classdef HistologyImageBrowser < handle
                 elseif nPlanes == 3
                     channels(end + 1) = struct(Key = keys, Name = "RGB, colors together", ...
                         Color = gray, Page = page, Plane = 0); %#ok<AGROW>
-                elseif merged
+                elseif several
                     % Darkened from the merge's own colors, which are drawn on
                     % black in the tiles and would wash out on a white plot.
                     channels(end + 1) = struct(Key = keys, Name = obj.channelLabel(page), ...
-                        Color = 0.75 * HistologyImageBrowser.MergeColors(page, :), ...
+                        Color = HistologyImageBrowser.channelColors(page), ...
                         Page = page, Plane = 0); %#ok<AGROW>
                 else
                     channels(end + 1) = struct(Key = keys, Name = obj.channelLabel(page), ...
@@ -2508,25 +2683,64 @@ classdef HistologyImageBrowser < handle
 
         function ax = tileAxes(obj, stem)
             % Tile currently showing one section, or [] when it is not drawn.
-            %
-            % The stem DRAWIMAGETILE stamps on each axes is what picks the
-            % right tile out of several: FINDOBJ returns them newest first, so
-            % taking the first would land on the last section of the selection
-            % rather than on the one being asked for.
+            % With the channels side by side, it is the one of the section's
+            % tiles that carries the ROI handles.
 
             ax = [];
+            tiles = obj.sectionTiles(stem);
+
+            if isempty(tiles)
+                return
+            end
+
+            holds = arrayfun(@(tile) ...
+                HistologyImageBrowser.tileStamp(tile, "Handles", false), tiles);
+            index = find(holds, 1);
+
+            if isempty(index)
+                index = 1;
+            end
+
+            ax = tiles(index);
+        end
+
+        function tiles = sectionTiles(obj, stem)
+            % Every tile showing one section, in channel order: one, or one
+            % per channel when they are side by side.
+            %
+            % The stem DRAWIMAGETILE stamps on each axes is what picks the
+            % right tiles out of several: FINDOBJ returns them newest first,
+            % so their order says nothing about which section they show.
+
+            tiles = gobjects(1, 0);
 
             if stem == "" || isempty(obj.ImagePanel) || ~isvalid(obj.ImagePanel)
                 return
             end
 
             candidates = findobj(obj.ImagePanel, Type = "axes");
+            candidates = flip(candidates(:)');
 
-            for iAxes = 1:numel(candidates)
-                if HistologyImageBrowser.tileStem(candidates(iAxes)) == stem
-                    ax = candidates(iAxes);
-                    return
-                end
+            if isempty(candidates)
+                return
+            end
+
+            tiles = candidates(arrayfun( ...
+                @(ax) HistologyImageBrowser.tileStem(ax) == stem, candidates));
+
+            [~, order] = sort(arrayfun( ...
+                @(ax) HistologyImageBrowser.tilePage(ax), tiles));
+            tiles = tiles(order);
+        end
+
+        function page = handlePage(obj, pages)
+            % Which of a section's side by side channels carries the ROI
+            % handles: the one last clicked, or the first.
+
+            page = pages(1);
+
+            if any(pages == obj.RoiTargetPage)
+                page = obj.RoiTargetPage;
             end
         end
 
@@ -2962,6 +3176,42 @@ classdef HistologyImageBrowser < handle
             end
 
             stem = string(ax.UserData.Stem);
+        end
+
+        function value = tileStamp(ax, field, fallback)
+            % One field of the stamp DRAWIMAGETILE leaves on a tile.
+
+            value = fallback;
+
+            if ~isempty(ax) && isvalid(ax) && isstruct(ax.UserData) ...
+                    && isfield(ax.UserData, field)
+                value = ax.UserData.(field);
+            end
+        end
+
+        function page = tilePage(ax)
+            % Channel a side by side tile is fixed to, or NaN for a tile that
+            % shows whatever the Channel list says.
+            page = HistologyImageBrowser.tileStamp(ax, "Page", NaN);
+        end
+
+        function nPages = countPages(imagePath)
+            % Pages, which are channels, in an image file. One for anything
+            % but a TIFF, and for a file that cannot be read.
+
+            nPages = 1;
+
+            [~, ~, ext] = fileparts(imagePath);
+
+            if ~ismember(lower(string(ext)), [".tif", ".tiff"])
+                return
+            end
+
+            try
+                nPages = max(1, numel(imfinfo(imagePath)));
+            catch
+                nPages = 1;
+            end
         end
 
         function colors = tileColors(n)

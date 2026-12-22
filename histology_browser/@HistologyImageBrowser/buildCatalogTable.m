@@ -1,20 +1,24 @@
 function buildCatalogTable(obj, parent)
-%BUILDCATALOGTABLE Build the results table and its navigation buttons.
+%BUILDCATALOGTABLE Build the results table, and its buttons in a row above it.
 
-panel = uipanel(parent, Title = "Sections");
-panel.Layout.Row = 2;
+bar = uigridlayout(parent, [1 7]);
+bar.Layout.Row = 2;
+bar.RowHeight = {"fit"};
 
-grid = uigridlayout(panel, [2 7]);
-grid.RowHeight = {"1x", "fit"};
 % Previous and Next are arrows alone, the way the keys that do the same are.
 % The buttons with words are sized to them and whatever is left over goes to
 % the empty column at the end: split evenly, the six of them did not fit the
 % column at the width the window opens at, and Open Folder lost its last
 % letters.
-grid.ColumnWidth = {"fit", 34, 34, "fit", "fit", "fit", "1x"};
+bar.ColumnWidth = {"fit", 34, 34, "fit", "fit", "fit", "1x"};
+bar.Padding = [0 0 0 0];
+bar.ColumnSpacing = 4;
+
+panel = uipanel(parent, Title = "Sections");
+panel.Layout.Row = 3;
+
+grid = uigridlayout(panel, [1 1]);
 grid.Padding = [8 8 8 8];
-grid.RowSpacing = 4;
-grid.ColumnSpacing = 4;
 
 % Column sorting is on, and the invariant it used to be off to protect is kept
 % a different way. obj.Selection holds indices into obj.View, so a widget
@@ -38,63 +42,61 @@ obj.CatalogTable = uitable(grid, ...
     Multiselect = "on", ...
     SelectionChangedFcn = @(~,~) obj.onSelectionChanged(), ...
     DisplayDataChangedFcn = @(~,~) obj.onCatalogDisplayChanged());
-obj.CatalogTable.Layout.Row = 1;
-obj.CatalogTable.Layout.Column = [1 7];
 
-obj.LoadButton = uibutton(grid, "push", ...
+obj.LoadButton = uibutton(bar, "push", ...
     Text = "Load", ...
     Icon = browser_icon("reload"), ...
     ButtonPushedFcn = @(~,~) obj.onLoadData());
-obj.LoadButton.Layout.Row = 2;
+obj.LoadButton.Layout.Row = 1;
 obj.LoadButton.Layout.Column = 1;
 obj.LoadButton.Tooltip = "Load Dataset: scan the root folder and build the catalog " + ...
     "(same as Dataset > Load Dataset)." ...
     + obj.shortcutHint("loadDataset");
 
-obj.PreviousButton = uibutton(grid, "push", ...
+obj.PreviousButton = uibutton(bar, "push", ...
     Text = "", ...
     Icon = browser_icon("arrow-up"), ...
     ButtonPushedFcn = @(~,~) obj.onStepSelection(-1));
-obj.PreviousButton.Layout.Row = 2;
+obj.PreviousButton.Layout.Row = 1;
 obj.PreviousButton.Layout.Column = 2;
 obj.PreviousButton.Tooltip = "Previous section: move the selection up one row." ...
     + obj.shortcutHint("previousSection");
 
-obj.NextButton = uibutton(grid, "push", ...
+obj.NextButton = uibutton(bar, "push", ...
     Text = "", ...
     Icon = browser_icon("arrow-down"), ...
     ButtonPushedFcn = @(~,~) obj.onStepSelection(1));
-obj.NextButton.Layout.Row = 2;
+obj.NextButton.Layout.Row = 1;
 obj.NextButton.Layout.Column = 3;
 obj.NextButton.Tooltip = "Next section: move the selection down one row." ...
     + obj.shortcutHint("nextSection");
 
-obj.SelectAllButton = uibutton(grid, "push", ...
+obj.SelectAllButton = uibutton(bar, "push", ...
     Text = "Select All", ...
     Icon = browser_icon("select-all"), ...
     ButtonPushedFcn = @(~,~) obj.onSelectAll());
-obj.SelectAllButton.Layout.Row = 2;
+obj.SelectAllButton.Layout.Row = 1;
 obj.SelectAllButton.Layout.Column = 4;
 obj.SelectAllButton.Tooltip = "Select every section passing the filters." ...
     + obj.shortcutHint("selectAll");
 
-obj.OpenFolderButton = uibutton(grid, "push", ...
+obj.OpenFolderButton = uibutton(bar, "push", ...
     Text = "Open Folder", ...
     Icon = browser_icon("folder-open"), ...
     ButtonPushedFcn = @(~,~) obj.onOpenFolder());
-obj.OpenFolderButton.Layout.Row = 2;
+obj.OpenFolderButton.Layout.Row = 1;
 obj.OpenFolderButton.Layout.Column = 5;
 obj.OpenFolderButton.Tooltip = "Reveal the folder holding the marked section's image." ...
     + obj.shortcutHint("openFolder");
 
-% Sat beside the table rather than on a menu because it acts on this table and
+% Sat above the table rather than on a menu because it acts on this table and
 % nothing else, and because the headings it rearranges are the thing a user is
 % looking at when they decide they want it.
-obj.ArrangeColumnsButton = uibutton(grid, "push", ...
+obj.ArrangeColumnsButton = uibutton(bar, "push", ...
     Text = "Columns...", ...
     Icon = browser_icon("columns"), ...
     ButtonPushedFcn = @(~,~) obj.onArrangeColumns());
-obj.ArrangeColumnsButton.Layout.Row = 2;
+obj.ArrangeColumnsButton.Layout.Row = 1;
 obj.ArrangeColumnsButton.Layout.Column = 6;
 obj.ArrangeColumnsButton.Tooltip = "Choose which columns this table shows, and in what order.";
 

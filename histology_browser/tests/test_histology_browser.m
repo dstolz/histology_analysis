@@ -92,6 +92,8 @@ else
     nFailed = nFailed + run_case("browser GUI", @() check_gui(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("profiles of every channel", ...
         @() check_profile_channels(rootPath, options.metadataCSV));
+    nFailed = nFailed + run_case("channels side by side, and stepping through them", ...
+        @() check_channel_views(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("export to workspace", ...
         @() check_workspace_export(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("ROI edit grid", ...
@@ -2844,6 +2846,214 @@ function plots = channel_axes(app)
 %CHANNEL_AXES The axes of the profile plot, channel 1's first.
 
 plots = flip(findobj(app.ProfileLayout.Children, "flat", Type = "axes"));
+
+end
+
+function check_channel_views(rootPath, metadataCSV)
+%CHECK_CHANNEL_VIEWS Channels are compared at one place: one after another in the
+% same tile, or side by side in tiles that zoom and pan as one.
+
+app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
+closeApp = onCleanup(@() close_if_open(app.Fig)); %#ok<NASGU>
+
+app.Fig.Position(3:4) = [1500 880];
+set_layout(app, "bottom");
+reset_contrast(app);
+app.onResetFilters();
+app.VariantDropDown.Value = "proj";
+app.MaxTilesField.Value = 12;
+
+check_section_buttons_on_top(app);
+
+pairs = find(app.View.Stain == "WFA-PV" & app.View.NProfiles == 1 & app.View.NRois == 1);
+assert(numel(pairs) > 1, "The dataset lacks two measured two-channel sections");
+
+app.CatalogTable.Selection = pairs(1);
+app.onSelectionChanged();
+imagePath = app.resolveImagePath(app.selectedRows());
+
+% -- Stepping keeps the tile, the zoom and the position --------------------
+picture = tile_pictures(app);
+ax = ancestor(picture, "axes");
+layout = app.ImageLayout;
+whole = {ax.XLim, ax.YLim};
+place = {whole{1}(2) * [0.25 0.5], whole{2}(2) * [0.30 0.55]};
+ax.XLim = place{1};
+ax.YLim = place{2};
+
+app.NextChannelButton.ButtonPushedFcn(app.NextChannelButton, []);
+assert(isequal(app.ChannelDropDown.Value, 2), "The right arrow did not show channel 2");
+check_restretched_in_place(app, layout, picture, "Stepping to channel 2");
+assert(isequal({ax.XLim, ax.YLim}, place), "Stepping to channel 2 moved the view");
+assert(isequal(picture.CData, app.tilePixels(imagePath, 2)), "The tile does not show channel 2");
+assert(~isequal(picture.CData, app.tilePixels(imagePath, 1)), "The two channels are one picture");
+assert(contains(app.StatusLabel.Text, "Ch 2 (PV)"), "The status does not name the channel: %s", ...
+    app.StatusLabel.Text);
+
+press_key(app, "k", "control");
+assert(isequal(app.ChannelDropDown.Value, 1), "Ctrl+K did not wrap to channel 1");
+press_key(app, "k", ["shift", "control"]);
+assert(isequal(app.ChannelDropDown.Value, 2), "Ctrl+Shift+K did not wrap to the last channel");
+
+% The merge has colors where a channel has none, and still goes in the same tile.
+app.chooseFromMenu(app.ChannelDropDown, "merge");
+assert(size(picture.CData, 3) == 3, "The merge was not drawn in color");
+app.runShortcut("nextChannel");
+assert(isequal(app.ChannelDropDown.Value, 1) && ismatrix(picture.CData), ...
+    "Stepping from the merge did not show channel 1");
+check_restretched_in_place(app, layout, picture, "The merge");
+assert(isequal({ax.XLim, ax.YLim}, place), "The merge moved the view");
+
+% -- Side by side: a tile per channel, at the same place, moving together --
+app.chooseFromMenu(app.ChannelDropDown, 2);
+press_key(app, "j", "control");
+tiles = app.sectionTiles(app.View.Stem(pairs(1)));
+
+assert(app.channelsSplit() && numel(tiles) == 2, "Ctrl+J drew %d tile(s) for two channels", numel(tiles));
+assert(isequal(app.ImageLayout.GridSize, [1 2]), "The channels are not next to each other");
+assert(panel_tool(app, "side-by-side").State == "on", "The toolbar switch does not show the view");
+
+for page = 1:2
+    picture = findobj(tiles(page), Tag = "tilePicture");
+    title = findobj(tiles(page), Tag = "tileTitle");
+    names = ["Ch 1 (WFA)", "Ch 2 (PV)"];
+    assert(isequal(picture.CData, app.tilePixels(imagePath, page)), "Tile %d is not channel %d", page, page);
+    assert(endsWith(string(title.String), names(page)), "Tile %d is titled %s", page, title.String);
+    assert(isequal({tiles(page).XLim, tiles(page).YLim}, place), ...
+        "Channel %d did not open where the single tile was zoomed to", page);
+end
+
+for page = 1:2
+    tiles(page).XLim = place{1} + 5 * page;
+    tiles(page).YLim = place{2} * (1 + page / 20);
+    drawnow
+    assert(isequal(tiles(1).XLim, tiles(2).XLim) && isequal(tiles(1).YLim, tiles(2).YLim), ...
+        "Moving channel %d left the other behind", page);
+end
+
+% Restore View goes to the whole image, not to where the tiles opened.
+zoom(tiles(1), "out");
+drawnow
+assert(isequal({tiles(2).XLim, tiles(2).YLim}, whole), "Zooming out did not show the whole of both channels");
+
+% Contrast is still a restretch in place, each channel by its own range.
+layout = app.ImageLayout;
+pictures = tile_pictures(app);
+app.setContrast(Mode = "fixed", Range = [0 50], Channel = "ch2");
+check_restretched_in_place(app, layout, pictures, "A contrast change");
+picture = findobj(tiles(2), Tag = "tilePicture");
+assert(isequal(picture.CData, app.tilePixels(imagePath, 2)), "Channel 2 did not take its range");
+reset_contrast(app);
+
+check_split_roi_edit(app, tiles);
+
+% Back to the channel shown before.
+app.runShortcut("toggleChannelSplit");
+assert(isequal(app.ChannelDropDown.Value, 2) && isscalar(tile_pictures(app)), ...
+    "Switching side by side off did not go back to channel 2");
+
+% -- Several sections: each moves on its own -------------------------------
+app.runShortcut("toggleChannelSplit");
+app.CatalogTable.Selection = pairs(1:2)';
+app.onSelectionChanged();
+first = app.sectionTiles(app.View.Stem(pairs(1)));
+second = app.sectionTiles(app.View.Stem(pairs(2)));
+assert(numel(first) == 2 && numel(second) == 2, "Two sections were not given a tile per channel");
+
+for tiles = {first, second}
+    cells = arrayfun(@(tile) tile.Layout.Tile, tiles{1});
+    rowOf = ceil(cells / app.ImageLayout.GridSize(2));
+    assert(diff(cells) == 1 && rowOf(1) == rowOf(2), "A section's channels are not next to each other");
+end
+
+before = second(1).XLim;
+first(2).XLim = place{1};
+drawnow
+assert(isequal(first(1).XLim, place{1}) && isequal(second(1).XLim, before), ...
+    "Zooming one section moved another");
+
+fig = app.onOpenInFigure();
+closeFig = onCleanup(@() close_if_open(fig)); %#ok<NASGU>
+assert(numel(findobj(fig, Tag = "tilePicture")) == 4, "The figure does not hold every channel");
+
+% -- One channel: nothing to step to, and no empty split -------------------
+single = find(app.View.NProfiles == 0 & app.View.Stain == "WFA-PV", 1);
+app.CatalogTable.Selection = single;
+app.onSelectionChanged();
+assert(app.NextChannelButton.Enable == "off" && isequal(app.ChannelDropDown.Value, 1), ...
+    "A one-channel section still offers others");
+app.runShortcut("nextChannel");
+app.runShortcut("toggleChannelSplit");
+assert(isequal(app.ChannelDropDown.Value, 1), "A one-channel section changed channel");
+
+% -- The controls fit the panel at the opening width -----------------------
+drawnow
+row = app.MaxTilesField.Parent;
+right = sum(app.MaxTilesField.Position([1 3]));
+fprintf("- Image row: controls end at %.0f of %.0f px\n", right, row.InnerPosition(3));
+assert(right <= row.InnerPosition(3), "The Image row runs off the panel");
+
+end
+
+function check_split_roi_edit(app, tiles)
+%CHECK_SPLIT_ROI_EDIT One tile has the handles, and every tile has the line.
+
+app.EditRoiButton.Value = true;
+app.onToggleEditRoi();
+leaveEdit = onCleanup(@() app.exitRoiEdit(false)); %#ok<NASGU>
+
+assert(isequal(app.RoiEditor.Parent, tiles(1)), "The handles did not open on the first channel");
+assert(~shows_edited_line(app, tiles(1)) && shows_edited_line(app, tiles(2)), ...
+    "The line being edited is not drawn once on each channel");
+
+G = app.RoiEditGeom;
+app.onRoiEditChanged([G.x1 + 6, G.y1; G.x2 + 6, G.y2], false);
+assert(shows_edited_line(app, tiles(2)), "The other channel's line did not follow the drag");
+app.onRoiEditChanged([G.x1 + 6, G.y1; G.x2 + 6, G.y2], true);
+
+% A click on the other channel takes the handles there, and the edit with them.
+tiles(2).ButtonDownFcn(tiles(2), []);
+assert(isequal(app.RoiEditor.Parent, tiles(2)), "Clicking channel 2 did not bring the handles");
+assert(app.RoiEditDirty && app.RoiEditGeom.x1 == G.x1 + 6, "Moving the handles lost the edit");
+assert(shows_edited_line(app, tiles(1)) && ~shows_edited_line(app, tiles(2)), ...
+    "The line did not change places with the handles");
+
+app.onRevertRoiEdits();
+assert(isequal(app.RoiEditor.Parent, tiles(2)), "Reverting moved the handles");
+
+end
+
+function tf = shows_edited_line(app, ax)
+%SHOWS_EDITED_LINE True when a tile's overlay draws the line being edited.
+
+G = app.RoiEditGeom;
+lines = findobj(ax, Type = "line", Tag = "roiOverlay");
+tf = any(arrayfun(@(h) isequal(h.XData, [G.x1 G.x2]) && isequal(h.YData, [G.y1 G.y2]), lines));
+
+end
+
+function check_section_buttons_on_top(app)
+%CHECK_SECTION_BUTTONS_ON_TOP The section buttons sit above the Sections panel.
+
+drawnow
+panel = ancestor(app.CatalogTable, "uipanel");
+top = getpixelposition(panel, true);
+buttons = [app.LoadButton, app.PreviousButton, app.NextButton, app.SelectAllButton, ...
+    app.OpenFolderButton, app.ArrangeColumnsButton];
+
+for button = buttons
+    at = getpixelposition(button, true);
+    assert(at(2) >= top(2) + top(4), "The %s button is not above the Sections panel", ...
+        strjoin([string(button.Text), string(button.Tooltip)], " / "));
+    assert(at(1) + at(3) <= top(1) + top(3), "The %s button runs past the column", button.Text);
+end
+
+end
+
+function press_key(app, key, modifier)
+%PRESS_KEY Send the window one key press.
+
+app.onFigureKeyPress(struct(Key = key, Modifier = {cellstr(modifier)}));
 
 end
 

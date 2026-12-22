@@ -1,25 +1,31 @@
 function refreshTileImages(obj)
-%REFRESHTILEIMAGES Restretch the picture on every tile, keeping everything else.
-% A change of contrast or gamma changes the pixels and nothing else: the same
-% sections in the same tiles, the same image sizes, the same overlays over
-% them. RENDERSELECTION would throw the layout away and build it again, and
+%REFRESHTILEIMAGES Give every tile new pixels, keeping everything else.
+% A change of contrast, gamma or channel changes the pixels and nothing else:
+% the same sections in the same tiles, the same image sizes, the same overlays
+% over them. RENDERSELECTION would throw the layout away and build it again, and
 % with it every ROI handle and overlay, which is a second or so on a full grid
 % -- fine once, and no use at all for a slider in the Adjust Contrast window,
 % which asks for the tiles to follow it while it is being dragged. So the
 % pictures are given new pixels where they stand. LOADDISPLAYIMAGE's cache
 % means nothing is read from disk to do it; the cost is the stretch itself.
 %
+% Keeping the axes is also what keeps the zoom and the position on them, so
+% stepping through the channels compares them at one place.
+%
 % The pixels come from TILEPIXELS, the same function the tiles were drawn from.
 % A tile with no picture on it -- a placeholder for a file that would not read
-% -- is left as it is, because a contrast change cannot make a file readable.
-% Should a picture somehow come back a different size from the one on screen,
-% the whole view is redrawn instead of drawing pixels into the wrong frame.
+% -- is left as it is, because a contrast change cannot make a file readable. A
+% change of channel can, and can fail to read where the last one did not; the
+% whole view is then redrawn. It is too should a picture somehow come back a
+% different size from the one on screen, instead of drawing pixels into the
+% wrong frame.
 %
 % Records the render key on the way in, as RENDERSELECTION does, because what
 % is on screen afterwards is exactly what the settings now say.
 %
 % See also TILEPIXELS, RENDERSELECTION, ONDISPLAYOPTIONCHANGED, SETCONTRAST.
 
+channelMoved = ~startsWith(obj.RenderKey, obj.channelRenderKey() + "|");
 obj.RenderKey = obj.displayRenderKey();
 
 if isempty(obj.ImageLayout) || ~isvalid(obj.ImageLayout)
@@ -32,7 +38,9 @@ for iTile = 1:numel(tiles)
     ax = tiles(iTile);
     picture = findobj(ax, Type = "image", Tag = "tilePicture");
 
-    if numel(picture) ~= 1
+    hasPicture = isscalar(picture);
+
+    if ~hasPicture && ~channelMoved
         continue
     end
 
@@ -48,13 +56,21 @@ for iTile = 1:numel(tiles)
         continue
     end
 
-    img = obj.tilePixels(imagePath);
+    page = HistologyImageBrowser.tilePage(ax);
 
-    if isempty(img)
+    if isnan(page)
+        img = obj.tilePixels(imagePath);
+    else
+        img = obj.tilePixels(imagePath, page);
+    end
+
+    if isempty(img) && ~(hasPicture && channelMoved)
         continue
     end
 
-    if ~isequal(size(img), size(picture.CData))
+    % The merge has three planes and a channel one, in the same frame, so only
+    % the height and width have to match.
+    if isempty(img) || ~hasPicture || ~isequal(size(img, 1:2), size(picture.CData, 1:2))
         obj.renderSelection();
         return
     end

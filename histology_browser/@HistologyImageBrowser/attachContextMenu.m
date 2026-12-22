@@ -166,6 +166,7 @@ if obj.RoiPlacing
     return
 end
 
-obj.setRoiTarget(HistologyImageBrowser.tileStem(ancestor(src, "axes")));
+ax = ancestor(src, "axes");
+obj.setRoiTarget(HistologyImageBrowser.tileStem(ax), HistologyImageBrowser.tilePage(ax));
 
 end

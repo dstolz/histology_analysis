@@ -26,6 +26,11 @@ end
 % restyled here rather than waiting for the redraw at the end of the drag.
 obj.applyRoiEditorStyle();
 
-obj.refreshTileOverlay(obj.RoiEditor.Parent);
+% Every channel of the section when they are side by side: the line is on all.
+tiles = obj.sectionTiles(HistologyImageBrowser.tileStem(obj.RoiEditor.Parent));
+
+for iTile = 1:numel(tiles)
+    obj.refreshTileOverlay(tiles(iTile));
+end
 
 end
