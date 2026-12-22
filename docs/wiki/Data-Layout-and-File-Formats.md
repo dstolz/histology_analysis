@@ -119,6 +119,10 @@ distance_pixel_index,intensity
 This is one row per sample along the line. The first column is in **calibrated units** (µm) when
 the image is calibrated, despite its name. The browser's `write_values_csv` writes this header.
 
+The file holds **channel 1** only. The browser measures the other channels from the projection when
+it plots or exports them (see
+[Profiles](Histology-Browser#5--profiles-intensity-along-each-line)).
+
 ## `*_roi_surface.json`: the brain surface mark
 
 This file is written by the browser when you **Save ROI** with a surface mark on the line:

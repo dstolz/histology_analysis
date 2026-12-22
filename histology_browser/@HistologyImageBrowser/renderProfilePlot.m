@@ -1,9 +1,17 @@
 function renderProfilePlot(obj, ax)
-%RENDERPROFILEPLOT Plot the profiles of the selected sections on shared axes.
-% Tile colors are reused so a trace is easy to match to its image. A section
-% carrying several ROIs contributes one trace each, all in the tile's color
-% and told apart by stroke, so which section a trace came from and which
-% region of it are two separate things to read rather than one guess.
+%RENDERPROFILEPLOT Plot the profiles of the selected sections.
+% The Channels choice says which channels are plotted, and with it what a
+% color and a stroke stand for:
+%
+%   one channel, or an axes each   color is the section, stroke is the ROI
+%   all on one plot, one section   color is the channel, stroke is the ROI
+%   all on one plot, several       color is the section, stroke is the channel,
+%                                  and a marker tells a section's ROIs apart
+%
+% So wherever several sections are drawn a trace is in the color of its tile,
+% and with a single section, where there is nothing to match, the color goes to
+% the channel, in the colors the merge draws them. Images with one channel are
+% always drawn the first way.
 %
 % The traces are read in one pass and drawn in another, with NORMALIZEPROFILES
 % between them, because a normalization measured over all traces cannot be
@@ -20,23 +28,30 @@ function renderProfilePlot(obj, ax)
 %   ax: Axes to draw into. The browser's own profile axes when omitted;
 %       ONOPENINFIGURE passes the axes of the figure it opens, so the plot
 %       there is drawn by this same code rather than copied off the screen.
+%       With an axes per channel this one takes channel 1, and the others are
+%       added to the tiled layout it is in, which then has to be a flow layout
+%       holding nothing else.
 %
-% See also ATTACHCONTEXTMENU, NORMALIZEPROFILES, ONOPENINFIGURE, RENDERSELECTION.
+% See also ATTACHCONTEXTMENU, NORMALIZEPROFILES, ONOPENINFIGURE,
+% READCHANNELPROFILES, RENDERSELECTION.
 
 arguments
     obj
     ax = obj.ProfileAxes
 end
 
+remove_channel_axes(ax);
+
 % Plain cla plus an explicit legend removal, rather than "cla reset", so the
-% grid layout keeps managing the axes position.
+% layout keeps managing the axes position.
 cla(ax);
 legend(ax, "off");
+title(ax, "");
 
 grid(ax, "on");
 box(ax, "on");
 
-draw_profiles(obj, ax);
+allAxes = draw_profiles(obj, ax);
 
 % Attached once, from the one place this function ends. The traces are drawn by
 % a helper for exactly that reason: with the four early returns inline, every
@@ -44,13 +59,43 @@ draw_profiles(obj, ax);
 % that plots nothing is the one most likely to be forgotten and the one where a
 % right-click is most likely to be a request to change the layout. Axes in
 % another figure go without; ATTACHCONTEXTMENU declines them.
-obj.attachContextMenu(ax, "profile");
+for iAxes = 1:numel(allAxes)
+    obj.attachContextMenu(allAxes(iAxes), "profile");
+end
 
 end
 
-function draw_profiles(obj, ax)
-%DRAW_PROFILES Plot one trace per ROI of each selected section, or say why
-% there is none.
+function remove_channel_axes(ax)
+%REMOVE_CHANNEL_AXES Take away the axes an earlier drawing added beside this one.
+
+linkaxes(ax, "off");
+
+if isa(ax.Parent, "matlab.graphics.layout.TiledChartLayout")
+    delete(findobj(ax.Parent.Children, "flat", Tag = "profileChannelPlot"));
+end
+
+end
+
+function ax = add_channel_axes(first)
+%ADD_CHANNEL_AXES Put another axes in the layout, looking like the first one.
+
+ax = nexttile(first.Parent);
+ax.Tag = "profileChannelPlot";
+ax.XColor = first.XColor;
+ax.YColor = first.YColor;
+
+grid(ax, "on");
+box(ax, "on");
+xlabel(ax, first.XLabel.String);
+ylabel(ax, first.YLabel.String);
+
+end
+
+function allAxes = draw_profiles(obj, ax)
+%DRAW_PROFILES Plot the traces of each selected section, or say why there are
+% none. Returns every axes drawn into, the one passed in first.
+
+allAxes = ax;
 
 % Set before the early returns, so an empty plot is still labelled for the
 % normalization in force rather than for whatever the last selection used.
@@ -73,12 +118,9 @@ if isempty(rows) || height(rows) == 0
 end
 
 nDrawn = min(height(rows), max(1, round(obj.MaxTilesField.Value)));
+wanted = obj.profileChannels();
 
-% The same colors the tiles are framed and titled in, from the same place, so
-% a trace can be matched to its picture without counting positions.
-colors = HistologyImageBrowser.tileColors(nDrawn);
-
-[traces, missingLabels] = read_traces(obj, rows, nDrawn);
+[traces, missingLabels, partialLabels] = read_traces(obj, rows, nDrawn, wanted ~= "first");
 
 if isempty(traces)
     text(ax, 0.5, 0.5, no_profile_message(missingLabels), ...
@@ -89,54 +131,62 @@ if isempty(traces)
     return
 end
 
+% All of them together, whatever axes they go on, so "All traces" pools a
+% channel over the same sections on one plot as on several.
 N = obj.normalizeProfiles(traces, ...
     Normalization = obj.profileNorm(), ...
     Distance = obj.profileDistance(), ...
     Scope = obj.profileScope());
 
-xlabel(ax, N.xLabel);
-ylabel(ax, N.yLabel);
+channels = unique([N.profiles.channel]);
+together = wanted == "overlay" && numel(channels) > 1;
+apart = wanted == "separate" && numel(channels) > 1;
 
-% One stroke per ROI of a section, in the order the section lists them, so the
-% same region draws the same way on every section that has it. The color stays
-% the section's, so the two readings do not compete for it.
-strokes = ["-", "--", ":", "-."];
+profiles = style_traces(N.profiles, nDrawn, together);
 
-hold(ax, "on");
+if apart
+    for iChannel = 1:numel(channels)
+        if iChannel > 1
+            allAxes(iChannel) = add_channel_axes(ax);
+        end
 
-traceLines = gobjects(numel(N.profiles), 1);
+        shown = profiles([profiles.channel] == channels(iChannel));
+        draw_traces(obj, allAxes(iChannel), shown);
+        title(allAxes(iChannel), channel_title(shown), ...
+            Interpreter = "none", FontWeight = "normal", Color = ax.XColor);
+    end
 
-for iTrace = 1:numel(N.profiles)
-    stroke = strokes(mod(N.profiles(iTrace).strokeIndex - 1, numel(strokes)) + 1);
-
-    traceLines(iTrace) = plot(ax, N.profiles(iTrace).distance, N.profiles(iTrace).intensity, ...
-        LineWidth = 1.25, ...
-        LineStyle = stroke, ...
-        Color = colors(N.profiles(iTrace).colorIndex, :), ...
-        DisplayName = N.profiles(iTrace).label);
+    % The same lines are on every axes, so they are read at one depth.
+    linkaxes(allAxes, "x");
+else
+    draw_traces(obj, ax, profiles);
 end
-
-% Drawn after the traces so a rule sits over the curve it belongs to.
-if obj.ShowSurfaceCheck.Value
-    draw_surface_rules(ax, N.profiles, colors);
-end
-
-hold(ax, "off");
-
-axis(ax, "tight");
 
 % The traces are named rather than the axes being asked what is on it, so the
-% surface rules cannot end up in a legend that is meant to name sections: a
-% second entry per section would double a twelve-trace legend to say nothing.
-if numel(N.profiles) <= 12
-    legend(ax, traceLines, Interpreter = "none", Location = "best", Box = "off");
+% surface rules cannot end up in a legend that is meant to name traces. The
+% axes of separate channels hold the same sections in the same strokes, so the
+% first one's legend speaks for all of them.
+%
+% Several sections on a plot of all channels are named once each, by their
+% first channel, and the title says which stroke is which channel: an entry per
+% trace would make a legend taller than the plot, to repeat the same few names.
+named = flip(findobj(ax, Type = "line"));
+
+if together && nDrawn > 1
+    named = named([profiles.channel] == channels(1));
+    title(ax, stroke_key(profiles), Interpreter = "none", ...
+        FontWeight = "normal", Color = ax.XColor);
+end
+
+if numel(named) <= 12
+    legend(ax, named, Interpreter = "none", Location = "best", Box = "off");
 end
 
 % With a mixed selection the plotted traces alone would not reveal that some
 % sections contributed nothing, or that some of them are sitting on their line
 % start because no surface was ever marked on them, so both are stated on the
 % axes rather than left to be inferred from a plot that looks complete.
-lines = notes(missingLabels, N);
+lines = notes(missingLabels, partialLabels, N);
 
 if ~isempty(lines)
     text(ax, 0.99, 0.99, join(lines, "; "), ...
@@ -150,31 +200,146 @@ end
 
 end
 
-function lines = notes(missingLabels, N)
+function profiles = style_traces(profiles, nDrawn, together)
+%STYLE_TRACES Give each trace its color, stroke, marker, and legend entry.
+% Set on the traces themselves, so an axes of one channel and a plot of all of
+% them are drawn by the same code. TOGETHER is true when several channels share
+% a plot, which is when the channel has to be told from the trace.
+
+% The same colors the tiles are framed and titled in, from the same place, so
+% a trace can be matched to its picture without counting positions.
+sectionColors = HistologyImageBrowser.tileColors(nDrawn);
+
+% One stroke per ROI of a section, in the order the section lists them, so the
+% same region draws the same way on every section that has it.
+strokes = ["-", "--", ":", "-."];
+markers = ["none", "o", "square", "^", "diamond", "v"];
+
+pick = @(list, index) list(mod(index - 1, numel(list)) + 1);
+
+for iTrace = 1:numel(profiles)
+    T = profiles(iTrace);
+
+    color = sectionColors(T.colorIndex, :);
+    stroke = pick(strokes, T.strokeIndex);
+    marker = "none";
+
+    if together
+        if nDrawn == 1
+            T.label = T.label + "  " + T.channelName;
+            color = HistologyImageBrowser.channelColors(T.channel);
+        else
+            stroke = pick(strokes, T.channel);
+            marker = pick(markers, T.strokeIndex);
+        end
+    end
+
+    profiles(iTrace).label = T.label;
+    profiles(iTrace).color = color;
+    profiles(iTrace).stroke = stroke;
+    profiles(iTrace).marker = marker;
+
+    % A surface rule belongs to the line rather than to a channel of it, so on
+    % a plot colored by channel it takes none of their colors.
+    if together && nDrawn == 1
+        profiles(iTrace).ruleColor = [0.35 0.35 0.35];
+    else
+        profiles(iTrace).ruleColor = color;
+    end
+end
+
+end
+
+function draw_traces(obj, ax, profiles)
+%DRAW_TRACES Draw styled traces, and their surface rules, on one axes.
+
+hold(ax, "on");
+
+for iTrace = 1:numel(profiles)
+    T = profiles(iTrace);
+    n = numel(T.distance);
+
+    % A dozen markers a trace, enough to name it and too few to hide it.
+    plot(ax, T.distance, T.intensity, ...
+        LineWidth = 1.25, ...
+        LineStyle = T.stroke, ...
+        Color = T.color, ...
+        Marker = T.marker, ...
+        MarkerSize = 5, ...
+        MarkerIndices = unique(round(linspace(1, n, min(n, 12)))), ...
+        DisplayName = T.label);
+end
+
+% Drawn after the traces so a rule sits over the curve it belongs to.
+if obj.ShowSurfaceCheck.Value
+    draw_surface_rules(ax, profiles);
+end
+
+hold(ax, "off");
+
+axis(ax, "tight");
+
+end
+
+function label = channel_title(profiles)
+%CHANNEL_TITLE Name the channel of one axes.
+% The same page can be a different stain in different sections, and then the
+% title gives each of the names rather than one that is wrong for the rest.
+
+label = join(unique([profiles.channelName], "stable"), " / ");
+
+end
+
+function key = stroke_key(profiles)
+%STROKE_KEY Say which stroke is which channel.
+
+strokeNames = ["solid", "dashed", "dotted", "dash-dot"];
+channels = unique([profiles.channel]);
+parts = strings(1, numel(channels));
+
+for iChannel = 1:numel(channels)
+    parts(iChannel) = strokeNames(mod(channels(iChannel) - 1, 4) + 1) + ": " ...
+        + channel_title(profiles([profiles.channel] == channels(iChannel)));
+end
+
+key = join(parts, ",   ");
+
+end
+
+function lines = notes(missingLabels, partialLabels, N)
 %NOTES Collect what the plot has to say about what is not on it.
 
 lines = strings(0, 1);
 
 if ~isempty(missingLabels)
-    lines(end + 1, 1) = missing_note(missingLabels);
+    lines(end + 1, 1) = label_note("No profile", missingLabels);
+end
+
+if ~isempty(partialLabels)
+    lines(end + 1, 1) = label_note("Channel 1 only", partialLabels);
 end
 
 % Only under the alignment that needed a mark. Under every other distance
 % mapping an unmarked section is not missing anything.
 if N.distance == "surface" && N.nUnmarked > 0
-    lines(end + 1, 1) = sprintf("%d trace(s) not surface-marked, shown from the line start", ...
-        N.nUnmarked);
+    lines(end + 1, 1) = sprintf("%d line(s) not surface-marked, shown from the line start", ...
+        sum(isnan([N.profiles.surface]) & [N.profiles.channel] == 1));
 end
 
 end
 
-function draw_surface_rules(ax, profiles, colors)
-%DRAW_SURFACE_RULES Rule each trace at the depth its brain surface was marked.
+function draw_surface_rules(ax, profiles)
+%DRAW_SURFACE_RULES Rule each line at the depth its brain surface was marked.
 % XLINE rather than a plotted pair of points, so the rule spans whatever the
 % intensity axis turns out to be after the normalization has had it, and so it
 % keeps spanning it if the axis is later zoomed.
+%
+% Once per line, however many of its channels are on these axes: they all cross
+% the surface at the same depth.
 
-for iProfile = 1:numel(profiles)
+[~, first] = unique([profiles.colorIndex; profiles.strokeIndex]', "rows");
+
+for iProfile = reshape(first, 1, [])
     surface = profiles(iProfile).surface;
 
     if ~isscalar(surface) || ~isfinite(surface)
@@ -184,13 +349,13 @@ for iProfile = 1:numel(profiles)
     xline(ax, surface, ...
         LineStyle = "--", ...
         LineWidth = 1, ...
-        Color = colors(profiles(iProfile).colorIndex, :), ...
+        Color = profiles(iProfile).ruleColor, ...
         Alpha = 0.9);
 end
 
 end
 
-function [traces, missingLabels] = read_traces(obj, rows, nDrawn)
+function [traces, missingLabels, partialLabels] = read_traces(obj, rows, nDrawn, everyChannel)
 %READ_TRACES Collect the profiles that have data, and name the ones that do not.
 % Each trace carries the color index, the stroke index, and the legend entry it
 % earns, so the drawing pass never has to look at the catalog again -- which
@@ -198,12 +363,18 @@ function [traces, missingLabels] = read_traces(obj, rows, nDrawn)
 % lined back up against the rows by position would break the moment a row
 % contributed nothing. With several ROIs to a section there is no one trace per
 % row to line up against in the first place.
+%
+% With EVERYCHANNEL each ROI contributes a trace per channel of its image, and
+% the ones whose other channels could not be measured are named too. Without
+% it only the values files are read, and no image.
 
 % Declared with its fields rather than as a bare empty struct, so the first
 % append lands in an array that already has the shape it is growing.
 traces = struct(distance = {}, intensity = {}, surface = {}, ...
-    colorIndex = {}, strokeIndex = {}, label = {});
+    colorIndex = {}, strokeIndex = {}, label = {}, channel = {}, channelName = {});
 missingLabels = strings(0, 1);
+partialLabels = strings(0, 1);
+nMeasured = obj.ChannelProfileCache.Count;
 
 for iRow = 1:nDrawn
     row = rows(iRow, :);
@@ -224,34 +395,58 @@ for iRow = 1:nDrawn
             continue
         end
 
+        label = trace_label(obj, row, keys, keys(iKey));
+
+        if everyChannel
+            [channels, note] = obj.readChannelProfiles(row, keys(iKey), P);
+
+            if note ~= ""
+                partialLabels(end + 1) = label; %#ok<AGROW>
+            end
+        else
+            channels = struct(page = 1, name = "", ...
+                distance = double(P.distance(:)), intensity = double(P.intensity(:)));
+        end
+
         % The surface rides along on the trace rather than being looked up
         % again at drawing time, for the same reason the color, the stroke, and
         % the label do: NORMALIZEPROFILES returns a copy, and anything that had
         % to be lined back up against the rows by position would break the
         % moment a row contributed nothing. It is per ROI, not per section:
         % each line crosses the surface at its own depth.
-        traces(end + 1, 1) = struct( ...
-            distance = double(P.distance(:)), ...
-            intensity = double(P.intensity(:)), ...
-            surface = double(P.surface), ...
-            colorIndex = iRow, ...
-            strokeIndex = iKey, ...
-            label = trace_label(obj, row, keys, keys(iKey))); %#ok<AGROW>
+        for channel = channels
+            traces(end + 1, 1) = struct( ...
+                distance = channel.distance, ...
+                intensity = channel.intensity, ...
+                surface = double(P.surface), ...
+                colorIndex = iRow, ...
+                strokeIndex = iKey, ...
+                label = label, ...
+                channel = channel.page, ...
+                channelName = channel.name); %#ok<AGROW>
+        end
     end
 end
 
+% Measuring says it is busy, and not every caller has something to say after it.
+nMeasured = obj.ChannelProfileCache.Count - nMeasured;
+
+if nMeasured > 0 && obj.StatusLevel == "busy"
+    obj.setStatus("Measured every channel under %d line(s).", nMeasured);
 end
 
-function note = missing_note(missingLabels)
-%MISSING_NOTE Name the omitted profiles, abbreviating a long list.
+end
 
-if numel(missingLabels) > 3
-    note = sprintf("No profile: %s and %d more", ...
-        join(missingLabels(1:3), ", "), numel(missingLabels) - 3);
+function note = label_note(heading, labels)
+%LABEL_NOTE Name the lines something is to be said about, abbreviating a long list.
+
+if numel(labels) > 3
+    note = sprintf("%s: %s and %d more", ...
+        heading, join(labels(1:3), ", "), numel(labels) - 3);
     return
 end
 
-note = "No profile: " + join(missingLabels, ", ");
+note = heading + ": " + join(labels, ", ");
 
 end
 

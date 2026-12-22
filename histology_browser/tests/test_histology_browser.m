@@ -90,6 +90,8 @@ if ~isfolder(rootPath)
 else
     nFailed = nFailed + run_case("image catalog", @() check_catalog(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("browser GUI", @() check_gui(rootPath, options.metadataCSV));
+    nFailed = nFailed + run_case("profiles of every channel", ...
+        @() check_profile_channels(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("export to workspace", ...
         @() check_workspace_export(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("ROI edit grid", ...
@@ -2579,6 +2581,169 @@ assert(contains(noteText, "no atlas plate") || contains(noteText, "no profile"),
     "The missing metadata was not labelled on the tile");
 assert(contains(string(app.StatusLabel.Text), "issing"), ...
     "The status line did not mention the missing metadata: %s", app.StatusLabel.Text);
+
+end
+
+function check_profile_channels(rootPath, metadataCSV)
+%CHECK_PROFILE_CHANNELS A line reports every channel, on one plot or an axes each.
+
+app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
+closeApp = onCleanup(@() close(app.Fig)); %#ok<NASGU>
+
+assert(isequal(HistologyImageBrowser.channelNames("WFA-PV", 2), ["Ch 1 (WFA)", "Ch 2 (PV)"]), ...
+    "A two-part stain did not name two channels");
+assert(isequal(HistologyImageBrowser.channelNames("WFA-PV", 3), "Channel " + (1:3)), ...
+    "A stain with the wrong number of parts named channels");
+
+set_layout(app, "bottom");
+set_normalization(app, "none", "none", "each");
+set_channels(app, "overlay");
+
+app.onResetFilters();
+app.MaxTilesField.Value = 2;
+measured = find(app.View.Stain == "WFA-PV" & app.View.NProfiles == 1 & app.View.NRois == 1);
+assert(numel(measured) > 1, "The dataset lacks two measured two-channel sections");
+
+% -- One section: a color per channel --------------------------------------
+app.CatalogTable.Selection = measured(1);
+app.onSelectionChanged();
+row = app.selectedRows();
+
+traces = flip(profile_traces(app));
+assert(numel(traces) == 2, "One line over two channels drew %d trace(s)", numel(traces));
+assert(contains(traces(1).DisplayName, "WFA") && contains(traces(2).DisplayName, "PV"), ...
+    "The traces do not name their channels: %s, %s", traces.DisplayName);
+assert(isequal(vertcat(traces.Color), HistologyImageBrowser.channelColors(1:2)), ...
+    "The channels of one section are not in the channels' colors");
+assert(app.StatusLevel ~= "busy", "The status bar was left busy");
+
+% Channel 1 is the values file and channel 2 is that line on page 2.
+P = app.readProfile(row);
+R = app.roiForRow(row);
+direct = measure_line_profile(app.measureImagePath(row), R, page = 2);
+assert(isequal(traces(1).YData(:), P.intensity(:)), "Channel 1 is not the values file's profile");
+assert(max(abs(traces(2).YData(:) - direct.intensity)) < 1e-9, ...
+    "Channel 2 is not what the second page measures under the line");
+assert(isequal(traces(2).XData([1 end]), traces(1).XData([1 end])), ...
+    "The two channels do not span the same distance");
+
+% -- An axes each ----------------------------------------------------------
+layoutBefore = app.ImageLayout;
+set_channels(app, "separate");
+
+plots = channel_axes(app);
+assert(numel(plots) == 2, "Two channels got %d axes", numel(plots));
+assert(plots(1) == app.ProfileAxes, "The first axes is not the plot's own");
+assert(contains(string(plots(1).Title.String), "WFA") && contains(string(plots(2).Title.String), "PV"), ...
+    "The axes are not titled with their channels");
+assert(all(arrayfun(@(ax) isscalar(findobj(ax, Type = "line")), plots)), ...
+    "Each axes should hold its own channel's trace alone");
+assert(isequal(plots(1).XLim, plots(2).XLim), "The channels' distance axes differ");
+assert(isequal(plots(2).ContextMenu, app.ProfileContextMenu), "A channel's axes raised no menu");
+assert(isequal(app.ImageLayout, layoutBefore), "Choosing channels redrew the image tiles");
+
+% Both ways out of the window carry every axes.
+for layout = ["bottom", "only"]
+    set_layout(app, layout);
+    fig = app.onOpenInFigure();
+    closeFig = onCleanup(@() close_if_open(fig)); %#ok<NASGU>
+    assert(isscalar(findobj(fig, Tag = "profilePlot")) ...
+        && isscalar(findobj(fig, Tag = "profileChannelPlot")), ...
+        "%s: the figure does not have an axes per channel", layout);
+    assert(numel(channel_axes(app)) == 2, "%s: the figure took the browser's axes", layout);
+end
+
+exported = string(tempname) + ".png";
+removeExport = onCleanup(@() delete_if_present(exported)); %#ok<NASGU>
+exportgraphics(app.ProfileLayout, exported, Resolution = 50);
+assert(isfile(exported), "The profile plot could not be exported");
+set_layout(app, "bottom");
+
+% -- Several sections: the color goes back to the tile ---------------------
+set_channels(app, "overlay");
+assert(isscalar(channel_axes(app)), "The second axes stayed when the channels were put together");
+assert(string(app.ProfileAxes.Title.String) == "", "The channel title stayed on the shared plot");
+
+app.CatalogTable.Selection = measured(1:2)';
+app.onSelectionChanged();
+
+traces = flip(profile_traces(app));
+colors = HistologyImageBrowser.tileColors(2);
+assert(numel(traces) == 4, "Two sections of two channels drew %d trace(s)", numel(traces));
+assert(isequal(vertcat(traces.Color), colors([1 1 2 2], :)), "The traces are not in their tiles' colors");
+assert(isequal(string({traces.LineStyle}), ["-", "--", "-", "--"]), ...
+    "The strokes do not tell the channels apart");
+assert(numel(app.ProfileAxes.Legend.String) == 2, "The legend does not name each section once");
+assert(contains(string(app.ProfileAxes.Title.String), "dashed: Ch 2 (PV)"), ...
+    "The plot does not say which stroke is channel 2: %s", string(app.ProfileAxes.Title.String));
+
+% Pooled, each channel reaches one by itself, so a dim stain is not flattened.
+set_normalization(app, "range", "none", "all");
+traces = flip(profile_traces(app));
+peaks = arrayfun(@(h) max(h.YData), traces);
+assert(abs(max(peaks([1 3])) - 1) < 1e-9 && abs(max(peaks([2 4])) - 1) < 1e-9, ...
+    "All traces did not pool each channel on its own");
+set_normalization(app, "none", "none", "each");
+
+% -- Channel 1 alone is the plot as it was ---------------------------------
+set_channels(app, "first");
+traces = flip(profile_traces(app));
+assert(numel(traces) == 2 && all(string({traces.LineStyle}) == "-"), ...
+    "Channel 1 alone did not draw one solid trace per section");
+
+% -- A moved line is measured where it is ----------------------------------
+set_channels(app, "overlay");
+app.CatalogTable.Selection = measured(1);
+app.onSelectionChanged();
+app.EditRoiButton.Value = true;
+app.onToggleEditRoi();
+G = app.RoiEditGeom;
+app.onRoiEditChanged([G.x1 + 6, G.y1; G.x2 + 6, G.y2], true);
+
+moved = measure_line_profile(app.measureImagePath(row), app.RoiEditGeom, page = 2);
+traces = flip(profile_traces(app));
+assert(numel(traces) == 2 && max(abs(traces(2).YData(:) - moved.intensity)) < 1e-9, ...
+    "Channel 2 was not remeasured under the moved line");
+app.onRevertRoiEdits();
+app.exitRoiEdit(false);
+
+% -- The export carries them -----------------------------------------------
+varName = "test_histology_channels";
+dropVariable = onCleanup(@() evalin("base", "clear " + varName)); %#ok<NASGU>
+app.onExportWorkspace(varName);
+T = evalin("base", varName);
+S = T.ChannelProfiles{1};
+assert(T.NChannels(1) == 2 && isequal(unique(S.Channel), [1; 2]), "The export lacks a channel");
+assert(max(abs(S.Intensity(S.Channel == 2) - direct.intensity)) < 1e-9, ...
+    "The export's channel 2 is not the one measured");
+
+% -- A values file with no line says why it is alone -----------------------
+row.RoiPaths{1}(:) = "";
+[channels, note] = app.readChannelProfiles(row);
+assert(isscalar(channels) && note ~= "", "A profile without a line did not say it is channel 1 only");
+
+% -- The controls fit the panel at the opening width -----------------------
+app.Fig.Position(3:4) = [1500 880];
+drawnow
+row = app.ProfileDistanceDropDown.Parent;
+right = sum(app.ProfileDistanceDropDown.Position([1 3]));
+fprintf("- Profiles row: controls end at %.0f of %.0f px\n", right, row.InnerPosition(3));
+assert(right <= row.InnerPosition(3), "The Profiles row runs off the panel");
+
+end
+
+function set_channels(app, code)
+%SET_CHANNELS Choose the plotted channels the way the dropdown does.
+
+app.ProfileChannelsDropDown.Value = code;
+app.onProfileOptionChanged();
+
+end
+
+function plots = channel_axes(app)
+%CHANNEL_AXES The axes of the profile plot, channel 1's first.
+
+plots = flip(findobj(app.ProfileLayout.Children, "flat", Type = "axes"));
 
 end
 

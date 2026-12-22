@@ -24,7 +24,7 @@ end
 rows = obj.selectedRows();
 
 if isempty(rows) || height(rows) == 0
-    cla(obj.ProfileAxes);
+    obj.renderProfilePlot();
     obj.setStatus("No section selected.");
     obj.syncContrastDialog();
     return

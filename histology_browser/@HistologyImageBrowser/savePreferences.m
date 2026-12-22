@@ -42,6 +42,7 @@ setpref(group, "ProfileSize", obj.ProfileSizeField.Value);
 setpref(group, "ProfileNorm", obj.ProfileNormDropDown.Value);
 setpref(group, "ProfileScope", obj.ProfileScopeDropDown.Value);
 setpref(group, "ProfileDistance", obj.ProfileDistanceDropDown.Value);
+setpref(group, "ProfileChannels", obj.ProfileChannelsDropDown.Value);
 setpref(group, "ImageBackground", obj.ImageBackground);
 
 % The band width is a property of how the study samples cortex, not of one

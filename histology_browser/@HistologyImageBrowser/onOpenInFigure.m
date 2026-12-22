@@ -25,7 +25,8 @@ function fig = onOpenInFigure(obj)
 %
 % Returns
 %   fig: The figure opened, or an empty graphics array when there was nothing
-%       selected to open. The plot's axes carries the Tag "profilePlot".
+%       selected to open. The plot's axes carries the Tag "profilePlot", and
+%       with an axes per channel the others carry "profileChannelPlot".
 %
 % See also DRAWIMAGETILE, RENDERPROFILEPLOT, APPLYVIEWLAYOUT, ONEXPORTVIEW.
 
@@ -98,7 +99,13 @@ if ~obj.showProfile()
 end
 
 if ~obj.showImages()
-    profileAxes = axes(fig, Tag = "profilePlot");
+    if obj.profileChannels() == "separate"
+        profileAxes = nexttile(profile_layout(fig));
+        profileAxes.Tag = "profilePlot";
+    else
+        profileAxes = axes(fig, Tag = "profilePlot");
+    end
+
     return
 end
 
@@ -135,7 +142,17 @@ imageLayout = image_layout(outer);
 imageLayout.Layout.Tile = imageTile;
 imageLayout.Layout.TileSpan = imageSpan;
 
-profileAxes = nexttile(outer, profileTile, profileSpan);
+% An axes per channel needs a layout of its own for RENDERPROFILEPLOT to add
+% them to; a single one goes straight in its share of the grid.
+if obj.profileChannels() == "separate"
+    plots = profile_layout(outer);
+    plots.Layout.Tile = profileTile;
+    plots.Layout.TileSpan = profileSpan;
+    profileAxes = nexttile(plots);
+else
+    profileAxes = nexttile(outer, profileTile, profileSpan);
+end
+
 profileAxes.Tag = "profilePlot";
 
 % Its ticks and labels sit on the image background rather than on a panel of
@@ -169,6 +186,14 @@ lgd.Box = "on";
 lgd.Color = [1 1 1];
 lgd.EdgeColor = [0.75 0.75 0.75];
 lgd.TextColor = [0.15 0.15 0.15];
+
+end
+
+function layout = profile_layout(parent)
+%PROFILE_LAYOUT The flowing grid the channels' axes are drawn into, as in the
+% browser.
+
+layout = tiledlayout(parent, "flow", Padding = "compact", TileSpacing = "compact");
 
 end
 

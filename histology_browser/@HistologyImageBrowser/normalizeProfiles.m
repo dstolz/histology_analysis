@@ -24,7 +24,10 @@ function N = normalizeProfiles(profiles, options)
 % own statistics, which puts sections of very different brightness on one scale
 % and, in doing so, throws away how they differed; "all" scales every trace by
 % one set of statistics pooled over the whole plot, which keeps that difference
-% and is what a comparison between sections needs. Distance is normalized per
+% and is what a comparison between sections needs. Traces that say which channel
+% they are of are pooled channel by channel: channels are different stains of
+% unrelated brightness, and one set of statistics for all of them would flatten
+% the dimmer one without comparing anything. Distance is normalized per
 % trace either way, because a line's own start and its own length are the only
 % things "from line start" and "percent of line" can mean.
 %
@@ -39,7 +42,8 @@ function N = normalizeProfiles(profiles, options)
 %   profiles: Struct array with fields distance and intensity, one entry per
 %       trace, and optionally surface -- the depth of the brain surface on that
 %       trace's distance axis, NaN or absent when it has no mark. May be empty,
-%       in which case only the labels come back.
+%       in which case only the labels come back. An optional channel field
+%       numbers the channel each trace is of.
 %   options.Normalization: Code from PROFILENORMCODES. "none" by default.
 %   options.Distance: Code from PROFILEDISTANCECODES. "none" by default.
 %   options.Scope: Code from PROFILESCOPECODES. "each" by default.
@@ -170,7 +174,9 @@ end
 % Pooled once, here, rather than inside the loop. Needing statistics the whole
 % plot contributed to is the only reason this cannot be a per-trace map.
 if scope == "all"
-    shared = intensity_stats(pooled_intensity(profiles));
+    channels = trace_channels(profiles);
+    pools = unique(channels);
+    shared = arrayfun(@(c) intensity_stats(pooled_intensity(profiles(channels == c))), pools);
 else
     shared = struct([]);
 end
@@ -185,10 +191,21 @@ for iProfile = 1:numel(profiles)
     if isempty(shared)
         stats = intensity_stats(y);
     else
-        stats = shared;
+        stats = shared(pools == channels(iProfile));
     end
 
     profiles(iProfile).intensity = apply_intensity(y, code, stats);
+end
+
+end
+
+function channels = trace_channels(profiles)
+%TRACE_CHANNELS The channel each trace is of, all one when they do not say.
+
+channels = ones(numel(profiles), 1);
+
+if isfield(profiles, "channel")
+    channels = reshape([profiles.channel], [], 1);
 end
 
 end

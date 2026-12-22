@@ -104,6 +104,7 @@ classdef HistologyImageBrowser < handle
         ProfileNormDropDown matlab.ui.control.DropDown
         ProfileScopeDropDown matlab.ui.control.DropDown
         ProfileDistanceDropDown matlab.ui.control.DropDown
+        ProfileChannelsDropDown matlab.ui.control.DropDown
 
         RoiSelectDropDown matlab.ui.control.DropDown
         AddRoiButton matlab.ui.control.Button
@@ -137,7 +138,11 @@ classdef HistologyImageBrowser < handle
         ImagePanel matlab.ui.container.Panel
         ProfilePanel matlab.ui.container.Panel
         ImageLayout matlab.graphics.layout.TiledChartLayout
-        ProfileAxes matlab.ui.control.UIAxes
+
+        % The profile plot, in a layout of its own so that RENDERPROFILEPLOT can
+        % add an axes per channel beside the first, which is always there.
+        ProfileLayout matlab.graphics.layout.TiledChartLayout
+        ProfileAxes matlab.graphics.axis.Axes
 
         % One right-click menu for every tile and one for the profile axes,
         % both parented to the figure and handed out to each object drawn in a
@@ -475,6 +480,12 @@ classdef HistologyImageBrowser < handle
         ProfileDistanceLabels = ["distance along line (\mum)", ...
             "distance from line start (\mum)", "distance along line (% of length)", ...
             "depth from brain surface (\mum)"]
+
+        % Which channels the profile plot shows. "All, one plot" is what it opens
+        % with, so a line reports every channel it crosses; channel 1 alone is
+        % what the values files hold and the plot showed before.
+        ProfileChannelsNames = ["Channel 1", "All, one plot", "All, separate"]
+        ProfileChannelsCodes = ["first", "overlay", "separate"]
 
         % Colors the merge gives the first four channels, in page order. Green
         % then magenta is the usual two-marker fluorescence pairing and stays
@@ -2123,10 +2134,11 @@ classdef HistologyImageBrowser < handle
         end
 
         function onProfileOptionChanged(obj)
-            % Redraw the profile plot after a normalization choice.
+            % Redraw the profile plot after a normalization or channel choice.
             %
-            % Only the profile plot. Normalization rescales the numbers on the
-            % way to the axes and touches no pixel of a tile, so this does not
+            % Only the profile plot. Neither choice touches a pixel of a tile:
+            % one rescales the numbers on the way to the axes and the other
+            % picks which channels' numbers they are. So this does not
             % go through ONDISPLAYOPTIONCHANGED, whose work is to decide
             % whether the images have to be read and stretched again: there is
             % no setting here it could answer that question "yes" for.
@@ -2155,6 +2167,11 @@ classdef HistologyImageBrowser < handle
         function code = profileDistance(obj)
             % Active distance normalization code.
             code = obj.profileOption(obj.ProfileDistanceDropDown, "none");
+        end
+
+        function code = profileChannels(obj)
+            % Active code for which channels the profile plot shows.
+            code = obj.profileOption(obj.ProfileChannelsDropDown, "overlay");
         end
 
         function code = profileOption(~, control, fallback)
@@ -2985,6 +3002,17 @@ classdef HistologyImageBrowser < handle
             hsv(:, 3) = max(hsv(:, 3), minValue);
 
             colors = hsv2rgb(hsv);
+        end
+
+        function colors = channelColors(pages)
+            % One color per channel, for a plot whose traces are channels.
+            % The merge's own colors, darkened to read on a white plot as the
+            % Adjust Contrast window darkens them for its histograms, so a
+            % channel is the same color in the merge, the histogram and here.
+            % Channels past the merge's four get colors unlike those.
+            colors = [0.75 * HistologyImageBrowser.MergeColors; ...
+                0.85 0.33 0.10; 0.20 0.30 0.85; 0.45 0.45 0.45];
+            colors = colors(mod(pages(:) - 1, size(colors, 1)) + 1, :);
         end
 
         function color = tileColor(ax, fallback)
