@@ -387,6 +387,14 @@ classdef HistologyImageBrowser < handle
         MeasureKey string = ""      % Image path the cached page came from.
         MeasurePixelSize double = NaN
         MeasurePixelSizeSource string = ""
+
+        % What READCHANNELPROFILES measured from the channels the values files
+        % do not hold, by image and line, and the pages it last read. The
+        % profiles are small and all kept; the pages are not, so only one
+        % section's are.
+        ChannelProfileCache = []        % containers.Map of cell arrays.
+        ChannelPages cell = {}
+        ChannelPagesPath string = ""
     end
 
     properties (Constant)
@@ -592,6 +600,7 @@ classdef HistologyImageBrowser < handle
             end
 
             obj.ImageCache = containers.Map("KeyType", "char", "ValueType", "any");
+            obj.ChannelProfileCache = containers.Map("KeyType", "char", "ValueType", "any");
             obj.RootPath = string(pwd);
 
             obj.buildUI();
@@ -734,6 +743,8 @@ classdef HistologyImageBrowser < handle
         syncContrastDialog(obj, options)  % Make that window agree with the settings.
 
         P = readProfile(obj, row, key)  % Read one ROI's profile for a catalog row.
+
+        [channels, note] = readChannelProfiles(obj, row, key, P)  % Every channel under one ROI.
 
         R = roiForRow(obj, row, key)    % One line ROI of a row, edited or on disk.
 

@@ -265,7 +265,9 @@ The exported table contains:
   `RoiLength`, `SurfaceOffset`, `SurfaceX`, `SurfaceY`, `SurfaceSource`, `PixelSize`,
   `PixelUnit`.
 - **Profile:** `ROILabel`, `ProfileSource`, `NSamples`, and `Profile`. `Profile` is a cell per
-  row holding a two-column table (`Distance`, `Intensity`).
+  row holding a two-column table (`Distance`, `Intensity`) of channel 1.
+- **Every channel:** `NChannels`, and `ChannelProfiles`, a cell per row holding a table with one
+  row per channel and sample (`Channel`, `ChannelName`, `Distance`, `Intensity`).
 
 An unsaved edit exports as the line you see on screen. A section with no ROI still gets one row,
 with NaN coordinates and `RoiState` `none`.

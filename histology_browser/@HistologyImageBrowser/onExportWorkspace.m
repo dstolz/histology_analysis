@@ -15,6 +15,10 @@ function onExportWorkspace(obj, variableName, scope)
 % hundreds of samples in a profile, and the first thing any analysis does is
 % group those samples back by ROI anyway.
 %
+% Profile is channel 1, as the values files hold it. ChannelProfiles is every
+% channel under the same line, as the profile plot shows them, one row per
+% channel and sample, with the channel's number and name on each.
+%
 % The brain surface mark comes out beside the geometry, as an offset along the
 % line and as the image point that offset lands on. It is what an alignment
 % across sections is done on, and reading it back out of the sidecars at the
@@ -395,10 +399,15 @@ function P = profile_column(obj, rows, C, keys)
 % An ROI that was never measured gets an empty two-column table rather than an
 % empty cell, so VERTCAT over the column works without testing every element
 % first and a plotting loop draws nothing instead of erroring.
+%
+% The channels the values file does not hold are measured from the projection,
+% so an export of many sections reads each of their images once.
 
 n = height(rows);
 
 samples = cell(n, 1);
+channelSamples = cell(n, 1);
+nChannels = zeros(n, 1);
 roiLabel = strings(n, 1);
 source = strings(n, 1);
 nSamples = zeros(n, 1);
@@ -409,6 +418,10 @@ for iRow = 1:n
     roiLabel(iRow) = D.roiLabel;
     source(iRow) = D.source;
 
+    channels = obj.readChannelProfiles(rows(iRow, :), keys(iRow), D);
+    channelSamples{iRow} = channel_table(channels, C(iRow).unit);
+    nChannels(iRow) = numel(channels);
+
     if D.hasData
         samples{iRow} = profile_table(D.distance, D.intensity, C(iRow).unit);
         nSamples(iRow) = numel(D.distance);
@@ -418,8 +431,29 @@ for iRow = 1:n
     samples{iRow} = profile_table(zeros(0, 1), zeros(0, 1), C(iRow).unit);
 end
 
-P = table(roiLabel, source, nSamples, samples, ...
-    VariableNames = ["ROILabel", "ProfileSource", "NSamples", "Profile"]);
+P = table(roiLabel, source, nSamples, samples, nChannels, channelSamples, ...
+    VariableNames = ["ROILabel", "ProfileSource", "NSamples", "Profile", ...
+    "NChannels", "ChannelProfiles"]);
+
+end
+
+function S = channel_table(channels, unit)
+%CHANNEL_TABLE Stack every channel's samples, each row saying which it is of.
+
+parts = cell(numel(channels) + 1, 1);
+parts{1} = table(zeros(0, 1), strings(0, 1), zeros(0, 1), zeros(0, 1), ...
+    VariableNames = ["Channel", "ChannelName", "Distance", "Intensity"]);
+
+for iChannel = 1:numel(channels)
+    T = channels(iChannel);
+    n = numel(T.distance);
+
+    parts{iChannel + 1} = table(repmat(T.page, n, 1), repmat(T.name, n, 1), ...
+        T.distance, T.intensity, VariableNames = parts{1}.Properties.VariableNames);
+end
+
+S = vertcat(parts{:});
+S.Properties.VariableUnits = ["", "", string(unit), ""];
 
 end
 
