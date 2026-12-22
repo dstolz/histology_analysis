@@ -2830,6 +2830,8 @@ classdef HistologyImageBrowser < handle
 
         N = normalizeProfiles(profiles, options)  % Rescale profiles for plotting.
 
+        names = channelNames(stain, nPages)       % What an image's channels are called.
+
         limits = contrastLimits(raw, settings, page)  % Black and white points for one page.
 
         img = applyContrast(raw, limits, gamma)   % Stretch a page through them.
