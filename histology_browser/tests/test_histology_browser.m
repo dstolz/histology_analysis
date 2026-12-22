@@ -1506,6 +1506,9 @@ assert(N.profiles(2).distance(1) == -70, ...
     "The second trace was not shifted onto its own surface");
 assert(N.profiles(1).distance(4) == 0 && N.profiles(2).distance(8) == 0, ...
     "The marked surfaces did not land on zero");
+assert(N.profiles(1).surface == 0 && N.profiles(2).surface == 0, ...
+    "The surface marks were not moved with the axis they are on");
+assert(isnan(N.profiles(3).surface), "An unmarked trace was given a surface mark");
 
 % Unmarked falls back on the line start, which is the axis it already had.
 assert(N.profiles(3).distance(1) == 0, ...
@@ -1527,6 +1530,18 @@ N = HistologyImageBrowser.normalizeProfiles(profiles, ...
 assert(N.nUnmarked == 0, "A mapping that needs no mark counted unmarked traces");
 assert(N.profiles(1).distance(end) == 100, ...
     "Percent of line stopped working once surfaces were in the traces");
+assert(abs(N.profiles(1).surface - 30) < 1e-9 && abs(N.profiles(2).surface - 70) < 1e-9, ...
+    "The surface marks were not put on the percent axis");
+
+% An axis that neither starts at zero nor is 100 long, where a mark left behind
+% cannot pass for one that was moved.
+offset = struct(distance = (50:10:250)', intensity = (1:21)', surface = 100);
+N = HistologyImageBrowser.normalizeProfiles(offset, Distance = "start");
+assert(N.profiles.surface == 50, "The mark did not follow the line start");
+N = HistologyImageBrowser.normalizeProfiles(offset, Distance = "percent");
+assert(abs(N.profiles.surface - 25) < 1e-9, "The mark did not follow the percent axis");
+N = HistologyImageBrowser.normalizeProfiles(offset);
+assert(N.profiles.surface == 100, "The mark moved on an axis that did not");
 
 end
 
@@ -1642,6 +1657,10 @@ app.onProfileOptionChanged();
 
 assert(~isempty(findobj(app.ProfileAxes, Type = "line")), ...
     "Aligning on the brain surface left the profile plot empty");
+
+rules = surface_rules(app);
+assert(~isempty(rules) && all(abs([rules.Value]) < 1e-6), ...
+    "The surface rule was not drawn at zero on the axis aligned to it");
 
 app.ProfileDistanceDropDown.Value = "none";
 app.onProfileOptionChanged();

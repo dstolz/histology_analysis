@@ -50,7 +50,9 @@ function N = normalizeProfiles(profiles, options)
 %
 % Returns
 %   N: Struct with fields
-%      - profiles: The input, rescaled, in the same order.
+%      - profiles: The input, rescaled, in the same order. A surface mark is
+%        moved with the distance axis it is on, so it is zero under "from brain
+%        surface".
 %      - xLabel, yLabel: What the axes should now be called.
 %      - normalization, distance, scope: The codes actually applied, after any
 %        unrecognized one has fallen back to the setting that changes nothing.
@@ -99,6 +101,8 @@ end
 
 function [profiles, nUnmarked] = scale_distance(profiles, code)
 %SCALE_DISTANCE Put every trace's distance axis through the chosen mapping.
+% The surface mark is a depth on that axis, so it goes through the same mapping:
+% left behind, it would be ruled on the plot at a depth the axis no longer has.
 
 nUnmarked = 0;
 
@@ -113,32 +117,35 @@ for iProfile = 1:numel(profiles)
         continue
     end
 
-    if code == "surface"
-        surface = trace_surface(profiles(iProfile));
+    mark = trace_surface(profiles(iProfile));
+    origin = min(d);
+    scale = 1;
 
-        if isnan(surface)
+    if code == "surface"
+        if isnan(mark)
             % No mark to align on, so the trace falls back on its own start --
             % the same axis "from line start" would give it. Counted rather
             % than annotated here, because how to say so belongs to whatever is
             % drawing the plot.
             nUnmarked = nUnmarked + 1;
-            surface = min(d);
+        else
+            origin = mark;
         end
-
-        profiles(iProfile).distance = d - surface;
-        continue
     end
 
     span = max(d) - min(d);
-    d = d - min(d);
 
     % A single sample, or every sample at one distance, has no length to be a
     % percentage of. The shifted axis is the honest answer for it.
     if code == "percent" && span > 0
-        d = 100 * d / span;
+        scale = 100 / span;
     end
 
-    profiles(iProfile).distance = d;
+    profiles(iProfile).distance = (d - origin) * scale;
+
+    if ~isnan(mark)
+        profiles(iProfile).surface = (mark - origin) * scale;
+    end
 end
 
 end
