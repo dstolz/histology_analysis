@@ -101,7 +101,7 @@ The controls are grouped in rows, each named on the left. The groups are the sam
 |---|---|
 | **Image** | Rendition: `Projection`, `Mid plane`, `Composite`, `Raw`. **Channel**. **Colormap**: `gray`, `bone`, `hot`, `parula`, `turbo`, `green`, `magenta`. **Contrast...** (Ctrl+Shift+C) opens the [Adjust Contrast window](#adjust-contrast-window); the two fields after it are the lower and upper percentile, default 0.5% and 99.7%. **Background** of the image panel. **Max tiles** (12). |
 | **Overlays** | **Line ROI** (Ctrl+1), **Sampling band** (Ctrl+2), **Shade ROI by intensity** (Ctrl+3), **Band grid**, **Brain surface** (Ctrl+4). At the right end: **Open in Figure** (Ctrl+O), **Export View** (Ctrl+P), **Export Data...** (Ctrl+Shift+E), **Open in Fiji** (Ctrl+Shift+O). |
-| **Profiles** | **Position** of the profile plot (`Below images`, `Above images`, `Left of images`, `Right of images`, `Hidden`, `Profiles only`). **Size %**: the plot's share (default 33). **Normalize** and **over** (`Each trace` / `All traces`). **Distance**: `As measured`, `From line start`, `Percent of line`, `From brain surface`. |
+| **Profiles** | **Position** of the profile plot (`Below images`, `Above images`, `Left of images`, `Right of images`, `Hidden`, `Profiles only`). **Size %**: the plot's share (default 33). **Channels**: `Channel 1`, `All, one plot` (default), `All, separate`. **Normalize** and **over** (`Each trace` / `All traces`). **Distance**: `As measured`, `From line start`, `Percent of line`, `From brain surface`. |
 | **ROI** | **ROI** selector for sections with several ROIs. **Add ROI** (Ctrl+N). **Name ROIs...** **Edit ROI** (Ctrl+E), **Width px**, **Draw Line** (Ctrl+D), **Save ROI** (Ctrl+S), **Revert** (Ctrl+Z). The line below lists the section's ROIs and says what the buttons will act on. |
 | **Surface** | **Detect** (Ctrl+B), **Mark Surface** (Ctrl+Shift+B), **Clear**, and where the mark sits. |
 
@@ -163,8 +163,24 @@ profile plot all share it, so you can match a picture to its curve at a glance.
 ### 5 · Profiles: intensity along each line
 
 - Distance along the line is on x (µm when the image is calibrated) and intensity is on y.
-- One trace per ROI, colored like its tile.
-- Right-click for the placement and scaling options.
+- One trace per ROI and channel. With several sections selected, a trace has its tile's color.
+- Right-click for the channel, placement and scaling options.
+
+**Channels** chooses what is plotted for each line:
+
+| Channels | Plot | Color | Stroke |
+|---|---|---|---|
+| `Channel 1` | the profile in the `*values.csv` | section | ROI |
+| `All, one plot`, one section | every channel together | channel, as in the merge | ROI |
+| `All, one plot`, several sections | every channel together; the title says which stroke is which channel | section | channel (a section's second and later ROIs get markers) |
+| `All, separate` | one axes per channel, with linked distance axes | section | ROI |
+
+Channel 1 always comes from the `*values.csv`. The other channels are measured from the
+projection, under the same line and band, when they are first plotted, so the first look at a
+section takes a little longer. They are remeasured when you move the line. They are **not written
+to disk**: the ECM analysis still reads channel 1 only. To take them out of the browser, use
+**Export Data...** (the `ChannelProfiles` column). A profile with no `.roi` line shows channel 1
+only, and the plot says so.
 
 **Normalize** changes the plot only. The files, and the numbers from **Export to Workspace**,
 stay in the units they were measured in.
@@ -182,7 +198,8 @@ stay in the units they were measured in.
 
 - **Each trace** takes them from the trace itself. Each profile's shape becomes easy to read,
   but you lose the brightness differences between sections.
-- **All traces** takes one set from every trace on the plot, which keeps those differences.
+- **All traces** takes one set from every trace of the same channel, which keeps those
+  differences. Channels are different stains, so each has a set of its own.
 
 **Distance** rescales the x axis, per trace:
 
@@ -265,7 +282,9 @@ The exported table contains:
   `RoiLength`, `SurfaceOffset`, `SurfaceX`, `SurfaceY`, `SurfaceSource`, `PixelSize`,
   `PixelUnit`.
 - **Profile:** `ROILabel`, `ProfileSource`, `NSamples`, and `Profile`. `Profile` is a cell per
-  row holding a two-column table (`Distance`, `Intensity`).
+  row holding a two-column table (`Distance`, `Intensity`) of channel 1.
+- **Every channel:** `NChannels`, and `ChannelProfiles`, a cell per row holding a table with one
+  row per channel and sample (`Channel`, `ChannelName`, `Distance`, `Intensity`).
 
 An unsaved edit exports as the line you see on screen. A section with no ROI still gets one row,
 with NaN coordinates and `RoiState` `none`.

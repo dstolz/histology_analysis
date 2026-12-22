@@ -1,7 +1,7 @@
 function onExportView(obj)
 %ONEXPORTVIEW Export the current view to an image or vector file.
 % Whatever the layout is showing is what gets exported, so "Profiles only"
-% writes the profile axes rather than an empty tile layout.
+% writes the profile plot, every axes of it, rather than an empty tile layout.
 
 source = export_source(obj);
 
@@ -49,7 +49,7 @@ if obj.showImages()
 end
 
 if obj.showProfile()
-    source = obj.ProfileAxes;
+    source = obj.ProfileLayout;
 end
 
 end

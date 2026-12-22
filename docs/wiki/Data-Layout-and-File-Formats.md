@@ -106,7 +106,8 @@ tied together by a label in their filenames:
   in the browser. Names are stored as a MATLAB preference, so no file is renamed.
 - **Mismatched names are paired automatically.** An unlabelled `.roi` that has no profile of its
   own is paired with a profile that has no `.roi` of its own. So `_proj_roi.roi` beside
-  `_proj_ACxvalues.csv` reads as one ROI keyed `ACx`.
+  `_proj_ACxvalues.csv` reads as one ROI keyed `ACx`. **Add ROI** on that section starts at `B`,
+  because `_proj_roi.roi` is the file key `A` would use.
 
 ## `*values.csv`: the profile
 
@@ -118,6 +119,10 @@ distance_pixel_index,intensity
 
 This is one row per sample along the line. The first column is in **calibrated units** (µm) when
 the image is calibrated, despite its name. The browser's `write_values_csv` writes this header.
+
+The file holds **channel 1** only. The browser measures the other channels from the projection when
+it plots or exports them (see
+[Profiles](Histology-Browser#5--profiles-intensity-along-each-line)).
 
 ## `*_roi_surface.json`: the brain surface mark
 

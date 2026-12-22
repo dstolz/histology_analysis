@@ -85,7 +85,8 @@ the ROI as `<base>_roi.roi`, which leaves the two halves of one line disagreeing
 `_proj_roi.roi` beside `_proj_ACxvalues.csv`. They are paired anyway: an unlabelled `.roi`
 with no profile of its own is given to a profile that has no `.roi` of its own, since only
 one line could have produced both. That section reads as one ROI keyed `ACx`, not as two
-half-empty ones.
+half-empty ones. Its line still lives in the file key `A` would use, so **Add ROI** passes over
+`A` there and starts at `B`.
 
 Keys are only ever letters, so `Name ROIs…` in the display panel says what they measure —
 `A` is `ACx`, `B` is `S1`. Those names are what the overlay caption, the profile legend, the
@@ -545,6 +546,22 @@ detecting the surface only for sections with none (`surfaceMarks = "prefer"`); `
 detection entirely, and `"ignore"` restores detection for every section. Its `A.peaks` and
 `A.diagnostics` record in `SurfaceMethod` how each surface was placed.
 
+## Every channel under a line
+
+The `*values.csv` files hold channel 1, because that is what the Fiji macro profiles and what the
+ECM analysis reads. `readChannelProfiles` takes channel 1 from there and measures every other page
+of the projection under the same line with `measure_line_profile`, putting them on channel 1's
+distance axis. Nothing is written to disk. The measurements are kept per image and line, and the
+pages of the last section read are kept too, so a redraw reads nothing and a dragged line rereads
+nothing.
+
+**Channels** on the Profiles row chooses between channel 1, every channel on one plot, and an axes
+per channel. Color stands for the section wherever there are several to match to their tiles. With
+one section on a shared plot it stands for the channel instead, in the merge's own colors; with
+several, the stroke is the channel and markers tell a section's ROIs apart. `style_traces` in
+`renderProfilePlot` is the one place that decides this. The workspace export carries the same
+profiles in `ChannelProfiles`.
+
 ## Normalizing the profile plot
 
 The Profiles row of the Display panel rescales the profile plot without touching the data
@@ -562,7 +579,7 @@ behind it. **Normalize** puts the intensity axis through one of
 and **over** decides where the `min`, `max`, `mean` and `sd` in that column come from. *Each
 trace* takes them from the trace being scaled, which puts sections of very different
 brightness on one scale and, in doing so, throws away how they differed. *All traces* takes
-one set from every sample on the plot, which keeps that difference — the honest choice when
+one set from every sample of the same channel, which keeps that difference — the honest choice when
 the sections are meant to be compared to each other rather than each read for its own shape.
 The control greys out with the intensity axis left raw, because there is then nothing for it
 to be measured over.
@@ -797,7 +814,7 @@ same way, so the window opens on that tile's histogram, except while an ROI is b
 then it leaves the mark where it is rather than raise the unsaved-ROI question.
 The selection is left alone, so the other sections stay on screen; an earlier version narrowed
 the selection to the clicked row instead, which blew that tile up to full screen in the act of
-asking to edit it. The profile plot's menu carries where the plot sits and the three
+asking to edit it. The profile plot's menu carries where the plot sits, which channels it shows, and the three
 normalizations that rescale its axes — the settings whose subject is that plot and nothing
 else — plus the same two output items. It takes no left-click handler, because it draws every
 selected section at once and no one section of it is "this one".

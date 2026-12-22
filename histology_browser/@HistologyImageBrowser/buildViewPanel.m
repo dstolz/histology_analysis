@@ -28,12 +28,13 @@ obj.ProfilePanel = uipanel(obj.ViewGrid, Title = "Profiles");
 obj.ImageBackground = obj.ImagePanel.BackgroundColor;
 obj.applyImageBackground();
 
-profileGrid = uigridlayout(obj.ProfilePanel, [1 1]);
-profileGrid.Padding = [4 4 4 4];
+% A flow layout, so that an axes per channel falls side by side in a wide panel
+% and one above the other in a tall one. RENDERPROFILEPLOT adds and removes
+% those; the axes made here is always the first and never goes away.
+obj.ProfileLayout = tiledlayout(obj.ProfilePanel, "flow", ...
+    Padding = "compact", TileSpacing = "compact");
 
-obj.ProfileAxes = uiaxes(profileGrid);
-obj.ProfileAxes.Layout.Row = 1;
-obj.ProfileAxes.Layout.Column = 1;
+obj.ProfileAxes = nexttile(obj.ProfileLayout);
 xlabel(obj.ProfileAxes, "distance along line (\mum)");
 ylabel(obj.ProfileAxes, "intensity");
 grid(obj.ProfileAxes, "on");

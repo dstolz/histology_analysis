@@ -108,6 +108,9 @@ try
     obj.Catalog = C;
     obj.ImageCache = containers.Map("KeyType", "char", "ValueType", "any");
     obj.CacheOrder = strings(0, 1);
+    obj.ChannelProfileCache = containers.Map("KeyType", "char", "ValueType", "any");
+    obj.ChannelPages = {};
+    obj.ChannelPagesPath = "";
 
     obj.refreshFilterChoices();
     obj.applyFilters();

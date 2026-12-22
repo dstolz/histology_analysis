@@ -90,10 +90,14 @@ if ~isfolder(rootPath)
 else
     nFailed = nFailed + run_case("image catalog", @() check_catalog(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("browser GUI", @() check_gui(rootPath, options.metadataCSV));
+    nFailed = nFailed + run_case("profiles of every channel", ...
+        @() check_profile_channels(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("export to workspace", ...
         @() check_workspace_export(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("ROI edit grid", ...
         @() check_roi_edit_grid(rootPath, options.metadataCSV));
+    nFailed = nFailed + run_case("adding an ROI keeps the ones on disk", ...
+        @check_add_roi_keeps_files);
     nFailed = nFailed + run_case("brain surface marking", ...
         @() check_surface_marking(rootPath, options.metadataCSV));
     nFailed = nFailed + run_case("custom filename pattern", ...
@@ -767,6 +771,16 @@ assert(HistologyImageBrowser.nextRoiKey(strings(0, 1)) == "A", ...
     "The first ROI of a section was not A");
 assert(HistologyImageBrowser.nextRoiKey(["A"; "B"]) == "C", ...
     "The third ROI of a section was not C");
+% A section whose line the macro measured is filed under its region, but its
+% .roi is the unlabelled file that A would be written to, so A is not free.
+assert(HistologyImageBrowser.nextRoiKey("ACx", "C:/d/sec_proj_roi.roi") == "B", ...
+    "A new ROI took the key whose .roi file a region-named ROI holds");
+assert(HistologyImageBrowser.nextRoiKey("ACx", "C:/d/sec_proj_ACx_roi.roi") == "A", ...
+    "A was passed over though no ROI holds its .roi file");
+assert(HistologyImageBrowser.nextRoiKey("ACx", "") == "A", ...
+    "A was passed over for an ROI that has no .roi file");
+assert(HistologyImageBrowser.nextRoiKey(["A"; "b"]) == "C", ...
+    "A key differing only in case was offered, which is the same file on Windows");
 assert(HistologyImageBrowser.nextRoiKey(["A"; "C"]) == "B", ...
     "A gap in the letters was not filled");
 
@@ -1492,6 +1506,9 @@ assert(N.profiles(2).distance(1) == -70, ...
     "The second trace was not shifted onto its own surface");
 assert(N.profiles(1).distance(4) == 0 && N.profiles(2).distance(8) == 0, ...
     "The marked surfaces did not land on zero");
+assert(N.profiles(1).surface == 0 && N.profiles(2).surface == 0, ...
+    "The surface marks were not moved with the axis they are on");
+assert(isnan(N.profiles(3).surface), "An unmarked trace was given a surface mark");
 
 % Unmarked falls back on the line start, which is the axis it already had.
 assert(N.profiles(3).distance(1) == 0, ...
@@ -1513,6 +1530,18 @@ N = HistologyImageBrowser.normalizeProfiles(profiles, ...
 assert(N.nUnmarked == 0, "A mapping that needs no mark counted unmarked traces");
 assert(N.profiles(1).distance(end) == 100, ...
     "Percent of line stopped working once surfaces were in the traces");
+assert(abs(N.profiles(1).surface - 30) < 1e-9 && abs(N.profiles(2).surface - 70) < 1e-9, ...
+    "The surface marks were not put on the percent axis");
+
+% An axis that neither starts at zero nor is 100 long, where a mark left behind
+% cannot pass for one that was moved.
+offset = struct(distance = (50:10:250)', intensity = (1:21)', surface = 100);
+N = HistologyImageBrowser.normalizeProfiles(offset, Distance = "start");
+assert(N.profiles.surface == 50, "The mark did not follow the line start");
+N = HistologyImageBrowser.normalizeProfiles(offset, Distance = "percent");
+assert(abs(N.profiles.surface - 25) < 1e-9, "The mark did not follow the percent axis");
+N = HistologyImageBrowser.normalizeProfiles(offset);
+assert(N.profiles.surface == 100, "The mark moved on an axis that did not");
 
 end
 
@@ -1628,6 +1657,10 @@ app.onProfileOptionChanged();
 
 assert(~isempty(findobj(app.ProfileAxes, Type = "line")), ...
     "Aligning on the brain surface left the profile plot empty");
+
+rules = surface_rules(app);
+assert(~isempty(rules) && all(abs([rules.Value]) < 1e-6), ...
+    "The surface rule was not drawn at zero on the axis aligned to it");
 
 app.ProfileDistanceDropDown.Value = "none";
 app.onProfileOptionChanged();
@@ -2040,11 +2073,95 @@ check_roi_scope(app);
 
 end
 
+function check_add_roi_keeps_files()
+%CHECK_ADD_ROI_KEEPS_FILES Adding an ROI must never write over another's files.
+% MACRO_Batch_LineMeasure leaves "_proj_roi.roi" beside "_proj_ACxvalues.csv",
+% one ROI keyed ACx whose .roi file is the unlabelled one that key A is saved
+% to. Adding an ROI saves at once, so taking A there would replace the line ACx
+% was measured on. This check writes, so it has a dataset of its own.
+
+if exist("images.roi.Line", "class") ~= 8
+    return
+end
+
+[rootPath, metadataCSV] = make_test_dataset(string(tempname));
+dropDataset = onCleanup(@() rmdir(rootPath, "s"));
+
+app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
+closeApp = onCleanup(@() delete(app));
+
+app.onResetFilters();
+
+index = find(cellfun(@(k) isequal(string(k), "ACx"), app.View.RoiKeys), 1);
+assert(~isempty(index), "The dataset has no section with one ROI named by region");
+
+stem = string(app.View.Stem(index));
+roiPath = string(app.View.RoiPaths{index});
+valuesPath = string(app.View.RoiValues{index});
+assert(endsWith(roiPath, "_proj_roi.roi"), ...
+    "The region's .roi file is not the unlabelled one: %s", roiPath);
+
+roiBytes = read_bytes(roiPath);
+valuesBytes = read_bytes(valuesPath);
+
+app.MaxTilesField.Value = 1;
+select_row(app, index);
+app.onAddRoi();
+leaveEdit = onCleanup(@() app.exitRoiEdit(false));
+
+assert(isequal(read_bytes(roiPath), roiBytes), "Add ROI overwrote the region's .roi file");
+assert(isequal(read_bytes(valuesPath), valuesBytes), "Add ROI overwrote the region's values file");
+assert(app.RoiEditKey == "B", "Add ROI opened %s rather than B", app.RoiEditKey);
+assert(~app.RoiEditDirty, "The added ROI was not saved as it was placed");
+assert(isequal(app.roiKeysForRow(app.editedRow()), ["ACx"; "B"]), ...
+    "The added ROI was not listed on its section");
+
+app.exitRoiEdit(false);
+
+% Read back from disk, the section has to hold both, each with its own files.
+C = build_histology_image_catalog(rootPath);
+row = C(C.Stem == stem, :);
+assert(isequal(row.RoiKeys{1}, ["B"; "ACx"]), ...
+    "The section read back as %s", strjoin(row.RoiKeys{1}, ", "));
+assert(row.RoiPaths{1}(2) == roiPath && row.RoiValues{1}(2) == valuesPath, ...
+    "The region lost its files to the added ROI");
+assert(all(row.RoiPaths{1} ~= "") && all(row.RoiValues{1} ~= ""), ...
+    "An ROI read back without one of its files");
+
+% A file that appeared after the load, as when Fiji is run with the browser
+% open, is on nobody's list, so the save itself has to refuse it.
+latePath = replace(roiPath, "_proj_roi.roi", "_proj_C_roi.roi");
+copyfile(roiPath, latePath);
+
+app.onAddRoi();
+
+assert(app.RoiEditKey == "C", "Add ROI opened %s rather than C", app.RoiEditKey);
+assert(isequal(read_bytes(latePath), roiBytes), ...
+    "Saving a new ROI overwrote a .roi file the browser had not loaded");
+assert(~isfile(replace(roiPath, "_proj_roi.roi", "_proj_C_values.csv")), ...
+    "A refused save wrote its values file");
+assert(app.RoiEditDirty, "A refused save was reported as saved");
+
+app.exitRoiEdit(false);
+
+end
+
+function bytes = read_bytes(path)
+%READ_BYTES A file's exact contents, to tell whether anything wrote to it.
+
+fid = fopen(path, "r");
+assert(fid >= 0, "Could not open %s", path);
+closeFile = onCleanup(@() fclose(fid));
+bytes = fread(fid, inf, "*uint8");
+
+end
+
 function check_roi_scope(app)
 %CHECK_ROI_SCOPE An edit must reach the chosen ROI and no other.
 % Nothing is saved here either: what is checked is that the browser knows
 % which of a section's ROIs the handles are on, so that the one being dragged
-% is the only one whose profile stops being the file on disk.
+% is the only one whose profile stops being the file on disk. Adding an ROI does
+% save, so it is checked on a dataset of its own in CHECK_ADD_ROI_KEEPS_FILES.
 
 row = app.editedRow();
 
@@ -2053,21 +2170,6 @@ if height(row) ~= 1
 end
 
 keys = app.roiKeysForRow(row);
-
-% Adding an ROI is the one part of this that works on a section with only one
-% to begin with, so it is checked whatever the dataset holds. Nothing is
-% written, so the section is left exactly as it was found.
-expected = HistologyImageBrowser.nextRoiKey(keys);
-
-app.onAddRoi();
-
-assert(app.RoiEditKey == expected, ...
-    "Add ROI opened %s rather than %s", app.RoiEditKey, expected);
-assert(app.RoiEditDirty, "A brand new ROI was not marked unsaved");
-assert(ismember(expected, app.roiKeysForRow(app.editedRow())), ...
-    "The added ROI was not listed on its section");
-
-app.exitRoiEdit(false);
 
 if numel(keys) < 2
     return
@@ -2579,6 +2681,169 @@ assert(contains(noteText, "no atlas plate") || contains(noteText, "no profile"),
     "The missing metadata was not labelled on the tile");
 assert(contains(string(app.StatusLabel.Text), "issing"), ...
     "The status line did not mention the missing metadata: %s", app.StatusLabel.Text);
+
+end
+
+function check_profile_channels(rootPath, metadataCSV)
+%CHECK_PROFILE_CHANNELS A line reports every channel, on one plot or an axes each.
+
+app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
+closeApp = onCleanup(@() close(app.Fig)); %#ok<NASGU>
+
+assert(isequal(HistologyImageBrowser.channelNames("WFA-PV", 2), ["Ch 1 (WFA)", "Ch 2 (PV)"]), ...
+    "A two-part stain did not name two channels");
+assert(isequal(HistologyImageBrowser.channelNames("WFA-PV", 3), "Channel " + (1:3)), ...
+    "A stain with the wrong number of parts named channels");
+
+set_layout(app, "bottom");
+set_normalization(app, "none", "none", "each");
+set_channels(app, "overlay");
+
+app.onResetFilters();
+app.MaxTilesField.Value = 2;
+measured = find(app.View.Stain == "WFA-PV" & app.View.NProfiles == 1 & app.View.NRois == 1);
+assert(numel(measured) > 1, "The dataset lacks two measured two-channel sections");
+
+% -- One section: a color per channel --------------------------------------
+app.CatalogTable.Selection = measured(1);
+app.onSelectionChanged();
+row = app.selectedRows();
+
+traces = flip(profile_traces(app));
+assert(numel(traces) == 2, "One line over two channels drew %d trace(s)", numel(traces));
+assert(contains(traces(1).DisplayName, "WFA") && contains(traces(2).DisplayName, "PV"), ...
+    "The traces do not name their channels: %s, %s", traces.DisplayName);
+assert(isequal(vertcat(traces.Color), HistologyImageBrowser.channelColors(1:2)), ...
+    "The channels of one section are not in the channels' colors");
+assert(app.StatusLevel ~= "busy", "The status bar was left busy");
+
+% Channel 1 is the values file and channel 2 is that line on page 2.
+P = app.readProfile(row);
+R = app.roiForRow(row);
+direct = measure_line_profile(app.measureImagePath(row), R, page = 2);
+assert(isequal(traces(1).YData(:), P.intensity(:)), "Channel 1 is not the values file's profile");
+assert(max(abs(traces(2).YData(:) - direct.intensity)) < 1e-9, ...
+    "Channel 2 is not what the second page measures under the line");
+assert(isequal(traces(2).XData([1 end]), traces(1).XData([1 end])), ...
+    "The two channels do not span the same distance");
+
+% -- An axes each ----------------------------------------------------------
+layoutBefore = app.ImageLayout;
+set_channels(app, "separate");
+
+plots = channel_axes(app);
+assert(numel(plots) == 2, "Two channels got %d axes", numel(plots));
+assert(plots(1) == app.ProfileAxes, "The first axes is not the plot's own");
+assert(contains(string(plots(1).Title.String), "WFA") && contains(string(plots(2).Title.String), "PV"), ...
+    "The axes are not titled with their channels");
+assert(all(arrayfun(@(ax) isscalar(findobj(ax, Type = "line")), plots)), ...
+    "Each axes should hold its own channel's trace alone");
+assert(isequal(plots(1).XLim, plots(2).XLim), "The channels' distance axes differ");
+assert(isequal(plots(2).ContextMenu, app.ProfileContextMenu), "A channel's axes raised no menu");
+assert(isequal(app.ImageLayout, layoutBefore), "Choosing channels redrew the image tiles");
+
+% Both ways out of the window carry every axes.
+for layout = ["bottom", "only"]
+    set_layout(app, layout);
+    fig = app.onOpenInFigure();
+    closeFig = onCleanup(@() close_if_open(fig)); %#ok<NASGU>
+    assert(isscalar(findobj(fig, Tag = "profilePlot")) ...
+        && isscalar(findobj(fig, Tag = "profileChannelPlot")), ...
+        "%s: the figure does not have an axes per channel", layout);
+    assert(numel(channel_axes(app)) == 2, "%s: the figure took the browser's axes", layout);
+end
+
+exported = string(tempname) + ".png";
+removeExport = onCleanup(@() delete_if_present(exported)); %#ok<NASGU>
+exportgraphics(app.ProfileLayout, exported, Resolution = 50);
+assert(isfile(exported), "The profile plot could not be exported");
+set_layout(app, "bottom");
+
+% -- Several sections: the color goes back to the tile ---------------------
+set_channels(app, "overlay");
+assert(isscalar(channel_axes(app)), "The second axes stayed when the channels were put together");
+assert(string(app.ProfileAxes.Title.String) == "", "The channel title stayed on the shared plot");
+
+app.CatalogTable.Selection = measured(1:2)';
+app.onSelectionChanged();
+
+traces = flip(profile_traces(app));
+colors = HistologyImageBrowser.tileColors(2);
+assert(numel(traces) == 4, "Two sections of two channels drew %d trace(s)", numel(traces));
+assert(isequal(vertcat(traces.Color), colors([1 1 2 2], :)), "The traces are not in their tiles' colors");
+assert(isequal(string({traces.LineStyle}), ["-", "--", "-", "--"]), ...
+    "The strokes do not tell the channels apart");
+assert(numel(app.ProfileAxes.Legend.String) == 2, "The legend does not name each section once");
+assert(contains(string(app.ProfileAxes.Title.String), "dashed: Ch 2 (PV)"), ...
+    "The plot does not say which stroke is channel 2: %s", string(app.ProfileAxes.Title.String));
+
+% Pooled, each channel reaches one by itself, so a dim stain is not flattened.
+set_normalization(app, "range", "none", "all");
+traces = flip(profile_traces(app));
+peaks = arrayfun(@(h) max(h.YData), traces);
+assert(abs(max(peaks([1 3])) - 1) < 1e-9 && abs(max(peaks([2 4])) - 1) < 1e-9, ...
+    "All traces did not pool each channel on its own");
+set_normalization(app, "none", "none", "each");
+
+% -- Channel 1 alone is the plot as it was ---------------------------------
+set_channels(app, "first");
+traces = flip(profile_traces(app));
+assert(numel(traces) == 2 && all(string({traces.LineStyle}) == "-"), ...
+    "Channel 1 alone did not draw one solid trace per section");
+
+% -- A moved line is measured where it is ----------------------------------
+set_channels(app, "overlay");
+app.CatalogTable.Selection = measured(1);
+app.onSelectionChanged();
+app.EditRoiButton.Value = true;
+app.onToggleEditRoi();
+G = app.RoiEditGeom;
+app.onRoiEditChanged([G.x1 + 6, G.y1; G.x2 + 6, G.y2], true);
+
+moved = measure_line_profile(app.measureImagePath(row), app.RoiEditGeom, page = 2);
+traces = flip(profile_traces(app));
+assert(numel(traces) == 2 && max(abs(traces(2).YData(:) - moved.intensity)) < 1e-9, ...
+    "Channel 2 was not remeasured under the moved line");
+app.onRevertRoiEdits();
+app.exitRoiEdit(false);
+
+% -- The export carries them -----------------------------------------------
+varName = "test_histology_channels";
+dropVariable = onCleanup(@() evalin("base", "clear " + varName)); %#ok<NASGU>
+app.onExportWorkspace(varName);
+T = evalin("base", varName);
+S = T.ChannelProfiles{1};
+assert(T.NChannels(1) == 2 && isequal(unique(S.Channel), [1; 2]), "The export lacks a channel");
+assert(max(abs(S.Intensity(S.Channel == 2) - direct.intensity)) < 1e-9, ...
+    "The export's channel 2 is not the one measured");
+
+% -- A values file with no line says why it is alone -----------------------
+row.RoiPaths{1}(:) = "";
+[channels, note] = app.readChannelProfiles(row);
+assert(isscalar(channels) && note ~= "", "A profile without a line did not say it is channel 1 only");
+
+% -- The controls fit the panel at the opening width -----------------------
+app.Fig.Position(3:4) = [1500 880];
+drawnow
+row = app.ProfileDistanceDropDown.Parent;
+right = sum(app.ProfileDistanceDropDown.Position([1 3]));
+fprintf("- Profiles row: controls end at %.0f of %.0f px\n", right, row.InnerPosition(3));
+assert(right <= row.InnerPosition(3), "The Profiles row runs off the panel");
+
+end
+
+function set_channels(app, code)
+%SET_CHANNELS Choose the plotted channels the way the dropdown does.
+
+app.ProfileChannelsDropDown.Value = code;
+app.onProfileOptionChanged();
+
+end
+
+function plots = channel_axes(app)
+%CHANNEL_AXES The axes of the profile plot, channel 1's first.
+
+plots = flip(findobj(app.ProfileLayout.Children, "flat", Type = "axes"));
 
 end
 

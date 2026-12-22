@@ -104,6 +104,7 @@ classdef HistologyImageBrowser < handle
         ProfileNormDropDown matlab.ui.control.DropDown
         ProfileScopeDropDown matlab.ui.control.DropDown
         ProfileDistanceDropDown matlab.ui.control.DropDown
+        ProfileChannelsDropDown matlab.ui.control.DropDown
 
         RoiSelectDropDown matlab.ui.control.DropDown
         AddRoiButton matlab.ui.control.Button
@@ -137,7 +138,11 @@ classdef HistologyImageBrowser < handle
         ImagePanel matlab.ui.container.Panel
         ProfilePanel matlab.ui.container.Panel
         ImageLayout matlab.graphics.layout.TiledChartLayout
-        ProfileAxes matlab.ui.control.UIAxes
+
+        % The profile plot, in a layout of its own so that RENDERPROFILEPLOT can
+        % add an axes per channel beside the first, which is always there.
+        ProfileLayout matlab.graphics.layout.TiledChartLayout
+        ProfileAxes matlab.graphics.axis.Axes
 
         % One right-click menu for every tile and one for the profile axes,
         % both parented to the figure and handed out to each object drawn in a
@@ -387,6 +392,14 @@ classdef HistologyImageBrowser < handle
         MeasureKey string = ""      % Image path the cached page came from.
         MeasurePixelSize double = NaN
         MeasurePixelSizeSource string = ""
+
+        % What READCHANNELPROFILES measured from the channels the values files
+        % do not hold, by image and line, and the pages it last read. The
+        % profiles are small and all kept; the pages are not, so only one
+        % section's are.
+        ChannelProfileCache = []        % containers.Map of cell arrays.
+        ChannelPages cell = {}
+        ChannelPagesPath string = ""
     end
 
     properties (Constant)
@@ -467,6 +480,12 @@ classdef HistologyImageBrowser < handle
         ProfileDistanceLabels = ["distance along line (\mum)", ...
             "distance from line start (\mum)", "distance along line (% of length)", ...
             "depth from brain surface (\mum)"]
+
+        % Which channels the profile plot shows. "All, one plot" is what it opens
+        % with, so a line reports every channel it crosses; channel 1 alone is
+        % what the values files hold and the plot showed before.
+        ProfileChannelsNames = ["Channel 1", "All, one plot", "All, separate"]
+        ProfileChannelsCodes = ["first", "overlay", "separate"]
 
         % Colors the merge gives the first four channels, in page order. Green
         % then magenta is the usual two-marker fluorescence pairing and stays
@@ -592,6 +611,7 @@ classdef HistologyImageBrowser < handle
             end
 
             obj.ImageCache = containers.Map("KeyType", "char", "ValueType", "any");
+            obj.ChannelProfileCache = containers.Map("KeyType", "char", "ValueType", "any");
             obj.RootPath = string(pwd);
 
             obj.buildUI();
@@ -734,6 +754,8 @@ classdef HistologyImageBrowser < handle
         syncContrastDialog(obj, options)  % Make that window agree with the settings.
 
         P = readProfile(obj, row, key)  % Read one ROI's profile for a catalog row.
+
+        [channels, note] = readChannelProfiles(obj, row, key, P)  % Every channel under one ROI.
 
         R = roiForRow(obj, row, key)    % One line ROI of a row, edited or on disk.
 
@@ -2112,10 +2134,11 @@ classdef HistologyImageBrowser < handle
         end
 
         function onProfileOptionChanged(obj)
-            % Redraw the profile plot after a normalization choice.
+            % Redraw the profile plot after a normalization or channel choice.
             %
-            % Only the profile plot. Normalization rescales the numbers on the
-            % way to the axes and touches no pixel of a tile, so this does not
+            % Only the profile plot. Neither choice touches a pixel of a tile:
+            % one rescales the numbers on the way to the axes and the other
+            % picks which channels' numbers they are. So this does not
             % go through ONDISPLAYOPTIONCHANGED, whose work is to decide
             % whether the images have to be read and stretched again: there is
             % no setting here it could answer that question "yes" for.
@@ -2144,6 +2167,11 @@ classdef HistologyImageBrowser < handle
         function code = profileDistance(obj)
             % Active distance normalization code.
             code = obj.profileOption(obj.ProfileDistanceDropDown, "none");
+        end
+
+        function code = profileChannels(obj)
+            % Active code for which channels the profile plot shows.
+            code = obj.profileOption(obj.ProfileChannelsDropDown, "overlay");
         end
 
         function code = profileOption(~, control, fallback)
@@ -2830,6 +2858,8 @@ classdef HistologyImageBrowser < handle
 
         N = normalizeProfiles(profiles, options)  % Rescale profiles for plotting.
 
+        names = channelNames(stain, nPages)       % What an image's channels are called.
+
         limits = contrastLimits(raw, settings, page)  % Black and white points for one page.
 
         img = applyContrast(raw, limits, gamma)   % Stretch a page through them.
@@ -2974,6 +3004,17 @@ classdef HistologyImageBrowser < handle
             colors = hsv2rgb(hsv);
         end
 
+        function colors = channelColors(pages)
+            % One color per channel, for a plot whose traces are channels.
+            % The merge's own colors, darkened to read on a white plot as the
+            % Adjust Contrast window darkens them for its histograms, so a
+            % channel is the same color in the merge, the histogram and here.
+            % Channels past the merge's four get colors unlike those.
+            colors = [0.75 * HistologyImageBrowser.MergeColors; ...
+                0.85 0.33 0.10; 0.20 0.30 0.85; 0.45 0.45 0.45];
+            colors = colors(mod(pages(:) - 1, size(colors, 1)) + 1, :);
+        end
+
         function color = tileColor(ax, fallback)
             % Color a tile's frame and overlay were drawn in.
             % An axes drawn before the stamp existed, or one that is not a
@@ -3077,17 +3118,41 @@ classdef HistologyImageBrowser < handle
             root = string(fileparts(fileparts(mfilename("fullpath"))));
         end
 
-        function key = nextRoiKey(usedKeys)
+        function key = nextRoiKey(usedKeys, roiPaths)
             % Name the next ROI a section gains: the first letter it is not
             % already using. Letters rather than numbers, because the label
             % goes into a filename beside the section's own name, where "_B_"
             % cannot be mistaken for part of the section, slide, or z index
             % that surround it.
+            %
+            % A letter is also in use when one of the section's .roi files is
+            % named for it. MACRO_Batch_LineMeasure writes every line as
+            % "_proj_roi.roi", the file key A is saved to, even when its
+            % profile files the ROI under a region such as ACx, so the keys
+            % alone would offer A and the save would overwrite that line.
+            %
+            % Parameters
+            %   usedKeys: Keys the section already has.
+            %   roiPaths: The section's .roi files, "" where an ROI has none.
 
-            usedKeys = string(usedKeys(:));
+            arguments
+                usedKeys string
+                roiPaths string = strings(0, 1)
+            end
+
+            usedKeys = usedKeys(:);
+            roiPaths = roiPaths(roiPaths ~= "");
+            taken = usedKeys;
+
+            for iPath = 1:numel(roiPaths)
+                info = parse_histology_filename(roiPaths(iPath));
+                taken(end + 1, 1) = histology_roi_key(info.roi); %#ok<AGROW>
+            end
+
             letters = string(char((double('A'):double('Z'))'));
 
-            free = letters(~ismember(letters, usedKeys));
+            % Whatever the case, since Windows gives "_b_" and "_B_" one file.
+            free = letters(~ismember(letters, upper(taken)));
 
             if isempty(free)
                 % Twenty-six lines across one section is far past what the

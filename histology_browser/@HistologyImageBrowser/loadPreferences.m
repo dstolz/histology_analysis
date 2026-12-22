@@ -64,6 +64,7 @@ apply_numeric(obj.ProfileSizeField, read_pref(group, "ProfileSize", []));
 apply_dropdown(obj.ProfileNormDropDown, read_pref(group, "ProfileNorm", ""));
 apply_dropdown(obj.ProfileScopeDropDown, read_pref(group, "ProfileScope", ""));
 apply_dropdown(obj.ProfileDistanceDropDown, read_pref(group, "ProfileDistance", ""));
+apply_dropdown(obj.ProfileChannelsDropDown, read_pref(group, "ProfileChannels", ""));
 apply_numeric(obj.RoiWidthField, read_pref(group, "RoiWidth", []));
 apply_background(obj, read_pref(group, "ImageBackground", []));
 apply_figure_geometry(obj, group);

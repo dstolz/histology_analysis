@@ -113,7 +113,7 @@ if isempty(rows) || height(rows) == 0
 end
 
 nPages = 1;
-channelNames = strings(0, 1);
+names = strings(1, 0);
 
 for iRow = 1:height(rows)
     imagePath = obj.resolveImagePath(rows(iRow, :));
@@ -125,8 +125,9 @@ for iRow = 1:height(rows)
     thisPages = count_pages(imagePath);
     nPages = max(nPages, thisPages);
 
-    if isempty(channelNames)
-        channelNames = channel_names_from_stain(rows.Stain(iRow), thisPages);
+    % Named after the first section whose stain says what its channels are.
+    if ~any(startsWith(names, "Ch "))
+        names = HistologyImageBrowser.channelNames(rows.Stain(iRow), thisPages);
     end
 end
 
@@ -134,8 +135,8 @@ items = strings(1, nPages);
 itemsData = cell(1, nPages);
 
 for iPage = 1:nPages
-    if iPage <= numel(channelNames) && channelNames(iPage) ~= ""
-        items(iPage) = sprintf("Ch %d (%s)", iPage, channelNames(iPage));
+    if iPage <= numel(names)
+        items(iPage) = names(iPage);
     else
         items(iPage) = sprintf("Channel %d", iPage);
     end
@@ -194,27 +195,6 @@ try
     nPages = numel(imfinfo(imagePath));
 catch
     nPages = 1;
-end
-
-end
-
-function names = channel_names_from_stain(stain, nPages)
-%CHANNEL_NAMES_FROM_STAIN Split a stain label such as WFA-PV into channels.
-% Only used when the split produces exactly one name per page, so an unrelated
-% hyphenated label never mislabels a channel.
-
-names = strings(0, 1);
-
-stain = strtrim(string(stain));
-
-if stain == ""
-    return
-end
-
-parts = split(stain, "-");
-
-if numel(parts) == nPages
-    names = string(parts);
 end
 
 end
