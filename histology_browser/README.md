@@ -707,6 +707,8 @@ rendered from it, so a shortcut cannot be advertised in one place and bound in a
 | `Ctrl+Shift+B` | Click on the image to mark the brain surface |
 | `Esc` | Leave ROI editing |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` | Line ROI / sampling band / intensity shading / brain surface marks on or off |
+| `Ctrl+K` / `Ctrl+Shift+K` | Next / previous channel, at the same zoom |
+| `Ctrl+J` | Put the channels side by side, or go back to one |
 | `Ctrl+Shift+C` | Open the contrast and gamma window |
 | `Ctrl+Shift+D` / `Ctrl+Shift+P` | Hide or show the data column / the display row |
 | `Ctrl+H` | Hide or show both together |
@@ -848,13 +850,23 @@ A contrast change keeps the layout too. The percentiles, the fixed range, the ga
 scope and the RGB mode change what each picture's pixels map to, not which pictures there are
 or where they sit, so `refreshTileImages` restretches each tile's `CData` in place and the
 overlays are redrawn on top. That is what lets the Adjust Contrast sliders preview while they
-are dragged. The render key is split in two for this: `tileRenderKey` names the tiles and
-`contrastRenderKey` how they are stretched, and when only the second has changed, the tiles
-are restretched. A tile whose pixels come back a different size, for example a file that was
+are dragged. A change of channel takes the same path, and keeping the axes is what keeps the zoom
+and the position while channels are compared. The render key is split in three for this:
+`tileRenderKey` names the tiles, `channelRenderKey` adds the channel in them and
+`contrastRenderKey` says how they are stretched, and when the first has not changed, the tiles
+get new pixels. A tile whose pixels come back a different size, for example a file that was
 rewritten meanwhile, sends the whole view back through `renderSelection`.
 
-Changes that alter which pixels are shown or the set of tiles — the rendition, the channel,
-the colormap, **Max tiles**, and the background — still rebuild the whole layout, because they
-have to. Every display control shares one callback, so which of the three happened is settled
+Changes that alter which files are shown or the set of tiles — the rendition, putting the
+channels side by side, the colormap, **Max tiles**, and the background — still rebuild the whole
+layout. `zoomedViews` and `restoreViews` carry each section's zoom across when its image size has
+not changed.
+
+Side by side is the `split` choice of the Channel list. `tileLayout` makes a fixed grid for it and
+`drawTiles` draws one tile per page, links each section's tiles with `linkaxes`, and stamps the
+page on each, so `refreshTileImages` knows which page a tile is fixed to. `sectionTiles` returns
+all of a section's tiles, and `tileAxes` the one that carries the ROI handles.
+
+Every display control shares one callback, so which of the three happened is settled
 by comparing the settings in force against the ones the tiles on screen were drawn from,
 rather than by trusting each control to route itself.

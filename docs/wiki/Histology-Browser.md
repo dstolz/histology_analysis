@@ -40,7 +40,7 @@ shortcut. From left to right:
 | **Dataset** | Choose the root folder; Load Dataset (Ctrl+L) |
 | **Sections** | First, previous, next and last section; Select All; Reset filters; mark the selection **Measured** (Ctrl+M) |
 | **Line ROI** | Edit ROI (stays pressed while you edit); Draw Line; Add ROI; Save ROI; Revert; Detect, Mark and Clear the brain surface |
-| **Drawing** | Contrast... (Ctrl+Shift+C); then the overlays Line ROI, Sampling band, Shade ROI by intensity, Band grid, Brain surface: pressed means drawn |
+| **Drawing** | Previous and next channel (Ctrl+Shift+K / Ctrl+K); channels side by side (Ctrl+J): pressed means on; Contrast... (Ctrl+Shift+C); then the overlays Line ROI, Sampling band, Shade ROI by intensity, Band grid, Brain surface: pressed means drawn |
 | **Panels** | Data column, Display row: pressed means on screen |
 | **Output** | Open in Figure, Export View, Export Data..., Open in Fiji, Open Folder |
 | **Help** | Keyboard shortcuts (F1) |
@@ -58,7 +58,7 @@ out whenever that control is.
 - **Sort by.** `Subject, section`, `Atlas plate`, `Stain`, or `Status`.
 - **Reset.** Clears every filter (Ctrl+Shift+R).
 - **Open Root.** Opens the dataset's root folder (the one chosen under **Dataset > Root
-  Folder**) in the file browser. Its tooltip shows the path. **Open Folder** in the Sections
+  Folder**) in the file browser. Its tooltip shows the path. **Open Folder** above the Sections
   panel opens a single section's folder instead.
 - **Tracker link** (above the search box). Appears when a tracker is configured and opens it.
 
@@ -79,7 +79,7 @@ choice is remembered.
 | `no image` | A tracker row with no image on disk. |
 
 Select one row to see it large. Shift- or Ctrl-click to compare several side by side, up to
-**Max tiles** (default 12). The buttons:
+**Max tiles** (default 12). The buttons in the row above the panel:
 
 - **Load**: scan the root folder and build the catalog, as **Dataset > Load Dataset** does (Ctrl+L)
 - **Up and down arrows**: the previous and the next section (Ctrl+Up / Ctrl+Down)
@@ -99,7 +99,7 @@ The controls are grouped in rows, each named on the left. The groups are the sam
 
 | Group | Controls |
 |---|---|
-| **Image** | Rendition: `Projection`, `Mid plane`, `Composite`, `Raw`. **Channel**. **Colormap**: `gray`, `bone`, `hot`, `parula`, `turbo`, `green`, `magenta`. **Contrast...** (Ctrl+Shift+C) opens the [Adjust Contrast window](#adjust-contrast-window); the two fields after it are the lower and upper percentile, default 0.5% and 99.7%. **Background** of the image panel. **Max tiles** (12). |
+| **Image** | Rendition: `Projection`, `Mid plane`, `Composite`, `Raw`. **Channel**, with an arrow either side to step through them: see [Comparing channels](#comparing-channels). **Colormap**: `gray`, `bone`, `hot`, `parula`, `turbo`, `green`, `magenta`. **Contrast...** (Ctrl+Shift+C) opens the [Adjust Contrast window](#adjust-contrast-window); the two fields after it are the lower and upper percentile, default 0.5% and 99.7%. **Background** of the image panel. **Max tiles** (12). |
 | **Overlays** | **Line ROI** (Ctrl+1), **Sampling band** (Ctrl+2), **Shade ROI by intensity** (Ctrl+3), **Band grid**, **Brain surface** (Ctrl+4). At the right end: **Open in Figure** (Ctrl+O), **Export View** (Ctrl+P), **Export Data...** (Ctrl+Shift+E), **Open in Fiji** (Ctrl+Shift+O). |
 | **Profiles** | **Position** of the profile plot (`Below images`, `Above images`, `Left of images`, `Right of images`, `Hidden`, `Profiles only`). **Size %**: the plot's share (default 33). **Channels**: `Channel 1`, `All, one plot` (default), `All, separate`. **Normalize** and **over** (`Each trace` / `All traces`). **Distance**: `As measured`, `From line start`, `Percent of line`, `From brain surface`. |
 | **ROI** | **ROI** selector for sections with several ROIs. **Add ROI** (Ctrl+N). **Name ROIs...** **Edit ROI** (Ctrl+E), **Width px**, **Draw Line** (Ctrl+D), **Save ROI** (Ctrl+S), **Revert** (Ctrl+Z). The line below lists the section's ROIs and says what the buttons will act on. |
@@ -107,6 +107,24 @@ The controls are grouped in rows, each named on the left. The groups are the sam
 
 Everything in this panel is also in the **Display** menu, so you can hide the panel (Ctrl+Shift+P)
 without losing any control.
+
+#### Comparing channels
+
+There are two ways to compare the channels of a section at the same place. Both need a rendition
+with a page per channel (`Projection` or `Mid plane`).
+
+- **One after another.** The arrows either side of **Channel**, or **Ctrl+K** and
+  **Ctrl+Shift+K**, show the next and the previous channel in the same tile. The zoom and the
+  position stay where they are. After the last channel comes the first. The merge isn't one of the
+  stops, so two channels alternate.
+- **Side by side.** Choose `Side by side` under **Channel**, or press **Ctrl+J**. Each channel gets
+  a tile of its own, next to each other, with the channel's name in the label. The tiles are
+  locked together: zoom or pan one and the others follow. **Ctrl+J** again goes back to the channel
+  you came from, at the same place.
+
+With several sections selected, each section's channels sit together and move together, and the
+sections stay independent. **Max tiles** counts sections, not channels. A line ROI is drawn on every
+channel; its drag handles are on the first one, and clicking another channel moves them there.
 
 #### Adjust Contrast window
 
@@ -117,7 +135,7 @@ and the tiles follow a slider while you drag it.
 
 | Control | What it does |
 |---|---|
-| **Histogram** | Pixels of the marked tile, on a log scale. Click another tile to see its histogram. Solid lines are the black and white points that tile is drawn with; the dashed curve is how intensities map to the screen. A merge, or a composite stretched color by color, gets a histogram, a curve and a pair of lines for each channel, in that channel's color. The channel chosen under **Channel** is drawn in front. |
+| **Histogram** | Pixels of the marked tile, on a log scale. Click another tile to see its histogram. Solid lines are the black and white points that tile is drawn with; the dashed curve is how intensities map to the screen. A merge, channels side by side, or a composite stretched color by color, gets a histogram, a curve and a pair of lines for each channel, in that channel's color. The channel chosen under **Channel** is drawn in front. |
 | **Channel** | Which channel **Black** and **White** are for: one channel of a merge, one color of a composite stretched color by color, or **All channels**. With several channels it starts on the first. Greyed when the tile has only one. |
 | **Black**, **White** | A **fixed range**, in image units, for the chosen channel, the same in every tile, so sections are compared on the same scale. The first move starts from the picture on screen, and every other channel is fixed where it stands, so nothing else changes. |
 | **Gamma** | Applied after black and white: `out = in ^ gamma`. Below 1 brings up faint staining, above 1 pushes it down. Black and white stay put. Default 1. |
@@ -142,6 +160,8 @@ Contrast and gamma change the picture only, and that includes what **Export View
 Figure** produce. Profiles are always measured from the original pixels.
 
 ### 4 · Images: one tile per selected section
+
+With the [channels side by side](#comparing-channels), a section has one tile per channel.
 
 Each tile has a **color**. The frame, the ROI line, the label, and that section's trace on the
 profile plot all share it, so you can match a picture to its curve at a glance.
@@ -316,6 +336,7 @@ To start fresh: `rmpref("HistologyImageBrowser")`.
   dragging and saving update in place.
 - **Contrast and gamma restretch the tiles in place.** Nothing is read again and the overlays
   stay put, which is what lets the Adjust Contrast sliders preview as you drag them.
-- **Other pixel changes rebuild the whole grid.** That covers rendition, channel, colormap,
-  Max tiles and background.
+- **So does stepping through the channels**, once each has been read.
+- **Other pixel changes rebuild the whole grid.** That covers rendition, channels side by side,
+  colormap, Max tiles and background. The zoom is kept while the image size stays the same.
 - **Large selections:** keep **Max tiles** modest.

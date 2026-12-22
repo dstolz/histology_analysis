@@ -26,6 +26,9 @@ obj.DisplayMirrors = struct( ...
 % -- What each tile shows -------------------------------------------------
 choice(obj, obj.DisplayMenu, obj.VariantDropDown, "Image");
 choice(obj, obj.DisplayMenu, obj.ChannelDropDown, "Channel");
+action(obj, obj.DisplayMenu, "Next Channel", "nextChannel", Mirror = obj.NextChannelButton);
+action(obj, obj.DisplayMenu, "Previous Channel", "previousChannel", ...
+    Mirror = obj.PreviousChannelButton);
 choice(obj, obj.DisplayMenu, obj.ColormapDropDown, "Colormap");
 choice(obj, obj.DisplayMenu, obj.BackgroundDropDown, "Background");
 
@@ -38,7 +41,7 @@ number(obj, obj.DisplayMenu, {obj.LowPercentileField, obj.HighPercentileField}, 
 % against the histogram the window draws, and gamma wants to be dragged.
 action(obj, obj.DisplayMenu, "Adjust Contrast...", "adjustContrast");
 number(obj, obj.DisplayMenu, {obj.MaxTilesField}, ...
-    "Max Tiles", "%g", Prompts = "Images drawn at once");
+    "Max Tiles", "%g", Prompts = "Sections drawn at once");
 
 % -- Overlays -------------------------------------------------------------
 % In the order the panel and the tile's right-click menu list them. Four have

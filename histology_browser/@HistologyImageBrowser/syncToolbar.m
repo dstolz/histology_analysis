@@ -6,7 +6,8 @@ function syncToolbar(obj)
 %
 % A tool standing for a control takes the control's Enable, its tooltip under
 % the control's name, and, for a switch, its value. The two panel switches show
-% whether their panel is on screen.
+% whether their panel is on screen, and the side by side switch whether the
+% channels are.
 %
 % See also BUILDTOOLBAR, SYNCDISPLAYMENU, APPLYPANELVISIBILITY.
 

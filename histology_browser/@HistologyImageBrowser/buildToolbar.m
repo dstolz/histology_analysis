@@ -14,8 +14,8 @@ function buildToolbar(obj)
 % across whenever the panel settles.
 %
 % The tools are in the order the work goes: the dataset, moving through its
-% sections, editing a line ROI, how the tiles are drawn -- their contrast and
-% the overlays -- which panels are on screen, and getting the view out of the
+% sections, editing a line ROI, how the tiles are drawn -- their channel, their
+% contrast and the overlays -- which panels are on screen, and getting the view out of the
 % window.
 %
 % See also SYNCTOOLBAR, BUILDDISPLAYPANEL, KEYBINDINGS.
@@ -25,7 +25,7 @@ obj.Toolbar = uitoolbar(obj.Fig);
 % Each row: the tool's kind, its icon, and either the control it stands for or
 % the tooltip and action of one that stands for no single control. A panel
 % switch also carries State, which says whether its panel is on screen; its
-% action flips the panel. A gap row, whose kind is "", ends a group.
+% action flips the panel. The side by side switch is one of these too. A gap row, whose kind is "", ends a group.
 command = @(icon, tooltip, action) struct(Kind = "command", Icon = icon, ...
     Tooltip = tooltip, Action = action, Control = [], State = []);
 button = @(control) struct(Kind = "button", Icon = "", Tooltip = "", ...
@@ -63,6 +63,11 @@ tools = [ ...
     button(obj.MarkSurfaceButton)
     button(obj.ClearSurfaceButton)
     gap
+    button(obj.PreviousChannelButton)
+    button(obj.NextChannelButton)
+    panel("side-by-side", "Channels side by side, zooming and panning together." ...
+        + obj.shortcutHint("toggleChannelSplit"), ...
+        @() obj.channelsSplit(), @() obj.onToggleChannelSplit())
     button(obj.ContrastButton)
     switcher(obj.ShowRoiCheck, "roi-line")
     switcher(obj.ShowBandCheck, "ov-band")

@@ -82,6 +82,15 @@ switch action
     case "cancelRoiEdit"
         cancel_roi_edit(obj);
 
+    case "nextChannel"
+        obj.onStepChannel(1);
+
+    case "previousChannel"
+        obj.onStepChannel(-1);
+
+    case "toggleChannelSplit"
+        obj.onToggleChannelSplit();
+
     case "toggleRoiOverlay"
         toggle_check(obj, obj.ShowRoiCheck, "Line ROI overlay");
 

@@ -28,7 +28,7 @@ function fig = onOpenInFigure(obj)
 %       selected to open. The plot's axes carries the Tag "profilePlot", and
 %       with an axes per channel the others carry "profileChannelPlot".
 %
-% See also DRAWIMAGETILE, RENDERPROFILEPLOT, APPLYVIEWLAYOUT, ONEXPORTVIEW.
+% See also DRAWTILES, RENDERPROFILEPLOT, APPLYVIEWLAYOUT, ONEXPORTVIEW.
 
 fig = gobjects(0);
 
@@ -53,18 +53,13 @@ if obj.showImages()
     fig.Color = obj.ImageBackground;
 end
 
-[imageLayout, profileAxes] = split_view(obj, fig);
+[imageLayout, profileAxes] = split_view(obj, fig, rows(1:nDrawn, :));
 
 % No tile is marked active here. This figure is a picture to keep, not the
 % surface an ROI is dragged on, and the ROI controls act on the browser's own
 % tiles whatever this window is showing.
 if ~isempty(imageLayout)
-    colors = HistologyImageBrowser.tileColors(nDrawn);
-
-    for iRow = 1:nDrawn
-        ax = nexttile(imageLayout);
-        obj.drawImageTile(ax, rows(iRow, :), colors(iRow, :));
-    end
+    obj.drawTiles(imageLayout, rows(1:nDrawn, :));
 end
 
 % Drawn by the code that draws the browser's own plot, so the traces, their
@@ -84,7 +79,7 @@ end
 
 end
 
-function [imageLayout, profileAxes] = split_view(obj, fig)
+function [imageLayout, profileAxes] = split_view(obj, fig, rows)
 %SPLIT_VIEW Make the tile layout and the plot axes the layout calls for.
 % Either comes back empty when the layout hides it. With only one of them shown
 % it has the figure to itself; with both, they divide a grid of SLOTS cells
@@ -94,7 +89,7 @@ imageLayout = [];
 profileAxes = [];
 
 if ~obj.showProfile()
-    imageLayout = image_layout(fig);
+    imageLayout = obj.tileLayout(fig, rows);
     return
 end
 
@@ -138,7 +133,7 @@ end
 
 outer = tiledlayout(fig, grid(1), grid(2), Padding = "compact", TileSpacing = "compact");
 
-imageLayout = image_layout(outer);
+imageLayout = obj.tileLayout(outer, rows);
 imageLayout.Layout.Tile = imageTile;
 imageLayout.Layout.TileSpan = imageSpan;
 
@@ -194,12 +189,5 @@ function layout = profile_layout(parent)
 % browser.
 
 layout = tiledlayout(parent, "flow", Padding = "compact", TileSpacing = "compact");
-
-end
-
-function layout = image_layout(parent)
-%IMAGE_LAYOUT The flowing grid the tiles are drawn into, as in the browser.
-
-layout = tiledlayout(parent, "flow", Padding = "tight", TileSpacing = "tight");
 
 end

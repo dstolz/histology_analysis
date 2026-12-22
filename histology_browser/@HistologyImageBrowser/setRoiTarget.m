@@ -1,4 +1,4 @@
-function targeted = setRoiTarget(obj, stem)
+function targeted = setRoiTarget(obj, stem, page)
 %SETROITARGET Point the ROI controls at one of the tiles on screen.
 % With several sections drawn, Edit ROI, Draw Line and Open Containing Folder
 % have to act on one of them, and until now that was always the first -- so
@@ -25,6 +25,9 @@ function targeted = setRoiTarget(obj, stem)
 %   stem: Section to act on. Must be one RENDERSELECTION drew a tile for; a
 %       stem outside the selection, or past the Max tiles cap, is declined
 %       rather than quietly accepted and then ignored by ACTIVEROISTEM.
+%   page: Channel of the tile, when the channels are side by side. The ROI
+%       handles go on that tile, moving there if an edit is already open. NaN
+%       leaves them where they are.
 %
 % Returns
 %   targeted: True when the ROI controls now act on this section, including
@@ -40,6 +43,7 @@ function targeted = setRoiTarget(obj, stem)
 arguments
     obj
     stem (1,1) string
+    page (1,1) double = NaN
 end
 
 targeted = false;
@@ -58,6 +62,7 @@ end
 % and it should cost nothing and say nothing.
 if obj.activeRoiStem() == stem
     obj.RoiTargetStem = stem;
+    move_handles(obj, stem, page);
     targeted = true;
 
     return
@@ -75,6 +80,7 @@ if edited ~= "" && ~obj.exitRoiEdit(true)
 end
 
 obj.RoiTargetStem = stem;
+move_handles(obj, stem, page);
 
 % EXITROIEDIT leaves the tile it came off still drawn as the edited one -- its
 % line stroked as an edit and its drag handle deleted -- so that tile is put
@@ -93,6 +99,42 @@ obj.updateRoiEditControls();
 targeted = true;
 
 report(obj, stem, edited, wasDirty);
+
+end
+
+function move_handles(obj, stem, page)
+%MOVE_HANDLES Take the ROI handles to another channel of the section.
+% Nothing about the edit changes: the geometry is the browser's, and the
+% handles are rebuilt from it on the tile that was clicked.
+
+if isnan(page) || isequal(page, obj.RoiTargetPage)
+    return
+end
+
+obj.RoiTargetPage = page;
+
+tiles = obj.sectionTiles(stem);
+
+for iTile = 1:numel(tiles)
+    tiles(iTile).UserData.Handles = HistologyImageBrowser.tilePage(tiles(iTile)) == page;
+end
+
+if obj.RoiEditStem ~= stem
+    return
+end
+
+ax = obj.tileAxes(stem);
+row = obj.rowForStem(stem);
+
+if isempty(HistologyImageBrowser.tileStamp(ax, "ImageSize", [])) || height(row) ~= 1
+    return
+end
+
+obj.attachRoiEditor(ax, row);
+obj.attachSurfaceEditor(ax, row);
+
+% The tile that has the handles draws no line of its own, and the rest do.
+obj.refreshRoiOverlay();
 
 end
 

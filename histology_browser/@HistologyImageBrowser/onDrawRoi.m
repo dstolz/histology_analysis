@@ -76,8 +76,8 @@ if ~isempty(obj.SurfaceEditor) && isvalid(obj.SurfaceEditor)
     obj.SurfaceEditor = [];
 end
 
-obj.setStatus("Drag across the image to draw ROI %s as a %d px wide line.", ...
-    obj.roiName(obj.RoiEditKey), width);
+obj.setStatus("Drag across the %s to draw ROI %s as a %d px wide line.", ...
+    tile_words(obj, ax), obj.roiName(obj.RoiEditKey), width);
 
 % Drawn in the unsaved color, because that is what the line will be the
 % instant the mouse comes up: nothing is written until Save ROI.
@@ -222,27 +222,29 @@ note = " No brain surface found under it;";
 
 end
 
+function words = tile_words(obj, ax)
+%TILE_WORDS Say where to draw: with the channels side by side, on which tile.
+
+page = HistologyImageBrowser.tilePage(ax);
+
+if isnan(page)
+    words = "image";
+else
+    words = obj.channelLabel(page) + " tile";
+end
+
+end
+
 function ax = drawing_axes(obj)
 %DRAWING_AXES Find the tile the new line is drawn on.
-% The editor's own parent settles it whenever there is an editor. Otherwise the
-% stem DRAWIMAGETILE stamps on each tile is what picks the right one out of
-% several: FINDOBJ returns tiles newest first, so taking the first would draw
-% on the last section of the selection rather than on the one being edited.
-
-ax = [];
+% The editor's own parent settles it whenever there is an editor. Otherwise it
+% is the tile the editor would be put on.
 
 if ~isempty(obj.RoiEditor) && isvalid(obj.RoiEditor) && isvalid(obj.RoiEditor.Parent)
     ax = obj.RoiEditor.Parent;
     return
 end
 
-candidates = findobj(obj.ImagePanel, Type = "axes");
-
-for iAxes = 1:numel(candidates)
-    if HistologyImageBrowser.tileStem(candidates(iAxes)) == obj.RoiEditStem
-        ax = candidates(iAxes);
-        return
-    end
-end
+ax = obj.tileAxes(obj.RoiEditStem);
 
 end

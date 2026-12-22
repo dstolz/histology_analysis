@@ -85,7 +85,13 @@ obj.attachRoiEditor(ax, row);
 % there, both without the tile being read off disk again.
 obj.attachSurfaceEditor(ax, row);
 
-obj.refreshTileOverlay(ax);
+% The line is drawn on every channel of the section when they are side by side,
+% though only one of them has the handles.
+tiles = obj.sectionTiles(stem);
+
+for iTile = 1:numel(tiles)
+    obj.refreshTileOverlay(tiles(iTile));
+end
 
 done = true;
 

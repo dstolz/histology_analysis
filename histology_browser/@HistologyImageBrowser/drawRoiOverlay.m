@@ -132,8 +132,11 @@ if wantsBand && geometry.halfWidth > 0
 end
 
 % While the ROI is being edited the draggable line is the line, so drawing a
-% second one over it would only make the handles harder to grab.
-if wantsRoi && ~R.isEditing
+% second one over it would only make the handles harder to grab. With the
+% channels side by side only one tile has that line, and the others need theirs.
+hasHandles = R.isEditing && HistologyImageBrowser.tileStamp(ax, "Handles", true);
+
+if (wantsRoi || R.isEditing) && ~hasHandles
     plot(ax, [geometry.x1 geometry.x2], [geometry.y1 geometry.y2], ...
         LineStyle = style.LineStyle, ...
         LineWidth = style.LineWidth, ...

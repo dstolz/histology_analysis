@@ -1,4 +1,4 @@
-function drawImageTile(obj, ax, row, tileColor, isActive)
+function drawImageTile(obj, ax, row, tileColor, isActive, options)
 %DRAWIMAGETILE Draw one section image, contrast stretched, with its overlay.
 % The image is drawn in full resolution coordinates even though the pixel data
 % may be downsampled, so ROI coordinates need no rescaling.
@@ -8,8 +8,13 @@ function drawImageTile(obj, ax, row, tileColor, isActive)
 %   isActive: Mark this tile as the one the ROI controls act on. RENDERSELECTION
 %       sets it only when more than one tile is drawn, because on a single tile
 %       the mark would be on the only thing it could be on.
+%   options.Page: Channel this tile is fixed to when the channels are side by
+%       side. NaN, the default, follows the Channel list.
+%   options.ChannelName: Name of that channel, added to the title. "" for none.
+%   options.Handles: False on the side by side tiles that do not carry the
+%       draggable ROI handles, of which there is one set.
 %
-% See also TILECOLORS, DRAWROIOVERLAY, ATTACHROIEDITOR, ACTIVEROISTEM, MARKTILE.
+% See also DRAWTILES, TILECOLORS, DRAWROIOVERLAY, ATTACHROIEDITOR, ACTIVEROISTEM, MARKTILE.
 
 arguments
     obj
@@ -17,39 +22,48 @@ arguments
     row
     tileColor (1,3) double
     isActive (1,1) logical = false
+    options.Page (1,1) double = NaN
+    options.ChannelName (1,1) string = ""
+    options.Handles (1,1) logical = true
 end
 
 % Stamped before the first early return, so a blank tile is still
 % identifiable, and again once the picture is on it; see STAMP_TILE.
-stamp_tile(ax, row, tileColor);
+stamp_tile(ax, row, tileColor, options, []);
+
+title = tile_title(row);
+
+if options.ChannelName ~= ""
+    title = title + " | " + options.ChannelName;
+end
 
 imagePath = obj.resolveImagePath(row);
 
 ax.Color = obj.ImageBackground;
 
 if imagePath == ""
-    show_placeholder(obj, ax, row, tileColor, isActive, "No image file available");
+    show_placeholder(obj, ax, title, tileColor, isActive, "No image file available");
     return
 end
 
 % Read and stretched by TILEPIXELS, which REFRESHTILEIMAGES also restretches a
 % tile from when only the contrast moves, so the two cannot draw it differently.
-[img, imageSize, reason] = obj.tilePixels(imagePath);
+if isnan(options.Page)
+    [img, imageSize, reason] = obj.tilePixels(imagePath);
+else
+    [img, imageSize, reason] = obj.tilePixels(imagePath, options.Page);
+end
 
 if isempty(img)
-    show_placeholder(obj, ax, row, tileColor, isActive, read_failure_text(imagePath, reason));
+    show_placeholder(obj, ax, title, tileColor, isActive, read_failure_text(imagePath, reason));
     return
 end
 
-isRGB = ndims(img) == 3;
-
-if isRGB
-    hImage = image(ax, [1 imageSize(2)], [1 imageSize(1)], img);
-else
-    hImage = imagesc(ax, [1 imageSize(2)], [1 imageSize(1)], img);
-    clim(ax, [0 1]);
-    colormap(ax, resolve_colormap(obj.ColormapDropDown.Value));
-end
+% The colormap and its limits are set for a color picture too, which ignores
+% them, because REFRESHTILEIMAGES may put a single channel in the same tile.
+hImage = image(ax, [1 imageSize(2)], [1 imageSize(1)], img, CDataMapping = "scaled");
+clim(ax, [0 1]);
+colormap(ax, resolve_colormap(obj.ColormapDropDown.Value));
 
 % Hovering the picture used to raise a data tip over whatever was underneath
 % the pointer, which got in the way of reading the section and of dragging an
@@ -60,12 +74,12 @@ hImage.PickableParts = "none";
 % ends up on the axes.
 hImage.Tag = "tilePicture";
 
-% IMAGE and IMAGESC both go through NEWPLOT, which resets the axes to its
+% IMAGE goes through NEWPLOT, which resets the axes to its
 % defaults, and UserData is one of the properties reset. Stamping only before
 % the picture is drawn therefore left every tile that actually had an image on
 % it anonymous, and only the blank ones identifiable -- the exact opposite of
 % what the stamp is for.
-stamp_tile(ax, row, tileColor);
+stamp_tile(ax, row, tileColor, options, imageSize);
 
 axis(ax, "image");
 ax.XTick = [];
@@ -78,9 +92,13 @@ ax.YColor = tileColor;
 
 hold(ax, "on");
 obj.drawRoiOverlay(ax, row, tileColor);
-obj.attachRoiEditor(ax, row);
+
+if options.Handles
+    obj.attachRoiEditor(ax, row);
+end
+
 note_missing_metadata(ax, row);
-place_title(ax, tile_title(row), tileColor);
+place_title(ax, title, tileColor);
 hold(ax, "off");
 
 % After the label exists, because the mark is written into it as well as into
@@ -134,15 +152,19 @@ handle.UserData = string(label);
 
 end
 
-function stamp_tile(ax, row, tileColor)
+function stamp_tile(ax, row, tileColor, options, imageSize)
 %STAMP_TILE Record on the axes which section it shows and in what color.
 % Anything reaching this axes later -- the ROI editor looking for its own tile,
 % an overlay redrawn mid-drag, a context menu item asked to act on the tile
 % under the pointer -- reads what it needs off the axes rather than
-% recomputing the layout that produced it. TILESTEM and TILECOLOR are the
-% readers; this is the one writer.
+% recomputing the layout that produced it. TILESTEM, TILECOLOR, TILEPAGE and
+% TILESTAMP are the readers; this is the one writer, but for SETROITARGET, which
+% moves Handles from one channel to another. ImageSize is empty on a tile with
+% no picture, and Label is the title without the channel.
 
-ax.UserData = struct(Stem = string(row.Stem), TileColor = tileColor);
+ax.UserData = struct(Stem = string(row.Stem), TileColor = tileColor, ...
+    Page = options.Page, Handles = options.Handles, ...
+    ImageSize = imageSize, Label = tile_title(row));
 
 end
 
@@ -184,7 +206,7 @@ end
 
 end
 
-function show_placeholder(obj, ax, row, tileColor, isActive, message)
+function show_placeholder(obj, ax, title, tileColor, isActive, message)
 %SHOW_PLACEHOLDER Explain why a tile is blank instead of leaving it empty.
 % The reason has to stay readable whatever the panel background is, so it takes
 % its color from the background rather than being fixed. The title does not:
@@ -208,7 +230,7 @@ text(ax, 0.5, 0.5, message, ...
     FontSize = 9, ...
     Color = obj.tileAlertColor());
 
-place_title(ax, tile_title(row), tileColor);
+place_title(ax, title, tileColor);
 
 % CLA leaves UserData alone, so the stamp made at the top of DRAWIMAGETILE is
 % still there for MARKTILE to read the tile color back off.

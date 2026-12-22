@@ -51,7 +51,15 @@ end
 % back from the new geometry afterwards.
 delete_editors(obj);
 
-obj.setStatus("Click where the brain surface crosses the line for %s.", obj.RoiEditStem);
+page = HistologyImageBrowser.tilePage(ax);
+where = "";
+
+if ~isnan(page)
+    where = ", on the " + obj.channelLabel(page) + " tile";
+end
+
+obj.setStatus("Click where the brain surface crosses the line for %s%s.", ...
+    obj.RoiEditStem, where);
 
 style = HistologyImageBrowser.roiStateStyle("dirty");
 

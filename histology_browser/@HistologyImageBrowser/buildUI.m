@@ -29,9 +29,10 @@ obj.ContentGrid.RowHeight = {"1x"};
 obj.ContentGrid.Padding = [0 0 0 0];
 obj.ContentGrid.ColumnSpacing = 8;
 
-obj.BrowseGrid = uigridlayout(obj.ContentGrid, [2 1]);
+% The filters, the row of section buttons, and the Sections panel.
+obj.BrowseGrid = uigridlayout(obj.ContentGrid, [3 1]);
 obj.BrowseGrid.Layout.Column = 1;
-obj.BrowseGrid.RowHeight = {"fit", "1x"};
+obj.BrowseGrid.RowHeight = {"fit", "fit", "1x"};
 obj.BrowseGrid.ColumnWidth = {"1x"};
 obj.BrowseGrid.Padding = [0 0 0 0];
 obj.BrowseGrid.RowSpacing = 6;

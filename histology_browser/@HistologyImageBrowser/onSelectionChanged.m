@@ -122,7 +122,7 @@ for iRow = 1:height(rows)
         continue
     end
 
-    thisPages = count_pages(imagePath);
+    thisPages = HistologyImageBrowser.countPages(imagePath);
     nPages = max(nPages, thisPages);
 
     % Named after the first section whose stain says what its channels are.
@@ -147,6 +147,8 @@ end
 if nPages > 1
     items(end + 1) = "Merge (RGB)";
     itemsData{end + 1} = "merge";
+    items(end + 1) = "Side by side";
+    itemsData{end + 1} = "split";
 end
 
 previous = obj.ChannelDropDown.Value;
@@ -159,6 +161,10 @@ if is_selectable(previous, itemsData)
 else
     obj.ChannelDropDown.Value = itemsData{1};
 end
+
+steppable = matlab.lang.OnOffSwitchState(nPages > 1);
+obj.PreviousChannelButton.Enable = steppable;
+obj.NextChannelButton.Enable = steppable;
 
 % The channel list is rebuilt for every selection, so the menu mirroring it has
 % to be rebuilt with it.
@@ -176,25 +182,6 @@ for iItem = 1:numel(itemsData)
         tf = true;
         return
     end
-end
-
-end
-
-function nPages = count_pages(imagePath)
-%COUNT_PAGES Count the pages in an image file, defaulting to one.
-
-nPages = 1;
-
-[~, ~, ext] = fileparts(imagePath);
-
-if ~ismember(lower(string(ext)), [".tif", ".tiff"])
-    return
-end
-
-try
-    nPages = numel(imfinfo(imagePath));
-catch
-    nPages = 1;
 end
 
 end

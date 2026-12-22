@@ -66,6 +66,8 @@ ICONS = {
     # -- moving through the sections -------------------------------------
     "arrow-up": [s("M12 19V5", BLUE), s("M5 12l7-7 7 7", BLUE)],
     "arrow-down": [s("M12 5v14", BLUE), s("M19 12l-7 7-7-7", BLUE)],
+    "arrow-left": [s("M19 12H5", BLUE), s("M12 19l-7-7 7-7", BLUE)],
+    "arrow-right": [s("M5 12h14", BLUE), s("M12 5l7 7-7 7", BLUE)],
     "to-top": [s("M5 4h14"), s("M12 20V9", BLUE), s("M7 13l5-5 5 5", BLUE)],
     "to-bottom": [s("M5 20h14"), s("M12 4v11", BLUE), s("M7 11l5 5 5-5", BLUE)],
     "select-all": [s("M3 7l2 2 4-4", BLUE), s("M3 13l2 2 4-4", BLUE), s("M3 19l2 2 4-4", BLUE),
@@ -96,6 +98,8 @@ ICONS = {
     "microscope": [f("M8 3h5v8H8z", TINT), s("M8 3h5v8H8z"), s("M10.5 11v3"),
                    s("M6 15h9"), s("M13 6.5c4.2 0 6.5 3 6.5 7.2V21"), s("M4 21h17"),
                    s("M7 2h7", BLUE, 2.4)],
+    "side-by-side": [f("M4 5h6v14H4z", TINT), f("M14 5h6v14h-6z", TINT),
+                     s("M4 5h6v14H4z"), s("M14 5h6v14h-6z")],
     "panel-left": [f("M5 4h4v16H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", TINT),
                    s("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"),
                    s("M9 4v16")],

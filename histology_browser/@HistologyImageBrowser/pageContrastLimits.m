@@ -69,7 +69,7 @@ function shared = shared_limits(obj, settings)
 
 settings.Mode = "percentile";
 
-cacheKey = obj.tileRenderKey() + "|" + sprintf("%.10g,", settings.Percentiles) ...
+cacheKey = obj.channelRenderKey() + "|" + sprintf("%.10g,", settings.Percentiles) ...
     + "|" + settings.Rgb;
 
 if ~isempty(obj.SharedContrastLimits) && obj.SharedContrastKey == cacheKey
