@@ -1,4 +1,4 @@
-function v = viewData(obj)
+function v = viewData(obj, options)
     %VIEWDATA The numbers behind the plot, as one struct.
     %   v = B.viewData()
     %
@@ -22,6 +22,15 @@ function v = viewData(obj)
     % against what, V.ROWS numbers the comparisons rather than the
     % rows of A.grid.files behind them, and V.COMPARISON says which
     % operation was taken across which field.
+    %
+    % V.GROUPS is the group means with their error bands and counts, by the
+    % arithmetic the plot draws them with; see GROUPTABLE. VIEWDATA(Groups =
+    % false) leaves it out, which saves the resampling of a bootstrap band.
+
+    arguments
+        obj
+        options.Groups (1,1) logical = true
+    end
 
     [idx, Y, x] = obj.currentView();
 
@@ -38,5 +47,9 @@ function v = viewData(obj)
     v.comparison = obj.View.Comparison;
     v.unit = obj.Unit;
     v.settings = obj.captureSettings();
+
+    if options.Groups
+        v.groups = obj.groupTable(idx, Y, x);
+    end
 
 end

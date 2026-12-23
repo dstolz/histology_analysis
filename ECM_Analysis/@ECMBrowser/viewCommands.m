@@ -85,7 +85,9 @@ function code = viewCommands(obj, options)
         code(end+1) = v + ".MetricDropDown.Value = " + obj.textLiteral(s.Metric) + ";";
     end
 
-    if ismember(s.Show, ["group mean", "metric summary"]) && s.ErrorBand ~= "sem"
+    % Written whatever is shown, for the same reason: the group means can
+    % be saved from any view, and their bands with them.
+    if s.ErrorBand ~= obj.Opening.ErrorBand
         code(end+1) = v + ".ErrorDropDown.Value = " + obj.textLiteral(s.ErrorBand) + ";";
     end
 

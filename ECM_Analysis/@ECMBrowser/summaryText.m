@@ -62,12 +62,7 @@ function text = summaryText(obj)
     end
 
     if ismember(s.Show, ["group mean", "metric summary"])
-        lines(end) = lines(end) + ", error band " + s.ErrorBand;
-
-        if s.ErrorBand == "bootstrap 95%"
-            lines(end) = lines(end) + " (percentile, " + ...
-                obj.BootReps + " resamples of the sections)";
-        end
+        lines(end) = lines(end) + ", " + band_text(obj, s.ErrorBand);
     end
 
     if s.Show == "group mean"
@@ -130,5 +125,40 @@ function text = summaryText(obj)
     lines(end+1) = "  " + obj.ViewStatus;
 
     text = strjoin(lines, newline);
+
+end
+
+function text = band_text(obj, band)
+    %BAND_TEXT The error band the plot was drawn with, and how it was taken.
+    % Read from the last draw rather than from the control alone: a band
+    % that could not be taken from the sections in view is not on the plot,
+    % and a caption is not to describe it.
+
+    if band == "none"
+        text = "no error band";
+        return
+    end
+
+    nBanded = obj.DrawnBands(1);
+    nMeans = obj.DrawnBands(2);
+
+    if nBanded == 0
+        text = "no error band was drawn (" + band + " was asked for)";
+        return
+    end
+
+    text = "error band " + band;
+
+    switch band
+        case "ci95"
+            text = text + " (t interval, n - 1 degrees of freedom)";
+        case "bootstrap 95%"
+            text = text + " (percentile, " + obj.BootReps + " resamples of the " + ...
+                obj.columnNoun(2) + ", seed " + sprintf("%d", obj.BootSeed) + ")";
+    end
+
+    if nBanded < nMeans
+        text = text + ", drawn for " + nBanded + " of " + nMeans + " means";
+    end
 
 end

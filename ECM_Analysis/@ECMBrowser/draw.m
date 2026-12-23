@@ -18,6 +18,7 @@ function draw(obj, parent)
 
     if nothing ~= ""
         obj.GroupCounts = strings(1, 0);
+        obj.DrawnBands = [0 0];
         obj.setStatus(nothing + obj.pickNote() + obj.unitNote() + obj.skippedNote());
 
         middle = uigridlayout(parent, [1 1]);
@@ -123,6 +124,9 @@ function draw(obj, parent)
     % grid below can find them again by the cell they sit in.
     tileAx = gobjects(1, numel(tiles));
 
+    % What goes into each tile, one entry per sub-group of sections.
+    cells = obj.drawnGroups(tiles, tileOf, split);
+
     for iTile = 1:numel(tiles)
         if onGrid
             ax = nexttile(t, tiles(iTile).Index);
@@ -141,31 +145,12 @@ function draw(obj, parent)
 
         inTile = find(tileOf == tiles(iTile).Index);
 
-        for iGroup = 1:numel(groups)
-            inGroup = inTile(split.GroupOf(inTile) == groups(iGroup));
+        for iCell = find([cells.Tile] == iTile)
+            series = obj.seriesOf(split, cells(iCell).Group, cells(iCell).Sub, ...
+                cells(iCell).Position, cells(iCell).NPositions);
+            artists = obj.drawGroup(ax, x, Y, idx, cells(iCell).Cols, series);
 
-            if isempty(inGroup)
-                continue
-            end
-
-            % One pass per sub-group the group holds anywhere in the
-            % layout, in the order the legend lists them, so that a
-            % sub-group missing from this tile leaves its place empty
-            % rather than shifting its neighbors into it.
-            subs = split.SubsOf{iGroup};
-
-            for iSub = 1:numel(subs)
-                cols = inGroup(split.SubOf(inGroup) == subs(iSub));
-
-                if isempty(cols)
-                    continue
-                end
-
-                series = obj.seriesOf(split, iGroup, subs(iSub), iSub, numel(subs));
-                artists = obj.drawGroup(ax, x, Y, idx, cols, series);
-
-                set(artists, 'ContextMenu', groupMenus(char(groups(iGroup))))
-            end
+            set(artists, 'ContextMenu', groupMenus(char(groups(cells(iCell).Group))))
         end
 
         % Two or more fields name themselves on the edges of the
@@ -244,6 +229,8 @@ function draw(obj, parent)
         obj.GroupCounts(iGroup) = groups(iGroup) + " " + ...
             obj.countText(split, drawn & split.GroupOf == groups(iGroup));
     end
+
+    obj.DrawnBands = [obj.Shortfall.Banded, obj.Shortfall.Means];
 
     % With no legend to carry it, the number of sections behind the means
     % goes here.

@@ -1,13 +1,13 @@
 function T = viewTable(obj, layout)
     %VIEWTABLE The current view as one table, in the layout asked for.
-    % The three tables SAVEDATA writes, built here rather than there so
+    % The four tables SAVEDATA writes, built here rather than there so
     % that the clipboard and the file are handed the same one.
     %
     % The one row per section carries the summary metric in force
     % alongside the peak, so the numbers a statistics package is handed
     % are the ones the plot beside it was made of.
 
-    v = obj.viewData();
+    v = obj.viewData(Groups = layout == "groups");
 
     if v.unit == "" || ismissing(v.unit)
         depthName = "Depth";
@@ -85,6 +85,11 @@ function T = viewTable(obj, layout)
                 ["Section", string(T.Properties.VariableNames)], 1);
             T = addvars(T, v.sectionNames(:), Before = 1, ...
                 NewVariableNames = named(1));
+
+        case "groups"
+            T = v.groups;
+            isDepth = string(T.Properties.VariableNames) == "Depth";
+            T.Properties.VariableNames(isDepth) = {char(depthName)};
     end
 
 end

@@ -225,8 +225,8 @@ classdef ECMBrowser < handle
 %
 % A toolbar sits over the plot, holding the things reached for over and over
 % while a figure is being settled on: copy the plot as an image or as vector
-% graphics, save it, copy the numbers under it or the account of the view,
-% send them to the workspace, pop the plot out into a figure of its own, and
+% graphics, save it, export it together with everything behind it, copy the
+% numbers under it or the account of the view, send them to the workspace, pop the plot out into a figure of its own, and
 % Reset, which puts the depth window, the scale, the comparison, and the
 % filter back. All but
 % the last are on the Plot and Data menus as well, spelled out at more length
@@ -244,9 +244,10 @@ classdef ECMBrowser < handle
 % under the plot the same way: to the base workspace, to the clipboard, or
 % to a CSV -- one column per section for a plotting program, one row per
 % sample carrying every field the sections can be split by for a statistics
-% package, or one row per section for the peaks and the summary metric in
-% force. Under a comparison a column
-% is a comparison rather than a section, and the last of the three says what
+% package, one row per section for the peaks and the summary metric in
+% force, or the group means with their error bands and counts, which are the
+% numbers the plot draws. Under a comparison a column
+% is a comparison rather than a section, and the section table says what
 % was measured against what, how many sections went into each side of it,
 % and where it departs furthest from no difference. Image resolution and
 % Background set what the bitmap formats are written at and whether the
@@ -257,7 +258,9 @@ classdef ECMBrowser < handle
 % rebuild it -- setComparison, setTiling, and the rest, one line each --
 % which is what belongs in the script that makes the figure for the paper,
 % and is the only way a color picked from a right-click menu leaves the
-% browser at all.
+% browser at all. Export bundle writes all of these at once from one view
+% and under one name: the plot as PDF and PNG, the samples, the sections, and
+% the group means as CSV, the summary, and the commands.
 %
 % See also ECM_PREPARE_ANALYSIS_DATA, LAUNCH_ECM_BROWSER, HISTOLOGYIMAGEBROWSER.
 
@@ -363,6 +366,10 @@ classdef ECMBrowser < handle
         % number of sections behind each of its means, or drawn for it.
         GroupCounts string = strings(1, 0)
 
+        % How many of the means the last draw put on the plot have an error
+        % band, and how many means there are.
+        DrawnBands (1,2) double = [0 0]
+
         % Which section each row of A.grid.files was measured in, and the
         % field telling apart the ROIs of one section, "" where every
         % section has one. A section measured in two ROIs is two rows.
@@ -387,7 +394,9 @@ classdef ECMBrowser < handle
         % What the draw under way could not show in full: the means with a
         % single section behind them and so no error band, why a bootstrap
         % failed, and the sections whose metric was taken over part of the
-        % window. Counted by DRAWGROUP and told by the status line.
+        % window -- and, for the written summary, how many means there are and
+        % how many of them have a band. Counted by DRAWGROUP and told by the
+        % status line.
         Shortfall struct = struct()
 
         % The color and line style chosen for each group, keyed by field and
@@ -562,7 +571,8 @@ classdef ECMBrowser < handle
         MinCoverage = 0.95
 
         % SHORTFALL with nothing in it.
-        NoShortfall = struct("LoneMeans", 0, "BootError", "", "ShortSections", 0)
+        NoShortfall = struct("LoneMeans", 0, "BootError", "", "ShortSections", 0, ...
+            "Means", 0, "Banded", 0)
 
         % Where the key goes, from the legend in every axes to no legend at
         % all. The two in between are one legend for the whole layout, placed
@@ -795,13 +805,17 @@ classdef ECMBrowser < handle
         file = savePlot(obj, filename)
 
         % The numbers behind the plot, as one struct.
-        v = viewData(obj)
+        v = viewData(obj, options)
 
         % This view, as the commands that would put a browser back in it.
         code = viewCommands(obj, options)
 
         % Write the numbers behind the plot to a delimited file.
         file = saveData(obj, filename, options)
+
+        % Write the plot, its numbers, its summary, and its commands, from
+        % one view and under one name.
+        [written, failed] = exportBundle(obj, baseFile)
 
         % Put a written account of the view on the clipboard. Public
         % because NEXTCOMMANDS offers it beside SAVEDATA and VIEWDATA as
@@ -1742,6 +1756,15 @@ classdef ECMBrowser < handle
         % Draw one sub-group's sections into one tile.
         h = drawGroup(obj, ax, x, Y, idx, cols, series)
 
+        % Every sub-group with sections in one of the tiles.
+        cells = drawnGroups(obj, tiles, tileOf, split)
+
+        % The mean, error band, and count of one drawn group.
+        s = groupSummary(obj, x, M)
+
+        % The group means of the view, as a table.
+        T = groupTable(obj, idx, Y, x)
+
         % The key to one tile or to the whole layout, drawn from stand-ins.
         lgd = legendFor(obj, ax, split, inScope, placement)
 
@@ -1856,27 +1879,6 @@ classdef ECMBrowser < handle
 
         end
 
-        function [m, lo, hi] = metricBand(obj, v)
-            %METRICBAND One group's summary values, as a mean and an interval.
-            % Taken through BANDOF, which is what the band around a group
-            % mean is taken through. A row of one value per section is the
-            % same shape as one depth of the profile grid, so the Error band
-            % control means at a point exactly what it means along a curve,
-            % and a bar and a band read off the same arithmetic.
-
-            M = reshape(v, 1, []);
-            n = sum(isfinite(M), 2);
-            m = mean(M, 2, "omitnan");
-
-            if n < 2
-                [lo, hi] = deal(NaN);
-                return
-            end
-
-            [lo, hi] = obj.bandOf(M, n, m);
-
-        end
-
         function [lo, hi] = bandOf(obj, M, n, m)
             %BANDOF The edges of one group's error band at each depth.
             % Returned as two edges rather than one half-width because a
@@ -1905,13 +1907,19 @@ classdef ECMBrowser < handle
 
         end
 
-        function countLone(obj, n)
-            %COUNTLONE Count a mean that has one section and so no error band.
-            % N is the most sections behind it at any one point.
+        function countBand(obj, s)
+            %COUNTBAND Count one mean as drawn, and whether it has an error band.
+            % S is its GROUPSUMMARY. A mean with one section behind it at the
+            % most cannot have a band, which is said on the status line.
+
+            n = max([s.N; 0]);
 
             if n == 1 && string(obj.ErrorDropDown.Value) ~= "none"
                 obj.Shortfall.LoneMeans = obj.Shortfall.LoneMeans + 1;
             end
+
+            obj.Shortfall.Means = obj.Shortfall.Means + (n >= 1);
+            obj.Shortfall.Banded = obj.Shortfall.Banded + any(isfinite(s.Lo));
 
         end
 
@@ -3388,6 +3396,8 @@ classdef ECMBrowser < handle
 
             uimenu(m, Text = "Save plot as...", ...
                 MenuSelectedFcn = @(~,~) obj.savePlot());
+            uimenu(m, Text = "Export plot, data, summary, and code together...", ...
+                MenuSelectedFcn = @(~,~) obj.onExportBundle());
             uimenu(m, Text = "Pop out to a figure window", Separator = "on", ...
                 MenuSelectedFcn = @(~,~) obj.popOut());
 
@@ -3418,6 +3428,8 @@ classdef ECMBrowser < handle
                 MenuSelectedFcn = @(~,~) obj.saveData(Layout = "long"));
             uimenu(saveAs, Text = "The section table...", ...
                 MenuSelectedFcn = @(~,~) obj.saveData(Layout = "sections"));
+            uimenu(saveAs, Text = "Group means, error bands, and counts...", ...
+                MenuSelectedFcn = @(~,~) obj.saveData(Layout = "groups"));
 
         end
 
@@ -3596,6 +3608,10 @@ classdef ECMBrowser < handle
                     why = why + " The filter is " + obj.filterText() + ".";
                 end
 
+                % The sections may be missing for another reason: left out
+                % by the normalization, or compared to no defined value.
+                why = why + obj.normNote() + obj.compareNote();
+
             elseif needsDepth
                 lo = obj.DepthMinField.Value;
                 hi = obj.DepthMaxField.Value;
@@ -3768,6 +3784,49 @@ classdef ECMBrowser < handle
 
         end
 
+        function onExportBundle(obj)
+            %ONEXPORTBUNDLE Ask for the bundle's name, and write it.
+            % The dialog asks before it replaces the one file it is shown, so
+            % the others standing under the same name are asked about here.
+
+            if ~obj.canExport(NeedsDepth = true)
+                return
+            end
+
+            % Letters, digits, and underscores alone, and not many of them,
+            % because MATLAB runs no script of another name.
+            name = regexprep(obj.defaultFileName(), "[^A-Za-z0-9]+", "_");
+            name = regexprep(extractBefore(name + "_", min(strlength(name), 50) + 1), "_+$", "");
+
+            asked = obj.askForFile({'*.pdf', 'Name of the bundle (*.pdf)'}, ...
+                "Export bundle", name);
+
+            if asked == ""
+                return
+            end
+
+            files = bundle_files(asked);
+            standing = files(isfile(files) & files ~= asked);
+
+            if ~isempty(standing)
+                answer = uiconfirm(obj.Fig, "These files are there already:" + newline + ...
+                    strjoin(standing, newline), "Export bundle", ...
+                    Options = ["Replace", "Cancel"], ...
+                    DefaultOption = "Cancel", CancelOption = "Cancel");
+
+                if string(answer) ~= "Replace"
+                    return
+                end
+            end
+
+            [~, failed] = obj.exportBundle(asked);
+
+            if ~isempty(failed)
+                uialert(obj.Fig, strjoin(failed, newline), "Not every file was written");
+            end
+
+        end
+
         function onSendToWorkspace(obj)
             %ONSENDTOWORKSPACE Put the numbers behind the plot in the base workspace.
             % Under a name nothing there already holds: an export that quietly
@@ -3922,6 +3981,10 @@ classdef ECMBrowser < handle
                     "PNG, TIFF, JPEG, PDF, EPS, SVG, or .fig"; ...
                 v + ".saveData(""profiles.csv"", Layout = ""long"")", ...
                     "one row per sample, every field beside it"; ...
+                v + ".saveData(""means.csv"", Layout = ""groups"")", ...
+                    "the group means, their error bands, and n"; ...
+                v + ".exportBundle(""figure"")", ...
+                    "the plot, all of its data, and its summary, under one name"; ...
                 "d = " + v + ".viewData()", "the numbers behind the plot"; ...
                 v + ".copySummary()", "the account of this view a caption needs"];
 
@@ -3957,7 +4020,7 @@ classdef ECMBrowser < handle
         function text = numberLiteral(~, values)
             %NUMBERLITERAL One number, or several, at a length that reads back.
 
-            parts = arrayfun(@(x) string(sprintf("%g", x)), double(values(:)'));
+            parts = arrayfun(@shortest_text, double(values(:)'));
 
             if isscalar(parts)
                 text = parts;
@@ -3985,5 +4048,18 @@ classdef ECMBrowser < handle
         end
 
     end
+
+end
+
+function text = shortest_text(x)
+%SHORTEST_TEXT A number in the fewest of three lengths that reads back as itself.
+
+for digits = [6 15 17]
+    text = string(sprintf("%.*g", digits, x));
+
+    if isequaln(str2double(text), x)
+        return
+    end
+end
 
 end
