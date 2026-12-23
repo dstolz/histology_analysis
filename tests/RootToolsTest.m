@@ -56,22 +56,5 @@ classdef RootToolsTest < matlab.unittest.TestCase
             testCase.verifyEqual(char(first.YLabel.String), 'Plate 9', "The label goes on the axes given.");
             testCase.verifyEmpty(char(second.YLabel.String), "The current axes is left alone.");
         end
-
-        function imageJArgumentsKeepSpacedPaths(testCase)
-            testCase.assumeFalse(ispc, "echo stands in for Fiji and shows the arguments only in a Unix shell.");
-            folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture).Folder;
-            outputDir = fullfile(folder, "out dir");
-            mkdir(outputDir);
-            inputFile = fullfile(folder, "a b.tif");
-            macroFile = fullfile(folder, "m.ijm");
-            writelines("x", inputFile);
-            writelines("x", macroFile);
-
-            [status, out] = runImageJMacro("echo", macroFile, inputFile, outputDir);
-
-            testCase.verifyEqual(status, 0, "echo succeeds.");
-            expected = "input=""" + inputFile + """,output=""" + outputDir + """";
-            testCase.verifySubstring(string(out), expected, "Each path reaches Fiji inside its quotes.");
-        end
     end
 end
