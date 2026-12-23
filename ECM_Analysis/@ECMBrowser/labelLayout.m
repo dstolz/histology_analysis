@@ -81,10 +81,11 @@ function labelLayout(obj, t, groupField, tileFields, nTiles, edgeLabels, note)
         xlabel(t, colsBy, Interpreter = "none")
         ylabel(t, rowsBy, Interpreter = "none")
     else
-        xlabel(t, depthLabel)
-        % Read as plain text rather than as TeX: the formula is made of
-        % values off the sheet, and an underscore in one of them would
-        % otherwise take the rest of the name down into a subscript.
+        % Read as plain text rather than as TeX: a metric summary names a
+        % field here and the formula is made of values off the sheet, and
+        % an underscore in one of them would otherwise take the rest of
+        % the name down into a subscript.
+        xlabel(t, depthLabel, Interpreter = "none")
         ylabel(t, with_formula(valueLabel, formula), Interpreter = "none")
     end
 

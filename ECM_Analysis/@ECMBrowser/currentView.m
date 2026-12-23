@@ -1,5 +1,12 @@
-function [idx, Y, x] = currentView(obj)
+function [idx, Y, x] = currentView(obj, show)
     %CURRENTVIEW The sections and depths the controls have selected.
+    % SHOW is the Show mode the view is wanted for, and defaults to the one
+    % the control is on. Only a comparison depends on it: a peak summary
+    % draws no line, so its comparisons are not matched on Line style by.
+
+    if nargin < 2
+        show = string(obj.ShowDropDown.Value);
+    end
 
     % What DRAWGROUP could not draw in full is counted afresh each time.
     obj.Shortfall = obj.NoShortfall;
@@ -33,7 +40,7 @@ function [idx, Y, x] = currentView(obj)
     % once a comparison has been asked for. Either way IDX indexes the
     % roster the draw is about to split, tile, and export, and the
     % columns of Y are in the order it lists them.
-    [idx, Y] = obj.rosterOf(x, Y, idx);
+    [idx, Y] = obj.rosterOf(x, Y, idx, show);
 
     inDepth = x >= obj.DepthMinField.Value & x <= obj.DepthMaxField.Value;
     x = x(inDepth);

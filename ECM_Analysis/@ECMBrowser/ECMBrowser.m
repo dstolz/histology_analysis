@@ -79,9 +79,9 @@ classdef ECMBrowser < handle
 %               sides are averaged first and the comparison taken between the
 %               averages, so one section against one and three against two
 %               are handled the same way. A section with no value in one of
-%               these fields matches nothing. A match missing the reference value
-%               yields nothing and its sections are counted in the status
-%               line. Comparisons are taken after the normalization, so a
+%               these fields, or in a Tile by field, matches nothing. A
+%               match missing the reference value yields nothing and its
+%               sections are counted in the status line. Comparisons are taken after the normalization, so a
 %               scope that rescales the two sides separately -- per group,
 %               with Color by set to the compared field -- would take out the
 %               difference before it is measured.
@@ -134,7 +134,8 @@ classdef ECMBrowser < handle
 %               groups, each in the marker it stands for.
 %   Line style by
 %               The same for the line style of a curve: solid, dashed, dotted,
-%               and dash-dot in turn, repeating past the fourth value. It
+%               and dash-dot in turn. Two values share one only where more
+%               than four are in view, and the status line then says so. It
 %               reaches the profiles and the group means, which are the modes
 %               that draw curves; the two summaries draw points and leave it
 %               grayed out. A comparison is matched on both of these fields as
@@ -689,8 +690,8 @@ classdef ECMBrowser < handle
             '*.jpg', 'JPEG image (*.jpg)'; ...
             '*.fig', 'MATLAB figure (*.fig)'}
 
-        % And where the numbers behind it can go. WRITETABLE reads the
-        % delimiter off the extension, so neither needs an argument of its own.
+        % And where the numbers behind it can go. SAVEDATA picks the
+        % delimiter by the extension.
         DataFormats = { ...
             '*.csv', 'Comma separated values (*.csv)'; ...
             '*.txt', 'Tab separated text (*.txt)'}
@@ -742,11 +743,15 @@ classdef ECMBrowser < handle
             %   B.resetView()
             %
             % Every control, the filter, the comparison, and the colors, line
-            % styles, and markers chosen by hand. It is the first of the
+            % styles, and markers chosen by hand. A figure already popped out
+            % is left as it is. It is the first of the
             % commands VIEWCOMMANDS writes, so that they give the same view
             % whatever the browser was showing before.
 
-            obj.resetGroupStyles();
+            % A figure already popped out is finished, and keeps what it
+            % was drawn in.
+            obj.keepPopOutStyles();
+            obj.Styles = containers.Map('KeyType', 'char', 'ValueType', 'any');
             obj.applySettings(obj.Opening);
 
         end
@@ -790,7 +795,12 @@ classdef ECMBrowser < handle
 
             f = figure(Name = "ECM Browser", NumberTitle = "off", Color = "w");
             obj.PopOuts = [obj.PopOuts(isvalid(obj.PopOuts)), f];
+
+            release = obj.holdRedraws();
             obj.draw(f);
+            held = ~isempty(release);
+            clear release
+            obj.redrawIfAsked(held);
 
             if nargout == 0
                 clear f
@@ -1230,7 +1240,14 @@ classdef ECMBrowser < handle
                     obj.FilterValuesListBox.Value = cellstr(levels);
                     obj.FilterSenseDropDown.Value = obj.FilterSenses(1);
                 else
-                    obj.FilterValuesListBox.Value = cellstr(obj.Filters(at).Values);
+                    picked = cellstr(obj.Filters(at).Values);
+
+                    % A condition can stand with no value picked.
+                    if isempty(picked)
+                        picked = {};
+                    end
+
+                    obj.FilterValuesListBox.Value = picked;
                     obj.FilterSenseDropDown.Value = obj.senseName(obj.Filters(at).Keep);
                 end
             end
@@ -1923,17 +1940,12 @@ classdef ECMBrowser < handle
 
         end
 
-        function countShort(obj, coverage, rows)
+        function countShort(obj, s)
             %COUNTSHORT Count the sections measured over only part of the window.
-            % A section the normalization left out covers nothing, and is
-            % counted by NORMNOTE already.
+            % S is their GROUPSUMMARY. A section with no value of the metric
+            % is counted by NORMNOTE or METRICNOTE already.
 
-            short = coverage < obj.MinCoverage;
-
-            if ~obj.comparing()
-                short = short & reshape(isfinite(obj.Norm.scale(rows)), [], 1);
-            end
-
+            short = s.Coverage < obj.MinCoverage & isfinite(s.Values);
             obj.Shortfall.ShortSections = obj.Shortfall.ShortSections + nnz(short);
 
         end
@@ -1942,7 +1954,7 @@ classdef ECMBrowser < handle
         [lo, hi] = bootBand(obj, M)
 
         % The sections and depths the controls have selected.
-        [idx, Y, x] = currentView(obj)
+        [idx, Y, x] = currentView(obj, show)
 
         function tf = comparing(obj)
             %COMPARING Whether the controls describe a comparison to take.
@@ -1966,7 +1978,7 @@ classdef ECMBrowser < handle
 
         end
 
-        function fields = matchFields(obj)
+        function fields = matchFields(obj, show)
             %MATCHFIELDS Every field a comparison has to agree on.
             % Pair within says what the reader asked to match on. What is
             % drawn asks for more: a comparison taken across two atlas plates
@@ -1980,10 +1992,15 @@ classdef ECMBrowser < handle
             %
             % The compared field is left out however it was arrived at, for
             % the reason PAIRFIELDS drops it: matching on it would put the
-            % two sides of every comparison in different matches.
+            % two sides of every comparison in different matches. SHOW is as
+            % for AESTHETICFIELDS.
+
+            if nargin < 2
+                show = string(obj.ShowDropDown.Value);
+            end
 
             fields = [obj.pairFields(), obj.tileFields(), ...
-                string(obj.GroupDropDown.Value), obj.aestheticFields()];
+                string(obj.GroupDropDown.Value), obj.aestheticFields(show)];
 
             fields = fields(fields ~= obj.NoField);
             fields = fields(fields ~= string(obj.CompareFieldDropDown.Value));
@@ -1992,10 +2009,10 @@ classdef ECMBrowser < handle
         end
 
         % The columns to draw, and what each of them holds.
-        [idx, Y] = rosterOf(obj, depth, Y, rows)
+        [idx, Y] = rosterOf(obj, depth, Y, rows, show)
 
         % Measure one value of a field against another, in matches.
-        [idx, D] = compareWithin(obj, depth, Y, rows)
+        [idx, D] = compareWithin(obj, depth, Y, rows, show)
 
         % What is measured against what inside one match.
         pairs = pairsInMatch(obj, rows, level, inMatch, levels, reference)
@@ -2148,20 +2165,65 @@ classdef ECMBrowser < handle
 
         end
 
-        function fields = aestheticFields(obj)
+        function fields = aestheticFields(obj, show)
             %AESTHETICFIELDS The fields the markers and line styles are drawn by.
             % Two fields, marker first: either is (none) when its control
             % is, and the line style field is (none) as well in the two
             % modes that draw points rather than curves. There is no line
             % for it to reach there, and a split it cannot show would only
-            % pull the means apart for nothing.
+            % pull the means apart for nothing. SHOW is the mode asked about,
+            % and defaults to the one the Show control is on.
+
+            if nargin < 2
+                show = string(obj.ShowDropDown.Value);
+            end
 
             fields = [string(obj.MarkerDropDown.Value), ...
                 string(obj.LineStyleDropDown.Value)];
 
-            if ismember(string(obj.ShowDropDown.Value), ["peak summary", "metric summary"])
+            if ismember(show, ["peak summary", "metric summary"])
                 fields(2) = obj.NoField;
             end
+
+        end
+
+        function show = meansShow(obj)
+            %MEANSSHOW The Show mode whose means the "groups" table holds.
+            % The one on screen where it draws means, and "group mean" where
+            % the plot is of the sections or their peaks.
+
+            show = string(obj.ShowDropDown.Value);
+
+            if show ~= "metric summary"
+                show = "group mean";
+            end
+
+        end
+
+        function note = meansNote(obj, T)
+            %MEANSNOTE Say which means the "groups" table T holds, where the plot has none.
+
+            note = "";
+            show = string(obj.ShowDropDown.Value);
+
+            if ~ismember(show, ["sections", "peak summary"])
+                return
+            end
+
+            note = " | the plot shows " + show;
+
+            if height(T) > 0
+                note = note + ": the means saved are those Show = group mean draws";
+            else
+                note = note + ": there are no means saved, because Show = group mean draws none";
+            end
+
+        end
+
+        function restoreView(obj, shown)
+            %RESTOREVIEW Put back the view, the transform, and the shortfall in SHOWN.
+
+            [obj.View, obj.Norm, obj.Shortfall] = shown{:};
 
         end
 
@@ -2320,10 +2382,13 @@ classdef ECMBrowser < handle
         function text = bandText(obj)
             %BANDTEXT What the band or bar on the plot spans, "" where there is none.
 
+            % Read once the tiles are drawn: a band that no mean has enough
+            % sections for is not on the plot, and is not named.
+
             text = "";
             show = string(obj.ShowDropDown.Value);
 
-            if ~ismember(show, ["group mean", "metric summary"])
+            if ~ismember(show, ["group mean", "metric summary"]) || obj.Shortfall.Banded == 0
                 return
             end
 
@@ -2557,15 +2622,38 @@ classdef ECMBrowser < handle
 
         end
 
-        function note = metricNote(obj, has)
+        function note = metricNote(obj, has, idx)
             %METRICNOTE Say how many columns have no value of the summary metric.
+            % HAS says which of the columns IDX draw something. A section the
+            % normalization left out is counted by NORMNOTE instead.
 
             note = "";
+
+            if ~obj.comparing()
+                has = has | ~reshape(isfinite(obj.Norm.scale(idx)), [], 1);
+            end
 
             if string(obj.ShowDropDown.Value) == "metric summary" && ~all(has)
                 noun = obj.columnNoun(1);
                 note = sprintf(" | %d %s(s) have no %s and are not drawn", ...
                     nnz(~has), noun, string(obj.MetricDropDown.Value));
+            end
+
+        end
+
+        function note = styleNote(obj, split)
+            %STYLENOTE Say where values in view share a marker or a line style.
+
+            note = "";
+
+            if split.MarkerField ~= obj.NoField && numel(split.Markers) > numel(obj.MarkerValues)
+                note = note + sprintf(" | %d values of %s share %d markers", ...
+                    numel(split.Markers), split.MarkerField, numel(obj.MarkerValues));
+            end
+
+            if split.LineField ~= obj.NoField && numel(split.Lines) > numel(obj.LineStyleValues)
+                note = note + sprintf(" | %d values of %s share %d line styles", ...
+                    numel(split.Lines), split.LineField, numel(obj.LineStyleValues));
             end
 
         end
@@ -2595,12 +2683,19 @@ classdef ECMBrowser < handle
 
         function units = depthUnits(obj)
             %DEPTHUNITS Every distance unit the sections were measured in.
+            % A blank beside a real unit is one more, as it is in
+            % ECM_PREPARE_ANALYSIS_DATA. Blanks alone are no unit at all.
 
             units = strings(0, 1);
 
             if ismember("PixelUnit", string(obj.Files.Properties.VariableNames))
                 units = unique(obj.fileText("PixelUnit"));
-                units = units(units ~= "");
+
+                if isequal(units, "")
+                    units = strings(0, 1);
+                end
+
+                units(units == "") = "(no unit)";
             end
 
         end
@@ -2611,8 +2706,16 @@ classdef ECMBrowser < handle
             note = "";
 
             if obj.Unit == obj.MixedUnits
-                note = " | sections are in different depth units (" + ...
-                    strjoin(obj.depthUnits(), ", ") + "), so their depths do not line up";
+                units = obj.depthUnits();
+                named = "";
+
+                % The table need not hold the units the analysis found.
+                if numel(units) > 1
+                    named = " (" + strjoin(units, ", ") + ")";
+                end
+
+                note = " | sections are in different depth units" + named + ...
+                    ", so their depths do not line up";
             end
 
         end
@@ -2821,9 +2924,11 @@ classdef ECMBrowser < handle
             %STYLERUN What each value of a Marker by or Line style by field is drawn as.
             % The markers or line styles on offer, handed out by each value's
             % place in the field's full list and wrapping round past the
-            % last, then remembered as the values'
-            % defaults. With no field there is one value, drawn in the first
-            % of them -- a circle, or a solid line -- which is what every
+            % last, so that a filter does not restyle a value. Where that
+            % gives two values in view the same one and there are enough to
+            % go round, they are handed out by order in view instead. They
+            % are then remembered as the values' defaults. With no field
+            % there is one value, drawn in the first of them -- a circle, or a solid line -- which is what every
             % section took before there was a field to draw by.
 
             if part == "Marker"
@@ -2832,7 +2937,13 @@ classdef ECMBrowser < handle
                 offered = obj.LineStyleValues;
             end
 
-            run = offered(mod(obj.levelPosition(field, levels) - 1, numel(offered)) + 1);
+            place = mod(obj.levelPosition(field, levels) - 1, numel(offered)) + 1;
+
+            if numel(unique(place)) < numel(place) && numel(place) <= numel(offered)
+                place = 1:numel(place);
+            end
+
+            run = offered(place);
             run = reshape(run, size(levels));
 
             if field ~= obj.NoField
@@ -3057,6 +3168,29 @@ classdef ECMBrowser < handle
 
                 for k = 1:numel(artists)
                     obj.repaint(artists(k));
+                end
+            end
+
+        end
+
+        function keepPopOutStyles(obj)
+            %KEEPPOPOUTSTYLES Make what the popped-out figures are drawn in their own.
+            % The styles chosen by hand are written onto the artists as the
+            % ones they were drawn with, so that forgetting the choices
+            % changes nothing on these figures, now or at a later repaint.
+
+            obj.PopOuts = obj.PopOuts(isvalid(obj.PopOuts));
+
+            for iFig = 1:numel(obj.PopOuts)
+                artists = findall(obj.PopOuts(iFig), 'Tag', char(obj.StyleTag));
+
+                for k = 1:numel(artists)
+                    mark = artists(k).UserData;
+                    sty = obj.styleFor(mark);
+                    mark.Color = sty.Color;
+                    mark.LineStyle = sty.LineStyle;
+                    mark.Marker = sty.Marker;
+                    artists(k).UserData = mark;
                 end
             end
 
@@ -3495,7 +3629,11 @@ classdef ECMBrowser < handle
             % for. The figure is built at the size the plot is on screen and
             % then handed the limits its axes were left at, so a zoom is
             % exported instead of being thrown away by the redraw. Whoever
-            % asks for one deletes it.
+            % asks for one deletes it. A redraw asked for meanwhile is made
+            % once the figure is finished, so settings that go with the
+            % figure are read before it is asked for.
+
+            release = obj.holdRedraws();
 
             f = figure(Visible = "off", Name = "ECM Browser export", ...
                 NumberTitle = "off", Color = "w", PaperPositionMode = "auto");
@@ -3509,6 +3647,36 @@ classdef ECMBrowser < handle
             obj.draw(f);
             obj.matchLimits(f);
             obj.stripStyleMenus(f);
+
+            held = ~isempty(release);
+            clear release
+            obj.redrawIfAsked(held);
+
+        end
+
+        function release = holdRedraws(obj)
+            %HOLDREDRAWS Put off the redraws asked for until RELEASE is cleared.
+            % Drawing a figure lets waiting callbacks run, and a redraw made
+            % by one of them would replace the view the figure is being drawn
+            % from. RELEASE is empty where redraws are already being put off,
+            % and whoever did that lets them go.
+
+            release = [];
+
+            if ~obj.IsRefreshing
+                obj.IsRefreshing = true;
+                release = onCleanup(@() obj.setNotRefreshing());
+            end
+
+        end
+
+        function redrawIfAsked(obj, held)
+            %REDRAWIFASKED Make the redraw that was put off, if there was one.
+            % HELD says that it was this caller who put redraws off.
+
+            if held && obj.RefreshPending
+                obj.refresh();
+            end
 
         end
 
@@ -3548,19 +3716,21 @@ classdef ECMBrowser < handle
 
         end
 
-        function ok = canExport(obj, options)
+        function [ok, why] = canExport(obj, options)
             %CANEXPORT Refuse to export a plot with nothing in it.
             % NEEDSDEPTH says that what is exported is made of depth samples,
-            % which everything is but the peak summary.
+            % which everything is but the peak summary, and SHOW the mode the
+            % view is wanted for (CURRENTVIEW). WHY says what is missing.
 
             arguments
                 obj
                 options.NeedsDepth (1,1) logical = ...
                     string(obj.ShowDropDown.Value) ~= "peak summary"
+                options.Show (1,1) string = string(obj.ShowDropDown.Value)
             end
 
-            [idx, ~, x] = obj.currentView();
-            why = obj.emptyReason(idx, x, options.NeedsDepth);
+            [idx, ~, x] = obj.currentView(options.Show);
+            why = obj.emptyReason(idx, x, options.NeedsDepth, options.Show);
             ok = why == "";
 
             if ~ok
@@ -3569,8 +3739,13 @@ classdef ECMBrowser < handle
 
         end
 
-        function why = emptyReason(obj, idx, x, needsDepth)
+        function why = emptyReason(obj, idx, x, needsDepth, show)
             %EMPTYREASON Why there is nothing to draw, "" where there is something.
+            % SHOW is the mode the view was taken for, as for CURRENTVIEW.
+
+            if nargin < 5
+                show = string(obj.ShowDropDown.Value);
+            end
 
             why = "";
 
@@ -3597,7 +3772,7 @@ classdef ECMBrowser < handle
                 % because the match is not only what Pair within names: a
                 % field the plot is tiled by or colored by joins it, so the
                 % control to loosen may be one the reader was not looking at.
-                matched = obj.matchFields();
+                matched = obj.matchFields(show);
 
                 if ~isempty(matched)
                     why = why + " Sections are matched on " + ...

@@ -120,8 +120,15 @@ function code = viewCommands(obj, options)
     % how they accumulate: the first narrows a field and every one after it
     % adds a condition beside the ones before.
     for k = 1:numel(s.Filters)
-        line = v + ".setFilter(" + obj.textLiteral(s.Filters(k).Field) + ", " + ...
-            obj.textLiteral(s.Filters(k).Values);
+        line = v + ".setFilter(" + obj.textLiteral(s.Filters(k).Field) + ", ";
+
+        % A condition with no value picked is asked for by name: a field
+        % given with no values is left unconstrained.
+        if isempty(s.Filters(k).Values)
+            line = line + "none = true";
+        else
+            line = line + obj.textLiteral(s.Filters(k).Values);
+        end
 
         if ~s.Filters(k).Keep
             line = line + ", keep = false";

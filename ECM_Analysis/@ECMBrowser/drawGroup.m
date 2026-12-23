@@ -41,7 +41,7 @@ function h = drawGroup(obj, ax, x, Y, idx, cols, series)
         case "metric summary"
             s = obj.groupSummary(x, Y(:, cols));
             v = s.Values;
-            obj.countShort(s.Coverage, idx(cols));
+            obj.countShort(s);
             obj.countBand(s);
 
             % One point per section at the sub-group's own place on the

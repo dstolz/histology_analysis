@@ -38,13 +38,23 @@ function indexFields(obj)
         end
     end
 
-    % One unit for the depth axis only where every section agrees on it.
-    units = obj.depthUnits();
+    % The unit of the depth axis is the one the analysis was prepared with.
+    % An analysis from before it was kept has one only where every section
+    % agrees on it.
+    if isfield(obj.Data, "unit")
+        unit = strip(string(obj.Data.unit));
 
-    if isscalar(units)
-        obj.Unit = units;
-    elseif numel(units) > 1
-        obj.Unit = obj.MixedUnits;
+        if isscalar(unit) && ~ismissing(unit)
+            obj.Unit = unit;
+        end
+    else
+        units = obj.depthUnits();
+
+        if isscalar(units)
+            obj.Unit = units;
+        elseif numel(units) > 1
+            obj.Unit = obj.MixedUnits;
+        end
     end
 
     % Offered alphabetically rather than in the table's own column

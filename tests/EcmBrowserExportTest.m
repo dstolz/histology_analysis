@@ -51,9 +51,35 @@ classdef EcmBrowserExportTest < EcmBrowserTestCase
             testCase.verifyEqual(unique(T.ErrorBand), "ci95");
         end
 
+        function groupsHoldTheStandardDeviation(testCase)
+            d = (0:10:100)';
+            B = testCase.openBrowser(testCase.threeSections());
+            testCase.showOneMean(B, "std");
+
+            T = testCase.savedGroups(B);
+            testCase.verifyEqual(T.Lo, d + 4 - sqrt(21), AbsTol = testCase.Tol);
+            testCase.verifyEqual(T.Hi, d + 4 + sqrt(21), AbsTol = testCase.Tol);
+            testCase.verifyEqual(unique(T.ErrorBand), "std");
+        end
+
+        function groupsHoldTheBootstrapEdgesOfTwoSections(testCase)
+            % A quarter of the resamples hold only the one section and a quarter
+            % only the other, so the percentiles are the two sections. They
+            % cross at 50, where the lower one becomes the upper.
+            d = (0:10:100)';
+            A = testCase.sections(["S1" "S2"], ["L" "R"], {[d, d], [d, 100 - d]});
+            B = testCase.openBrowser(A);
+            testCase.showOneMean(B, "bootstrap 95%");
+
+            T = testCase.savedGroups(B);
+            testCase.verifyEqual(T.Mean, repmat(50, 11, 1), AbsTol = testCase.Tol);
+            testCase.verifyEqual(T.Lo, min(d, 100 - d), AbsTol = testCase.Tol);
+            testCase.verifyEqual(T.Hi, max(d, 100 - d), AbsTol = testCase.Tol);
+        end
+
         function theDepthColumnNamesTheUnit(testCase)
             A = testCase.threeSections();
-            A.grid.files.PixelUnit = repmat("um", 3, 1);
+            A.unit = "um";
             B = testCase.openBrowser(A);
             testCase.showOneMean(B, "sem");
 
@@ -158,6 +184,151 @@ classdef EcmBrowserExportTest < EcmBrowserTestCase
             testCase.verifyEqual(B.viewData().groups, wanted);
             testCase.savedGroups(B);
             testCase.verifySubstring(B.StatusLabel.Text, "the plot shows sections");
+        end
+
+        function aPeakSummaryGivesTheMeansOfTheGroupMean(testCase)
+            % S1 has 10 on the left and 40 on the right, S2 has 20 and 60.
+            d = (0:10:100)';
+            A = testCase.sections(["S1" "S1" "S2" "S2"], ["L" "R" "L" "R"], ...
+                {[d, 10 + 0 * d], [d, 40 + 0 * d], [d, 20 + 0 * d], [d, 60 + 0 * d]});
+            B = testCase.openBrowser(A);
+            testCase.showOneMean(B, "sem");
+            B.GroupDropDown.Value = "SubjectID";
+            B.LineStyleDropDown.Value = "Hemisphere";
+            B.ShowDropDown.Value = "peak summary";
+            B.refresh();
+
+            T = testCase.savedGroups(B);
+            testCase.assertTrue(ismember("LineStyle_Hemisphere", ...
+                string(T.Properties.VariableNames)), "The means are not divided by the line style.");
+            top = T(T.Depth == 0, :);
+            testCase.verifyEqual(top.Group, ["S1"; "S1"; "S2"; "S2"]);
+            testCase.verifyEqual(top.LineStyle_Hemisphere, ["L"; "R"; "L"; "R"]);
+            testCase.verifyEqual(top.Mean, [10; 40; 20; 60], AbsTol = testCase.Tol);
+            testCase.verifyEqual(T.N, ones(44, 1));
+            testCase.verifySubstring(B.StatusLabel.Text, ...
+                "the plot shows peak summary: the means saved are those Show = group mean draws");
+
+            B.ShowDropDown.Value = "group mean";
+            B.refresh();
+            testCase.verifyEqual(testCase.savedGroups(B), T);
+        end
+
+        function aPeakSummaryComparesAsTheGroupMeanDoes(testCase)
+            % S2 against S1 is 15 - 10 on the left and 70 - 40 on the right. The
+            % peak summary draws no line, so it compares the subjects' averages:
+            % 42.5 - 25.
+            d = (0:10:100)';
+            A = testCase.sections(["S1" "S1" "S2" "S2"], ["L" "R" "L" "R"], ...
+                {[d, 10 + 0 * d], [d, 40 + 0 * d], [d, 15 + 0 * d], [d, 70 + 0 * d]});
+            B = testCase.openBrowser(A);
+            testCase.showOneMean(B, "sem");
+            B.LineStyleDropDown.Value = "Hemisphere";
+            B.ShowDropDown.Value = "peak summary";
+            B.setComparison("difference", "SubjectID", reference = "S1", within = "(none)");
+
+            v = B.viewData();
+            testCase.verifyEqual(v.values, repmat(17.5, 11, 1), AbsTol = testCase.Tol);
+            testCase.verifyEqual(height(v.sections), 1);
+            top = v.groups(v.groups.Depth == 0, :);
+            testCase.assertEqual(height(top), 2, "There is one mean per hemisphere.");
+            testCase.verifyEqual(top.LineStyle_Hemisphere, ["L"; "R"]);
+            testCase.verifyEqual(top.Mean, [5; 30], AbsTol = testCase.Tol);
+
+            % The other tables are still of what the peak summary draws.
+            file = fullfile(testCase.newFolder(), "sections.csv");
+            testCase.assertEqual(B.saveData(file, Layout = "sections"), string(file));
+            testCase.verifyEqual(height(readtable(file)), 1);
+        end
+
+        function aGroupMeanWithNothingToCompareIsNotSaved(testCase)
+            % Matched on the hemisphere too, the two sections have no partner.
+            d = (0:10:100)';
+            A = testCase.sections(["S1" "S2"], ["L" "R"], {[d, 10 + 0 * d], [d, 15 + 0 * d]});
+            B = testCase.openBrowser(A);
+            testCase.showOneMean(B, "sem");
+            B.LineStyleDropDown.Value = "Hemisphere";
+            B.ShowDropDown.Value = "peak summary";
+            B.setComparison("difference", "SubjectID", reference = "S1", within = "(none)");
+            testCase.assertNumElements(B.viewData().rows, 1);
+
+            file = fullfile(testCase.newFolder(), "means.csv");
+            testCase.verifyEqual(B.saveData(file, Layout = "groups"), "");
+            testCase.verifyFalse(isfile(file));
+            testCase.verifySubstring(B.StatusLabel.Text, "Sections are matched on Hemisphere");
+        end
+
+        function aNameWithoutAnExtensionIsACsv(testCase)
+            B = testCase.openBrowser(testCase.threeSections());
+            base = fullfile(testCase.newFolder(), "means");
+            file = B.saveData(base, Layout = "groups");
+            testCase.assertEqual(file, string(base) + ".csv");
+            testCase.assertTrue(isfile(file), "The name handed back is of no file.");
+            testCase.verifySubstring(B.StatusLabel.Text, "means.csv");
+
+            rec = testCase.onlyRecord(fileparts(base));
+            testCase.verifyEqual(string(rec.outputs.path), file);
+            testCase.verifyEqual(rec.outputs.bytes, dir(file).bytes);
+        end
+
+        function aTxtFileIsTabSeparated(testCase)
+            B = testCase.openBrowser(testCase.threeSections());
+            testCase.showOneMean(B, "sem");
+            folder = testCase.newFolder();
+            wanted = ["Tile" "Group" "Depth" "Mean" "Lo" "Hi" "N" "ErrorBand"];
+
+            lines = readlines(B.saveData(fullfile(folder, "means.txt"), Layout = "groups"));
+            testCase.verifyEqual(lines(1), strjoin(wanted, char(9)));
+            lines = readlines(B.saveData(fullfile(folder, "means.csv"), Layout = "groups"));
+            testCase.verifyEqual(lines(1), strjoin(wanted, ","));
+        end
+
+        function fieldsNamedLikeTheColumnsAreKept(testCase)
+            A = testCase.threeSections();
+            A.grid.files.Section = ["a"; "b"; "c"];
+            A.grid.files.Value = ["low"; "low"; "high"];
+            A.grid.files.Depth = ["p"; "q"; "q"];
+            B = testCase.openBrowser(A);
+
+            file = fullfile(testCase.newFolder(), "long.csv");
+            testCase.assertEqual(B.saveData(file, Layout = "long"), string(file));
+            T = readtable(file, TextType = "string", Delimiter = ",");
+            testCase.assertTrue(all(ismember(["Section_1" "Value_1" "Depth_1"], ...
+                string(T.Properties.VariableNames))), "A field of the sections was dropped.");
+            testCase.verifyEqual(T.Section_1, repelem(["a"; "b"; "c"], 11));
+            testCase.verifyEqual(T.Value_1, repelem(["low"; "low"; "high"], 11));
+            testCase.verifyEqual(T.Depth_1, repelem(["p"; "q"; "q"], 11));
+            testCase.verifyEqual(T.Depth, repmat((0:10:100)', 3, 1), AbsTol = testCase.Tol);
+        end
+
+        function aControlChangedWhileAPlotIsSavedIsNotInItsRecord(testCase)
+            B = testCase.openBrowser(testCase.prepareFixture());
+            B.setTiling(["AtlasPlate" "Hemisphere"]);
+            changer = testCase.filterDuringDraw(B, "ECM Browser export");
+
+            file = fullfile(testCase.newFolder(), "plot.png");
+            testCase.assertEqual(B.savePlot(file), string(file));
+            stop(changer);
+            testCase.assertTrue(changer.UserData, "No filter was set while the figure was drawn.");
+
+            rec = testCase.onlyRecord(fileparts(file));
+            testCase.verifyEmpty(rec.parameters.View.Filters, ...
+                "The record has a filter the saved figure was drawn without.");
+            testCase.verifySubstring(B.ViewStatus, "8 of 16 sections");
+            testCase.verifyTrue(startsWith(string(B.StatusLabel.Text), "Saved "));
+        end
+
+        function aControlChangedWhileAPlotIsPoppedOutIsDrawnAfter(testCase)
+            B = testCase.openBrowser(testCase.prepareFixture());
+            B.setTiling(["AtlasPlate" "Hemisphere"]);
+            changer = testCase.filterDuringDraw(B, "ECM Browser");
+
+            f = B.popOut();
+            testCase.addTeardown(@() delete(f));
+            stop(changer);
+            testCase.assertTrue(changer.UserData, "No filter was set while the figure was drawn.");
+            testCase.verifySubstring(B.ViewStatus, "8 of 16 sections", ...
+                "The status line describes the figure that was popped out.");
         end
 
         function anEmptyViewHasNoGroups(testCase)
@@ -297,8 +468,12 @@ classdef EcmBrowserExportTest < EcmBrowserTestCase
             B.refresh();
 
             folder = testCase.newFolder();
-            written = B.exportBundle(fullfile(folder, "nothing"));
+            base = fullfile(folder, "nothing");
+            [written, failed] = B.exportBundle(base);
             testCase.verifyEmpty(written);
+            testCase.assertNumElements(failed, 7, "Each file that was not written has a line.");
+            testCase.verifyEqual(extractBefore(failed, ": "), testCase.bundleOf(base));
+            testCase.verifyTrue(all(contains(failed, "No samples between 90 and 80")), failed(1));
             testCase.verifySubstring(B.StatusLabel.Text, "Nothing to export");
             testCase.verifyEmpty(dir(fullfile(folder, "nothing*")));
         end
@@ -401,6 +576,19 @@ classdef EcmBrowserExportTest < EcmBrowserTestCase
             B.setTiling();
         end
 
+        function changer = filterDuringDraw(testCase, B, name)
+            %FILTERDURINGDRAW Filter B once, while the figure NAME is being drawn.
+            % The timer waits for the figure to have its title, which comes
+            % just before the drawing lets waiting callbacks run. Its
+            % UserData says whether it set the filter.
+            changer = timer(ExecutionMode = "fixedSpacing", Period = 0.01, ...
+                BusyMode = "drop", UserData = false, ...
+                TimerFcn = @(t, ~) EcmBrowserExportTest.filterOnce(t, B, name));
+            testCase.addTeardown(@() delete(changer));
+            testCase.addTeardown(@() stop(changer));
+            start(changer);
+        end
+
         function h = drawn(~, B, role, group)
             %DRAWN The artists playing one part of one group: "line", "band", ...
             h = findall(B.PlotPanel, "Tag", "ECMBrowser:styled");
@@ -456,6 +644,28 @@ classdef EcmBrowserExportTest < EcmBrowserTestCase
             %USECLIENT Set HISTDB_NO_CLIENT, and ask again whether the client is here.
             setenv("HISTDB_NO_CLIENT", char(value));
             tf = histdb.available(Refresh = true);
+        end
+
+        function filterOnce(t, B, name)
+            %FILTERONCE Set the filter if the figure NAME has got as far as its title.
+            if t.UserData
+                return
+            end
+
+            f = findall(groot, "Type", "figure", "Name", name);
+
+            if isempty(f)
+                return
+            end
+
+            layout = findall(f, "Type", "tiledlayout");
+
+            if isempty(layout) || strlength(strjoin(string(layout(1).Title.String))) == 0
+                return
+            end
+
+            t.UserData = true;
+            B.setFilter("Condition", "Trained");
         end
 
         function dropClient(restore, top)

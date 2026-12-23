@@ -13,9 +13,12 @@ function T = groupTable(obj, idx, Y, x)
     % ones there is room to draw are left out, as they are from the plot.
     %
     % Where the plot shows the sections or their peaks there is no mean on
-    % it, and these are the ones Show = "group mean" would draw.
+    % it, and these are the ones Show = "group mean" would draw: from a peak
+    % summary too they are divided by the Line style by field, and under a
+    % comparison they are of the comparisons matched on it.
 
-    onMetric = string(obj.ShowDropDown.Value) == "metric summary";
+    show = obj.meansShow();
+    onMetric = show == "metric summary";
     band = string(obj.ErrorDropDown.Value);
 
     if onMetric
@@ -26,6 +29,15 @@ function T = groupTable(obj, idx, Y, x)
         where = "Depth";
         at = x;
         none = zeros(0, 1);
+    end
+
+    % The comparisons a peak summary draws are not the ones a group mean is
+    % taken over where the line style divides them. The view on screen is
+    % put back once the table is made.
+    if obj.comparing() && ~isequal(obj.matchFields(show), obj.matchFields())
+        shown = {obj.View, obj.Norm, obj.Shortfall};
+        putBack = onCleanup(@() obj.restoreView(shown));
+        [idx, Y, x] = obj.currentView(show);
     end
 
     % Nothing in view is a table with the same columns and no rows.
@@ -39,7 +51,7 @@ function T = groupTable(obj, idx, Y, x)
 
     [tiles, tileOf] = obj.tiling(obj.tileFields(), idx);
     tiles = tiles(1:min(numel(tiles), obj.MaxTiles));
-    split = obj.splitView(string(obj.GroupDropDown.Value), obj.aestheticFields(), idx);
+    split = obj.splitView(string(obj.GroupDropDown.Value), obj.aestheticFields(show), idx);
     cells = obj.drawnGroups(tiles, tileOf, split);
 
     blocks = cell(numel(cells), 1);

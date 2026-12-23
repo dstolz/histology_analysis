@@ -30,11 +30,13 @@ function [written, failed] = exportBundle(obj, baseFile)
     written = strings(0, 1);
     failed = strings(0, 1);
 
-    if ~obj.canExport(NeedsDepth = true)
+    [files, roles] = bundle_files(baseFile);
+    [ok, why] = obj.canExport(NeedsDepth = true);
+
+    if ~ok
+        failed = files + ": " + one_line(why);
         return
     end
-
-    [files, roles] = bundle_files(baseFile);
 
     settings = obj.captureSettings();
     styles = obj.styleCommands("B");
@@ -46,13 +48,7 @@ function [written, failed] = exportBundle(obj, baseFile)
 
         % Drawing the figure lets waiting callbacks run. A redraw one of
         % them asks for is put off until the figure is finished.
-        holding = ~obj.IsRefreshing;
-
-        if holding
-            obj.IsRefreshing = true;
-            release = onCleanup(@() obj.setNotRefreshing());
-        end
-
+        release = obj.holdRedraws();
         f = obj.exportFigure();
         closeWhenDone = onCleanup(@() delete(f));
 
@@ -64,11 +60,9 @@ function [written, failed] = exportBundle(obj, baseFile)
         changed = ~isequaln(obj.captureSettings(), settings) || ...
             ~isequal(obj.styleCommands("B"), styles);
 
+        held = ~isempty(release);
         clear release
-
-        if holding && obj.RefreshPending
-            obj.refresh();
-        end
+        obj.redrawIfAsked(held);
     catch ME
         failed = files + ": " + one_line(ME.message);
         obj.setNotice("The bundle was not written: " + one_line(ME.message));
@@ -112,10 +106,16 @@ function [written, failed] = exportBundle(obj, baseFile)
         end
     end
 
+    means = "";
+
+    if ismember(files(5), written)
+        means = obj.meansNote(groups);
+    end
+
     if isempty(failed)
         record_finish(run)
         obj.setNotice("Saved " + strjoin(short_name(written), ", ") + ...
-            note + source_note(obj.Data));
+            note + means + source_note(obj.Data));
         return
     end
 
@@ -129,7 +129,7 @@ function [written, failed] = exportBundle(obj, baseFile)
     end
 
     obj.setNotice("Not written: " + strjoin(failed, "; ") + ...
-        " | Saved " + kept + source_note(obj.Data));
+        " | Saved " + kept + means + source_note(obj.Data));
 
 end
 

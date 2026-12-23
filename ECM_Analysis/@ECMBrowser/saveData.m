@@ -19,7 +19,12 @@ function file = saveData(obj, filename, options)
     % row per depth for each group mean -- the mean, the edges of its
     % error band, and how many sections are behind it at that depth, all
     % as they are drawn -- or one row per mean in the metric summary. See
-    % GROUPTABLE for its columns.
+    % GROUPTABLE for its columns. Where the plot shows the sections or their
+    % peaks these are the means Show = group mean would draw.
+    %
+    % A file named .txt is tab separated and any other text file comma
+    % separated. A name with no extension is given .csv, and FILE is the name
+    % written.
     %
     % Under a comparison all four are written per comparison rather
     % than per section, and "sections" carries the account of it:
@@ -40,7 +45,13 @@ function file = saveData(obj, filename, options)
     samples = options.Layout ~= "sections" || ...
         string(obj.ShowDropDown.Value) ~= "peak summary";
 
-    if ~obj.canExport(NeedsDepth = samples)
+    show = string(obj.ShowDropDown.Value);
+
+    if options.Layout == "groups"
+        show = obj.meansShow();
+    end
+
+    if ~obj.canExport(NeedsDepth = samples, Show = show)
         return
     end
 
@@ -54,6 +65,16 @@ function file = saveData(obj, filename, options)
         end
     end
 
+    % Settled before anything is recorded, so that the record, the notice,
+    % and FILE all name the file that is made.
+    [~, ~, ext] = fileparts(filename);
+    ext = lower(string(ext));
+
+    if ext == ""
+        ext = ".csv";
+        filename = filename + ext;
+    end
+
     try
         T = obj.viewTable(options.Layout);
     catch ME
@@ -65,7 +86,11 @@ function file = saveData(obj, filename, options)
         "histology_analysis/ecm_browser_data", filename, "derived");
 
     try
-        writetable(T, filename)
+        if ext == ".txt"
+            writetable(T, filename, Delimiter = "\t")
+        else
+            writetable(T, filename)
+        end
     catch ME
         record_finish(run, ME)
         uialert(obj.Fig, ME.message, "Could not save the data");
@@ -76,10 +101,9 @@ function file = saveData(obj, filename, options)
     record_finish(run)
 
     note = "";
-    show = string(obj.ShowDropDown.Value);
 
-    if options.Layout == "groups" && ismember(show, ["sections", "peak summary"])
-        note = " | the plot shows " + show + ": the means saved are those Show = group mean draws";
+    if options.Layout == "groups"
+        note = obj.meansNote(T);
     end
 
     obj.setNotice("Saved " + height(T) + " row(s) to " + filename + note + ...

@@ -27,23 +27,26 @@ function T = viewTable(obj, layout)
             nDepth = numel(v.depth);
             nSection = numel(v.sectionNames);
 
+            own = [depthName, "Section", "Value"];
+
             T = table(repmat(v.depth, nSection, 1), ...
                 repelem(v.sectionNames(:), nDepth, 1), ...
                 v.values(:), ...
-                VariableNames = [depthName, "Section", "Value"]);
+                VariableNames = own);
 
             % Every field the sections can be grouped or filtered by,
             % so the rows carry what the plot was split on and nothing
             % has to be joined back to A.grid.files to ask a question
-            % of them.
-            fields = string(fieldnames(obj.View.Text));
+            % of them. A field with the name of one of the three columns
+            % above is written under a name of its own.
+            fields = reshape(string(fieldnames(obj.View.Text)), 1, []);
+            names = [own, fields];
+            taken = [false(1, numel(own)), ismember(fields, own)];
+            names = string(matlab.lang.makeUniqueStrings(names, taken));
+            names = names(numel(own) + 1:end);
 
             for iField = 1:numel(fields)
-                if ismember(fields(iField), string(T.Properties.VariableNames))
-                    continue
-                end
-
-                T.(fields(iField)) = ...
+                T.(names(iField)) = ...
                     repelem(obj.View.Text.(fields(iField))(v.rows), nDepth, 1);
             end
 

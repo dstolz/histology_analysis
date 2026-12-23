@@ -1,4 +1,4 @@
-function [idx, D] = compareWithin(obj, depth, Y, rows)
+function [idx, D] = compareWithin(obj, depth, Y, rows, show)
     %COMPAREWITHIN Measure one value of a field against another, in matches.
     % Sections are put into matches on the MATCHFIELDS fields -- what
     % Pair within names, and whatever else the plot is split on -- and
@@ -17,14 +17,16 @@ function [idx, D] = compareWithin(obj, depth, Y, rows)
     % no comparison at all are counted, so the status line can say
     % what became of everything that is not on screen.
     %
-    % A section with no value in one of the Pair within fields is in no
-    % match: a plate nobody recorded is not the same plate as another
+    % A section with no value in one of the Pair within or Tile by fields is
+    % in no match: a plate nobody recorded is not the same plate as another
     % nobody recorded. A section the normalization left out has nothing
     % to be averaged into a side, and is counted by NORMNOTE instead.
+    %
+    % SHOW is the Show mode the comparisons are for; see CURRENTVIEW.
 
     op = string(obj.CompareDropDown.Value);
     field = string(obj.CompareFieldDropDown.Value);
-    within = obj.matchFields();
+    within = obj.matchFields(show);
 
     levels = obj.levelsOf(field);
     levels = levels(levels ~= obj.MissingText);
@@ -41,8 +43,13 @@ function [idx, D] = compareWithin(obj, depth, Y, rows)
     scaled = reshape(isfinite(obj.Norm.scale(rows)), [], 1);
     placed = scaled;
 
-    for pairField = obj.pairFields()
-        placed = placed & obj.Text.(pairField)(rows) ~= obj.MissingText;
+    % The compared field is told apart by PAIRSINMATCH, whether or not the
+    % plot is tiled by it.
+    needed = [obj.pairFields(), obj.tileFields()];
+    needed = needed(needed ~= field);
+
+    for k = 1:numel(needed)
+        placed = placed & obj.Text.(needed(k))(rows) ~= obj.MissingText;
     end
 
     fields = string(fieldnames(obj.Text));

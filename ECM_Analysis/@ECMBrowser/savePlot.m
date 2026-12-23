@@ -39,10 +39,14 @@ function file = savePlot(obj, filename)
 
     [background, note] = obj.backgroundArg(ext);
 
+    % Read before the figure is drawn, because a control changed while it is
+    % being drawn is not part of it.
+    settings = obj.captureSettings();
+
     f = obj.exportFigure();
     closeWhenDone = onCleanup(@() delete(f));
 
-    run = record_start(obj.captureSettings(), obj.Data, ...
+    run = record_start(settings, obj.Data, ...
         "histology_analysis/ecm_browser_plot", filename, "figure");
 
     try

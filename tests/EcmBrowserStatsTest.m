@@ -151,6 +151,24 @@ classdef EcmBrowserStatsTest < EcmBrowserTestCase
             testCase.verifySubstring(B.StatusLabel.Text, "2 section(s) with no match");
         end
 
+        function missingTilesDoNotMatch(testCase)
+            % The plate joins the match only because the plot is tiled by it.
+            B = testCase.openBrowser(testCase.sectionsWithoutPlate());
+            B.GroupDropDown.Value = "(none)";
+            B.setTiling("AtlasPlate");
+            B.setComparison("difference", "Hemisphere", reference = "L", within = "SubjectID");
+
+            v = B.viewData();
+            testCase.verifyEqual(sort(v.sections.SubjectID), ["S1"; "S3"], ...
+                "Two sections with no plate were compared in the tile of the missing plates.");
+            testCase.verifySubstring(B.ViewStatus, "2 section(s) with no match");
+
+            % A color is no claim that two sections are of one plate.
+            B.GroupDropDown.Value = "AtlasPlate";
+            B.setTiling();
+            testCase.verifyEqual(height(B.viewData().sections), 3);
+        end
+
         function missingValueIsNotALevelToCompare(testCase)
             B = testCase.openBrowser(testCase.sectionsWithoutPlate());
             B.setComparison("difference", "AtlasPlate", ...
@@ -205,6 +223,25 @@ classdef EcmBrowserStatsTest < EcmBrowserTestCase
             testCase.verifyEqual([min(band.YData), max(band.YData)], [10 20], AbsTol = testCase.Tol);
         end
 
+        function bootstrapBandFollowsTheBinomial(testCase)
+            % Four sections, one at 30 and three at 0. How often the one is drawn
+            % in a resample is binomial (4, 1/4): never in 0.32 of them, three
+            % times or more in 0.051, four times in 0.004. The 2.5 percentile of
+            % the mean is therefore 0, and the 97.5 is 3 * 30 / 4 = 22.5; of 2000
+            % resamples both are many standard deviations from the next value.
+            d = (0:10:100)';
+            zero = [d, 0 * d];
+            A = testCase.sections("S" + (1:4), repmat("L", 1, 4), repmat(28, 1, 4), ...
+                {zero, [d, 30 + 0 * d], zero, zero});
+            B = testCase.openBrowser(A);
+            testCase.showOneMean(B, "bootstrap 95%");
+
+            T = B.viewData().groups;
+            testCase.verifyEqual(T.Mean, repmat(7.5, 11, 1), AbsTol = testCase.Tol);
+            testCase.verifyEqual(T.Lo, zeros(11, 1), AbsTol = testCase.Tol);
+            testCase.verifyEqual(T.Hi, repmat(22.5, 11, 1), AbsTol = testCase.Tol);
+        end
+
         function statusSaysWhyABandIsMissing(testCase)
             d = (0:10:100)';
             A = testCase.sections(["S1" "S2" "S2"], ["L" "L" "L"], [28 28 28], ...
@@ -227,6 +264,43 @@ classdef EcmBrowserStatsTest < EcmBrowserTestCase
             testCase.verifyHalfWidth({[d, 10 + 0 * d], [d, 20 + 0 * d]}, 5 * 12.7062);
             testCase.verifyHalfWidth(arrayfun(@(k) [d, k + 0 * d], 0:10, ...
                 UniformOutput = false), 2.2281);
+        end
+
+        function anOpenEndedReferenceWindowIsTaken(testCase)
+            % The medians over 80 to 100 are 90 and 270.
+            d = (0:10:100)';
+            A = testCase.sections(["S1" "S2"], ["L" "L"], [28 28], {[d, d], [d, 3 * d]});
+            B = testCase.openBrowser(A);
+            B.setNormalization("subtract baseline", [80 Inf]);
+            testCase.verifyEqual(B.viewData().values, [d - 90, 3 * d - 270], AbsTol = testCase.Tol);
+
+            for window = {[80 NaN], [50 50], [60 40], [Inf Inf]}
+                testCase.verifyError(@() B.setNormalization("subtract baseline", window{1}), ...
+                    "ECMBrowser:EmptyReferenceWindow");
+            end
+        end
+
+        function aSectionIsCountedOnceInTheStatus(testCase)
+            % The third section stops at 50: it misses the reference window, and
+            % then the depth window.
+            d = (0:10:100)';
+            short = (0:10:50)';
+            A = testCase.sections(["S1" "S2" "S3"], ["L" "L" "L"], [28 28 28], ...
+                {[d, d], [d, 3 * d], [short, short]});
+            B = testCase.openBrowser(A);
+            B.MetricDropDown.Value = "mean";
+            B.ShowDropDown.Value = "metric summary";
+            B.setNormalization("subtract baseline", [80 100]);
+            testCase.verifySubstring(B.ViewStatus, "1 section(s) left out: subtract baseline");
+            testCase.verifyFalse(contains(B.ViewStatus, "have no mean"), B.ViewStatus);
+            testCase.verifyFalse(contains(B.summaryText(), "have no mean"));
+            testCase.verifyFalse(contains(B.ViewStatus, "cover less than"), B.ViewStatus);
+
+            B.setNormalization();
+            B.DepthMinField.Value = 60;
+            B.refresh();
+            testCase.verifySubstring(B.ViewStatus, "1 section(s) have no mean and are not drawn");
+            testCase.verifyFalse(contains(B.ViewStatus, "cover less than"), B.ViewStatus);
         end
 
         function shortSectionReportsItsCoverage(testCase)

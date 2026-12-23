@@ -32,6 +32,136 @@ classdef EcmBrowserViewTest < EcmBrowserTestCase
                 "plate 29 of the trained animals makes one comparison");
         end
 
+        function commandsKeepEveryPartOfTheView(testCase)
+            % An open-ended reference window, an OR of two filters, a grid of
+            % two fields, all four ways of telling curves apart, and a style.
+            A = testCase.prepareFixture();
+            source = testCase.openBrowser(A);
+            source.setNormalization("% of baseline", [200 Inf], scope = "within plot");
+            source.setFilter("Condition", "Trained");
+            source.setFilter("SubjectID", "SUBJ-ID-4");
+            source.setFilter(match = "any");
+            source.setTiling(["AtlasPlate" "Hemisphere"]);
+            source.GroupDropDown.Value = "SubjectID";
+            source.MarkerDropDown.Value = "Condition";
+            source.LineStyleDropDown.Value = "Hemisphere";
+            source.ShowDropDown.Value = "group mean";
+            source.ErrorDropDown.Value = "ci95";
+            source.setGroupStyle("SubjectID", "SUBJ-ID-1", ...
+                Color = [0.1 0.2 0.3], LineStyle = ":", Marker = "d");
+            source.refresh();
+
+            target = testCase.openBrowser(A);
+            testCase.disturb(target);
+            testCase.runCommands(source.viewCommands(Variable = "target"), target);
+
+            wanted = source.viewData();
+            got = target.viewData();
+            testCase.verifyEqual(got.settings, wanted.settings);
+            testCase.verifyEqual(got.settings.RefMax, Inf);
+            testCase.verifyEqual(numel(got.rows), 12, ...
+                "Subjects 1 and 2 are trained, and subject 4 is asked for by name.");
+            testCase.verifyEqual(got.values, wanted.values);
+            testCase.verifyEqual(testCase.colorOf(target, "SUBJ-ID-1"), [0.1 0.2 0.3]);
+
+            % The first line holds the time.
+            wanted = source.viewCommands(Variable = "B");
+            got = target.viewCommands(Variable = "B");
+            testCase.verifyEqual(got(2:end), wanted(2:end), ...
+                "the two browsers do not describe one view");
+        end
+
+        function aFilterThatKeepsNothingIsWrittenOut(testCase)
+            A = testCase.prepareFixture();
+            source = testCase.openBrowser(A);
+            source.FilterFieldDropDown.Value = "Treatment";
+            testCase.change(source.FilterFieldDropDown);
+            source.FilterValuesListBox.Value = {};
+            testCase.change(source.FilterValuesListBox);
+            testCase.assertEmpty(source.viewData().rows);
+
+            target = testCase.openBrowser(A);
+            testCase.runCommands(source.viewCommands(Variable = "target"), target);
+            testCase.verifyEmpty(target.viewData().rows, ...
+                "the commands of an empty view draw every section");
+            testCase.verifyEqual(target.viewData().settings, source.viewData().settings);
+
+            % A field named with no values is still left unconstrained.
+            target.setFilter("Treatment");
+            testCase.verifyNumElements(target.viewData().rows, 16);
+            testCase.verifyError(@() target.setFilter(none = true), ...
+                "ECMBrowser:FilterNoneWithValues");
+        end
+
+        function resetViewLeavesPoppedOutFiguresAlone(testCase)
+            B = testCase.openBrowser(testCase.prepareFixture());
+            palette = testCase.colorOf(B, "Vehicle");
+            B.setGroupStyle("Treatment", "Vehicle", Color = [0 0 0]);
+            f = B.popOut();
+            testCase.addTeardown(@() delete(f));
+
+            B.resetView();
+            testCase.verifyEqual(testCase.colorIn(f, "Vehicle"), [0 0 0], ...
+                "resetView repainted a figure that was finished");
+            testCase.verifyEqual(testCase.colorOf(B, "Vehicle"), palette);
+
+            % A later choice for another group repaints the figure as well.
+            B.setGroupStyle("Treatment", "GM6001", Color = [0 1 0]);
+            testCase.verifyEqual(testCase.colorIn(f, "Vehicle"), [0 0 0]);
+        end
+
+        function valuesInViewDoNotShareALineStyle(testCase)
+            A = testCase.prepareFixture();
+            A.grid.files.Slot = "s" + mod((0:15)', 8);
+            B = testCase.openBrowser(A);
+            B.LineStyleDropDown.Value = "Slot";
+            B.refresh();
+            testCase.verifySubstring(B.ViewStatus, "8 values of Slot share 4 line styles");
+
+            % The second and third keep the styles of their places in the list.
+            B.setFilter("Slot", ["s1" "s2"]);
+            testCase.verifyEqual(testCase.lineStyles(B, ["s1" "s2"]), ["--" ":"]);
+            testCase.verifyFalse(contains(B.ViewStatus, "line styles"), B.ViewStatus);
+
+            % The first and fifth would both be solid.
+            B.setFilter("Slot", ["s0" "s4"]);
+            testCase.verifyEqual(testCase.lineStyles(B, ["s0" "s4"]), ["-" "--"]);
+        end
+
+        function theFigureNamesNoBandItDoesNotHave(testCase)
+            A = testCase.prepareFixture();
+            A.grid.files.Slot = "s" + (0:15)';
+            B = testCase.openBrowser(A);
+            B.setTiling();
+            B.ErrorDropDown.Value = "sem";
+
+            for show = ["group mean" "metric summary"]
+                B.ShowDropDown.Value = show;
+                B.GroupDropDown.Value = "Treatment";
+                B.refresh();
+                testCase.verifySubstring(testCase.layoutText(B, "Subtitle"), "SEM across sections");
+
+                B.GroupDropDown.Value = "Slot";     % one section to each mean
+                B.refresh();
+                testCase.verifyFalse(contains(testCase.layoutText(B, "Subtitle"), "SEM"), ...
+                    "the subtitle of a " + show + " names a band that was not drawn");
+            end
+        end
+
+        function aFieldNameOnTheAxisIsPlainText(testCase)
+            A = testCase.prepareFixture();
+            A.grid.files.Slot_ID = "s" + mod((0:15)', 2);
+            B = testCase.openBrowser(A);
+            B.setTiling();
+            B.GroupDropDown.Value = "Slot_ID";
+            B.ShowDropDown.Value = "metric summary";
+            B.refresh();
+
+            t = findall(B.PlotPanel, "Type", "tiledlayout");
+            testCase.verifyEqual(testCase.layoutText(B, "XLabel"), "Slot_ID");
+            testCase.verifyEqual(string(t.XLabel.Interpreter), "none");
+        end
+
         function resetViewGoesBackToTheOpeningView(testCase)
             B = testCase.openBrowser(testCase.prepareFixture());
             opening = B.viewData();
@@ -125,10 +255,42 @@ classdef EcmBrowserViewTest < EcmBrowserTestCase
             unit = repmat("um", height(A.grid.files), 1);
             unit(5) = "pixel";
             A.grid.files.PixelUnit = unit;
+            A = rmfield(A, "unit");     % as an analysis prepared before it was kept
             B = testCase.openBrowser(A);
 
             testCase.verifySubstring(testCase.layoutText(B, "XLabel"), "mixed units");
             testCase.verifySubstring(B.ViewStatus, "different depth units (pixel, um)");
+
+            % A blank beside a real unit is another unit; one unit alone is not.
+            unit(5) = "";
+            A.grid.files.PixelUnit = unit;
+            B = testCase.openBrowser(A);
+            testCase.verifyEqual(B.viewData().unit, "mixed units");
+            testCase.verifySubstring(B.ViewStatus, "different depth units ((no unit), um)");
+
+            A.grid.files.PixelUnit(5) = "um";
+            testCase.verifyEqual(testCase.openBrowser(A).viewData().unit, "um");
+            A.grid.files.PixelUnit(:) = "";
+            testCase.verifyEqual(testCase.openBrowser(A).viewData().unit, "");
+        end
+
+        function theUnitIsTheOneOfThePreparation(testCase)
+            [~, histology] = testCase.prepareFixture();
+            histology.PixelUnit = repmat("um", height(histology), 1);
+            histology.PixelUnit(5) = "";
+            A = testCase.prepare(histology, "allowMixedUnits", true);
+            B = testCase.openBrowser(A);
+            testCase.verifyEqual(B.viewData().unit, "mixed units");
+            testCase.verifySubstring(testCase.layoutText(B, "XLabel"), "mixed units");
+            testCase.verifySubstring(B.ViewStatus, "different depth units ((no unit), um)");
+
+            % The sections need not carry the unit for the analysis to know it.
+            kept = ["SubjectID" "Hemisphere" "AtlasPlate" "Treatment" "ImagePath"];
+            A = testCase.prepare(histology, "allowMixedUnits", true, "keepVars", kept);
+            testCase.assertFalse(ismember("PixelUnit", string(A.grid.files.Properties.VariableNames)));
+            B = testCase.openBrowser(A);
+            testCase.verifyEqual(B.viewData().unit, "mixed units");
+            testCase.verifySubstring(B.ViewStatus, "sections are in different depth units, so");
         end
 
         function theLegendCountsTheSectionsBehindEachMean(testCase)
@@ -415,16 +577,16 @@ classdef EcmBrowserViewTest < EcmBrowserTestCase
             end
         end
 
-        function h = drawnArtists(~, B)
+        function h = drawnArtists(~, parent)
             %DRAWNARTISTS What draws sections, without the stand-ins of the legends.
-            h = findall(B.PlotPanel, "Tag", "ECMBrowser:styled");
+            h = findall(parent, "Tag", "ECMBrowser:styled");
             h = h(arrayfun(@(a) isappdata(a, 'ECMBrowserTip'), h));
         end
 
         function n = sectionsBehindMeans(testCase, B, group)
             n = zeros(1, 0);
 
-            for h = reshape(testCase.drawnArtists(B), 1, [])
+            for h = reshape(testCase.drawnArtists(B.PlotPanel), 1, [])
                 if h.UserData.Role == "line" && h.UserData.Group == group
                     n(end+1) = numel(getappdata(h, 'ECMBrowserTip').Text.SubjectID); %#ok<AGROW>
                 end
@@ -433,10 +595,26 @@ classdef EcmBrowserViewTest < EcmBrowserTestCase
             n = sort(n);
         end
 
+        function styles = lineStyles(testCase, B, levels)
+            %LINESTYLES The line style the sections of each Line style by value are drawn in.
+            styles = strings(1, numel(levels));
+
+            for k = 1:numel(levels)
+                h = testCase.drawnArtists(B.PlotPanel);
+                h = h(arrayfun(@(a) a.UserData.LineLevel == levels(k), h));
+                testCase.assertNotEmpty(h, "nothing is drawn for " + levels(k));
+                styles(k) = strjoin(unique(arrayfun(@(a) string(a.LineStyle), h)), " and ");
+            end
+        end
+
         function color = colorOf(testCase, B, group)
+            color = testCase.colorIn(B.PlotPanel, group);
+        end
+
+        function color = colorIn(testCase, parent, group)
             color = [];
 
-            for h = reshape(testCase.drawnArtists(B), 1, [])
+            for h = reshape(testCase.drawnArtists(parent), 1, [])
                 if h.UserData.Group == group
                     color = h.Color;
                     return

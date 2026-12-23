@@ -1,10 +1,11 @@
-function [idx, Y] = rosterOf(obj, depth, Y, rows)
+function [idx, Y] = rosterOf(obj, depth, Y, rows, show)
     %ROSTEROF The columns to draw, and what each of them holds.
     % Without a comparison the roster is the section table itself and
     % ROWS indexes it, which is what a column index has always been;
     % everything below reads the columns it draws out of the roster
     % rather than out of A.grid.files, so a comparison can put pairs
     % there instead and be tiled, colored, and exported as sections are.
+    % SHOW is the Show mode the columns are for; see CURRENTVIEW.
 
     if ~obj.comparing()
         everyRow = (1:height(obj.Files))';
@@ -25,6 +26,6 @@ function [idx, Y] = rosterOf(obj, depth, Y, rows)
         return
     end
 
-    [idx, Y] = obj.compareWithin(depth, Y, rows);
+    [idx, Y] = obj.compareWithin(depth, Y, rows, show);
 
 end
