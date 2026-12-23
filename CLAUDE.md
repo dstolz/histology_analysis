@@ -38,6 +38,9 @@ How it is built here:
   not the client is here; `histdb.recordAnalysis` turns a record file into an analysis event in the
   outbox, and `histdb.backfill` keeps records that were written while the client was off. A
   preview (`batch_detect_brain_surface(..., DryRun = true)`) has no run and no record.
+- A `histdb.Run` holds `histdb.suspend` from start to end. Register each output after `willWrite`
+  and before the write; `removed` names deleted files, `note` adds what the run learned, and
+  `input(..., Snapshot = histdb.fingerprint(...))` records a file as it was read.
 - Both `addpath_nogit.m` files keep the submodule out of the path; do not `genpath` the repository
   without that exclusion.
 - The lamp (`histdb.lamp`) is at the right end of the status bar of both apps, in a 190 px
@@ -56,10 +59,11 @@ How it is built here:
 - The event follows the client's rules as `ephys_analysis` (`pipeline/LabCapture.m`) does:
   `parameters_json` is the record file's text; an input carries the `artifact_id` an earlier
   record beside it gave the file (by SHA-256, or size and time when unhashed), else its SHA-256;
-  the record's own file is an output (`report` / `run_record`, `record_artifact_id`) when it is
-  beside the outputs; files are hashed in MATLAB up to `labclient.Hasher.limitBytes`
-  (`Run.hashLimitBytes`), larger outputs by the client out of process (started at once), and a
-  larger output rewritten at its place with the same size is hashed when the old hash is known.
+  the record's own file is an output (`report` / `run_record`, `record_artifact_id`) when its
+  `record_file` says it was put beside them (older records: when it is on disk there); files are
+  hashed in MATLAB up to `labclient.Hasher.limitBytes` (`Run.hashLimitBytes`), larger outputs by
+  the client out of process (started at once), and a larger output rewritten at its place with
+  the same size is hashed when the old hash is known.
 - The analyses must give the same results with and without the client (`HistdbInvarianceTest`).
 
 ## Tests
@@ -68,4 +72,21 @@ How it is built here:
 `-WithoutClient` for HISTDB_NO_CLIENT=1). Tests use the client's `FakeBackend` and temporary
 stores (`tests/histdb_test_client.m`), never a real server or the user's settings.
 `run_histology_tests` holds `histdb.isolate()` for the whole run, so a test that runs an analysis
-or opens an app cannot use them either.
+or opens an app cannot use them either. `test_histology_browser` and the ECM test classes hold
+it themselves too.
+
+`.github/workflows/tests.yml` runs the same suites on Windows and Linux for every pull request,
+with `FailOnSkip=true`: a skipped test fails its suite there.
+
+A test class that opens the histology browser or the ECM Browser derives from
+`tests/BrowserTestCase.m` or `tests/EcmBrowserTestCase.m`: each test starts with no saved
+settings. A test never reaches a dialog; the histology browser asks its questions through
+`obj.confirm`, which `ConfirmFcn` answers. A test that uses the provenance fallback folder
+redirects it with `tests/histdb_test_fallback.m`.
+
+## Things that have bitten
+
+- A `for` loop over an empty array that has columns still iterates.
+- `string(NaN)` is missing, and joining a row that holds it gives missing.
+- A uitable row `Selection` must be a row vector.
+- A method defined twice in a `classdef` breaks the whole class.

@@ -31,13 +31,16 @@ ECM staining across experimental groups. R handles the statistics.
 1. **Acquire and export.** Each section is imaged (Zeiss `.czi`). Projections (`_proj.tif`) and
    optional mid-plane (`_mid`) and composite (`_composite`) renditions are exported beside it.
 2. **Measure and review in MATLAB.** `launch_histology_browser("D:/MyHistology/", ...)` catalogs
-   everything and joins it with the section tracker. Here you can:
+   everything and joins it with the section tracker. A section's first line can be measured in
+   Fiji with `histology_browser/fiji/MACRO_Batch_LineMeasure.ijm`, or drawn in the browser.
+   Here you can:
    - draw, redraw or add line ROIs;
    - check each line;
    - mark the brain surface;
    - tick sections off as measured.
 3. **Export.** Select sections and choose **Dataset > Export Selection to Workspace**. You get
-   a table with one row per ROI, and each row carries its profile.
+   a table with one row per ROI, and each row carries its profile. **Dataset > Export Profiles
+   to File...** writes the same as CSV files for R, Python or a spreadsheet.
 4. **Analyze.** Run `ecm_prepare_analysis_data` and then `launch_ecm_browser` to explore
    interactively. Or run `ecm_export_for_r` and then `ecm_analysis.R` for the statistics.
 
