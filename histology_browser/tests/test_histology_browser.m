@@ -114,6 +114,10 @@ else
         @() check_profile_channels(rootPath, options.metadataCSV));
     tally = tally + run_case("channels side by side, and stepping through them", ...
         @() check_channel_views(rootPath, options.metadataCSV));
+    tally = tally + run_case("contrast of one channel, side by side", ...
+        @() check_split_contrast(rootPath, options.metadataCSV));
+    tally = tally + run_case("a colormap for each channel", ...
+        @() check_channel_colormaps(rootPath, options.metadataCSV));
     tally = tally + run_case("export to workspace", ...
         @() check_workspace_export(rootPath, options.metadataCSV));
     tally = tally + run_case("ROI edit grid", ...
@@ -128,6 +132,7 @@ else
         @() check_filename_pattern(rootPath));
     tally = tally + run_case("incremental overlay redraw", ...
         @() check_incremental_redraw(rootPath, options.metadataCSV));
+    tally = tally + run_case("scale bar", @check_scale_bar);
     tally = tally + run_case("plot context menus", ...
         @() check_plot_context_menus(rootPath, options.metadataCSV));
     tally = tally + run_case("contrast on composites, and the Adjust Contrast window", ...
@@ -1508,6 +1513,15 @@ cal = imagej_pixel_size(C.outputPath);
 assert(cal.isCalibrated && cal.unit == "um" && abs(cal.pixelSize - pixelSize) < 1e-6, ...
     "The crop lost the original's calibration");
 
+% ImageJ takes an "images=" line to mean that the pages have no directories
+% between them, and would read page 2 of the crop from the wrong place.
+for page = reshape(imfinfo(C.outputPath), 1, [])
+    lines = splitlines(string(page.ImageDescription));
+    assert(~any(startsWith(lines, "images=")), "The crop's description kept its ""images="" line");
+    assert(all(ismember(["unit=um", "channels=2"], lines)), ...
+        "The crop's description lost its unit or channels: %s", page.ImageDescription);
+end
+
 % An existing crop is not replaced unless asked.
 threw = false;
 
@@ -1569,13 +1583,15 @@ assert(O.nOutside == 45 && all(a(1:3, :) == 0, "all"), ...
 U = crop_roi_image(imagePath, edge, padding = 5, suffix = "_clipped");
 assert(isequal(U.bounds, [1 54 55 15]), "The padded crop was not clipped: %s", mat2str(U.bounds));
 
-% A .roi path reads the same line and the sidecar's surface mark.
+% A .roi path reads the same line and the sidecar's surface mark. The crop is
+% checked against the image, because C's file was replaced by the rotated crop.
 roiPath = fullfile(folder, "sec_proj_roi.roi");
 write_imagej_roi(roiPath, roi);
 write_surface_mark(surface_mark_path(roiPath), roi);
 
 F = crop_roi_image(imagePath, roiPath, suffix = "_file");
-assert(isequal(imread(F.outputPath, 1), rampX(56:66, 41:141)), ...
+assert(isequal(imread(F.outputPath, 1), rampX(56:66, 41:141)) && ...
+    isequal(imread(F.outputPath, 2), rampY(56:66, 41:141)), ...
     "Cropping from the .roi file cut different pixels");
 assert(isequal(F.surfacePoint, C.surfacePoint), "The sidecar's surface mark was not read");
 
@@ -1927,6 +1943,14 @@ app.onSelectionChanged();
 assert(isvalid(app.ImageLayout), "No tiled layout was created");
 assert(numel(app.ImageLayout.Children) == nWanted, ...
     "Expected %d tiles, found %d", nWanted, numel(app.ImageLayout.Children));
+
+% Export View offers a name made of what is on screen.
+exportName = app.exportViewName();
+shown = app.selectedRows();
+assert(contains(exportName, shown.SubjectID(1)) && contains(exportName, shown.SectionID(1)), ...
+    "The export name does not give the subject and section: %s", exportName);
+assert(isempty(regexp(exportName, '[<>:"/\\|?*]', "once")), ...
+    "The export name is not a legal file name: %s", exportName);
 
 % The overlay must reach the image as a shaded patch.
 assert(~isempty(findobj(app.ImageLayout, "Type", "patch")), ...
@@ -3084,7 +3108,8 @@ press_key(app, "j", "control");
 tiles = app.sectionTiles(app.View.Stem(pairs(1)));
 
 assert(app.channelsSplit() && numel(tiles) == 2, "Ctrl+J drew %d tile(s) for two channels", numel(tiles));
-assert(isequal(app.ImageLayout.GridSize, [1 2]), "The channels are not next to each other");
+assert(tiles(1).Layout.Tile == 1 && tiles(2).Layout.Tile == 2, "The channels are out of order");
+check_channels_touch(tiles, app.ImagePanel.InnerPosition(3:4), "Side by side");
 assert(panel_tool(app, "side-by-side").State == "on", "The toolbar switch does not show the view");
 
 for page = 1:2
@@ -3134,11 +3159,24 @@ first = app.sectionTiles(app.View.Stem(pairs(1)));
 second = app.sectionTiles(app.View.Stem(pairs(2)));
 assert(numel(first) == 2 && numel(second) == 2, "Two sections were not given a tile per channel");
 
+grid = app.ImageLayout.GridSize ./ [1 HistologyImageBrowser.BlockColumns];
+
 for tiles = {first, second}
-    cells = arrayfun(@(tile) tile.Layout.Tile, tiles{1});
-    rowOf = ceil(cells / app.ImageLayout.GridSize(2));
-    assert(diff(cells) == 1 && rowOf(1) == rowOf(2), "A section's channels are not next to each other");
+    assert(isequal(tiles{1}(1).Parent, tiles{1}(2).Parent), "A section's channels were drawn apart");
+    check_channels_touch(tiles{1}, flip(flip(app.ImagePanel.InnerPosition(3:4)) ./ grid), "Two sections");
 end
+
+spot = first(1).Parent.Layout;
+assert(spot.Tile + spot.TileSpan(2) < second(1).Parent.Layout.Tile, "The two sections run into each other");
+
+% The channels stay together when the panel takes another shape.
+set_layout(app, "right");
+check_channels_touch(first, [], "Profiles on the right");
+app.Fig.Position(3:4) = [1250 940];
+check_channels_touch(second, [], "A resized window");
+app.Fig.Position(3:4) = [1500 880];
+set_layout(app, "bottom");
+check_channels_touch(first, [], "Profiles back below");
 
 before = second(1).XLim;
 first(2).XLim = place{1};
@@ -3149,6 +3187,16 @@ assert(isequal(first(1).XLim, place{1}) && isequal(second(1).XLim, before), ...
 fig = app.onOpenInFigure();
 closeFig = onCleanup(@() close_if_open(fig)); %#ok<NASGU>
 assert(numel(findobj(fig, Tag = "tilePicture")) == 4, "The figure does not hold every channel");
+
+for shape = {[560 420], [1300 600], [600 900]}
+    fig.Position(3:4) = shape{1};
+
+    for stem = string(app.View.Stem(pairs(1:2)))'
+        tiles = findobj(fig, Type = "axes");
+        tiles = flip(tiles(arrayfun(@(ax) HistologyImageBrowser.tileStem(ax) == stem, tiles)));
+        check_channels_touch(tiles', [], sprintf("A figure of %d by %d", shape{1}));
+    end
+end
 
 % -- One channel: nothing to step to, and no empty split -------------------
 single = find(app.View.NProfiles == 0 & app.View.Stain == "WFA-PV", 1);
@@ -3166,6 +3214,175 @@ row = app.MaxTilesField.Parent;
 right = sum(app.MaxTilesField.Position([1 3]));
 fprintf("- Image row: controls end at %.0f of %.0f px\n", right, row.InnerPosition(3));
 assert(right <= row.InnerPosition(3), "The Image row runs off the panel");
+
+end
+
+function check_channels_touch(tiles, area, what)
+%CHECK_CHANNELS_TOUCH Each channel's picture starts where the one before it ends.
+% With AREA, the room the section has in pixels, the pictures also have to fill
+% it one way or the other: closing the gap must not cost the size.
+
+drawnow
+pause(0.5)
+drawnow
+
+% A resized window lays its tiles out in its own time, which on a busy machine
+% is longer than that.
+began = tic;
+[boxes, joined] = channel_boxes(tiles);
+
+while ~joined && toc(began) < 10
+    pause(0.05)
+    drawnow
+    [boxes, joined] = channel_boxes(tiles);
+end
+
+gaps = boxes(2:end, 1) - sum(boxes(1:end - 1, [1 3]), 2);
+fprintf("- %s: gap %.2f px between pictures of %.0f by %.0f px\n", what, max(gaps), boxes(1, 3:4));
+
+% Rounding a picture's height to whole pixels takes up to one off it, and as
+% much off its width as its shape makes of that. That much has black behind it.
+rounding = boxes(1, 3) / boxes(1, 4) + 0.1;
+assert(all(abs(gaps) < rounding), "%s: %.2f px between the channels", what, max(abs(gaps)));
+
+assert(joined, "%s: the join has nothing behind it", what);
+assert(all(abs(diff(boxes(:, 2))) <= 1), "%s: the channels are not level", what);
+
+if ~isempty(area)
+    filled = [sum(boxes(:, 3)), boxes(1, 4)] ./ area;
+    assert(max(filled) > 0.93, "%s: the pictures fill only %.0f%% of their room", what, 100 * max(filled));
+end
+
+end
+
+function [boxes, joined] = channel_boxes(tiles)
+%CHANNEL_BOXES Where each channel's picture is drawn, and whether the backing that
+% shows through the join is right behind them all.
+
+boxes = zeros(numel(tiles), 4);
+
+for iTile = 1:numel(tiles)
+    boxes(iTile, :) = tile_box(tiles(iTile));
+end
+
+behind = tile_box(findall(tiles(1).Parent, Tag = "channelBacking"));
+joined = all(abs(behind([1 3]) - [boxes(1, 1), sum(boxes(end, [1 3])) - boxes(1, 1)]) < 2) ...
+    && abs(behind(4) - boxes(1, 4)) < 2;
+
+end
+
+function box = tile_box(ax)
+%TILE_BOX Where a tile's picture is drawn among its section's, in pixels.
+
+units = ax.Units;
+ax.Units = "pixels";
+box = tightPosition(ax);
+ax.Units = units;
+
+end
+
+function check_channel_colormaps(rootPath, metadataCSV)
+%CHECK_CHANNEL_COLORMAPS Each channel has a colormap of its own, set from the list,
+% from the channel's own tile, and remembered with the stain.
+
+app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
+closeApp = onCleanup(@() close_browser(app));
+
+app.onResetFilters();
+app.VariantDropDown.Value = "proj";
+app.ColormapStains = strings(0, 1);
+app.ColormapChoices = strings(0, 1);
+app.Colormaps = "gray";
+pairs = find(app.View.Stain == "WFA-PV" & app.View.NProfiles == 1);
+select_row(app, pairs(1));
+app.chooseFromMenu(app.ChannelDropDown, 1);
+
+% -- The list sets the channel on screen, and only that one ----------------
+app.chooseFromMenu(app.ColormapDropDown, "green");
+assert(isequal(app.Colormaps, ["green", "gray"]), "Channel 1's colormap moved channel 2's: %s", ...
+    join(app.Colormaps));
+
+layout = app.ImageLayout;
+picture = tile_pictures(app);
+app.runShortcut("nextChannel");
+check_restretched_in_place(app, layout, picture, "Stepping between colormaps");
+ax = ancestor(picture, "axes");
+assert(app.ColormapDropDown.Value == "gray" && isequal(ax.Colormap, gray(256)), ...
+    "Channel 2 was drawn in channel 1's colormap");
+assert(contains(app.ColormapLabel.Text, "Ch 2"), "The label does not say whose colormap it is");
+
+app.chooseFromMenu(app.ColormapDropDown, "magenta");
+app.runShortcut("previousChannel");
+ax = ancestor(tile_pictures(app), "axes");
+assert(app.ColormapDropDown.Value == "green" && all(ax.Colormap(:, [1 3]) == 0, "all"), ...
+    "Channel 1 did not keep its colormap");
+
+% -- Side by side, each tile has its own, and a click picks the channel ----
+app.runShortcut("toggleChannelSplit");
+stem = app.View.Stem(pairs(1));
+tiles = app.sectionTiles(stem);
+assert(isequal(tiles(1).Colormap, app.tileColormap(1)) && isequal(tiles(2).Colormap, app.tileColormap(2)) ...
+    && ~isequal(tiles(1).Colormap, tiles(2).Colormap), "The channels are not in their own colormaps");
+assert(app.ColormapDropDown.Value == "green", "The list does not start on the first channel");
+
+tiles(2).ButtonDownFcn(tiles(2), []);
+assert(app.ColormapDropDown.Value == "magenta", "Clicking channel 2 did not bring up its colormap");
+app.chooseFromMenu(app.ColormapDropDown, "hot");
+assert(isequal(app.Colormaps, ["green", "hot"]), "The list did not set the clicked channel");
+
+% -- A right-click is about the tile it is on, not the one clicked before --
+tiles = app.sectionTiles(stem);
+menu = app.TileContextMenu;
+menu.ContextMenuOpeningFcn(menu, struct(ContextObject = tiles(1)));
+item = context_menu_item(menu, "Colormap");
+assert(contains(item.Text, "Ch 1") && findobj(item.Children, Text = "green").Checked == "on", ...
+    "The menu does not show the colormap of the channel under the pointer: %s", item.Text);
+choice = findobj(item.Children, Text = "bone");
+choice.MenuSelectedFcn(choice, []);
+tiles = app.sectionTiles(stem);
+assert(isequal(app.Colormaps, ["bone", "hot"]) && isequal(tiles(1).Colormap, bone(256)), ...
+    "The menu did not set the clicked channel: %s", join(app.Colormaps));
+
+fig = app.onOpenInFigure();
+closeFig = onCleanup(@() close_if_open(fig));
+inFigure = findobj(fig, Type = "axes");
+inFigure = inFigure(arrayfun(@(ax) HistologyImageBrowser.tilePage(ax) == 2, inFigure));
+assert(isequal(inFigure.Colormap, hot(256)), "The figure did not take channel 2's colormap");
+clear closeFig
+
+% -- The merge has none ----------------------------------------------------
+app.chooseFromMenu(app.ChannelDropDown, "merge");
+assert(app.ColormapDropDown.Enable == "off", "A colormap was offered for the merge");
+app.chooseFromMenu(app.ChannelDropDown, 1);
+assert(app.ColormapDropDown.Enable == "on", "The colormap did not come back after the merge");
+
+% -- Remembered with the stain, and between sessions -----------------------
+other = find(app.View.Stain ~= "WFA-PV" & app.View.Stain ~= "", 1);
+
+if ~isempty(other)
+    select_row(app, other);
+    app.chooseFromMenu(app.ColormapDropDown, "parula");
+    select_row(app, pairs(end));
+    assert(isequal(app.Colormaps(1:2), ["bone", "hot"]), "The stain came back in %s", join(app.Colormaps));
+end
+
+clear closeApp
+again = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
+closeAgain = onCleanup(@() close_browser(again)); %#ok<NASGU>
+assert(isequal(again.Colormaps(1:2), ["bone", "hot"]) ...
+    && isequal(again.stainColormap("WFA-PV"), again.Colormaps), "The next session lost the colormaps");
+
+% One name, as older sessions saved it, is every channel's.
+setpref(char(again.PrefGroup), "Colormap", "turbo");
+again.loadPreferences();
+assert(isequal(again.Colormaps, "turbo") && again.pageColormap(2) == "turbo", ...
+    "A colormap saved before the channels had their own was not read");
+
+% A view narrower than the picture is widened, inside it, so no gap opens.
+xlim = HistologyImageBrowser.widenView([1 11], [1 101], [200 100]);
+assert(isequal(xlim, [1 51]), "The narrow view became %s", mat2str(xlim));
+assert(isequal(HistologyImageBrowser.widenView([10 90], [1 101], [200 100]), [10 90]), ...
+    "A view wide enough was changed");
 
 end
 
@@ -3623,6 +3840,159 @@ end
 
 end
 
+function check_scale_bar()
+%CHECK_SCALE_BAR Every calibrated image has a bar of the length it says.
+% On a dataset of its own, because one of its images has its calibration taken
+% away here.
+
+[rootPath, metadataCSV] = make_test_dataset(string(tempname));
+dropDataset = onCleanup(@() rmdir(rootPath, "s"));
+
+% The arithmetic first: 1, 2 or 5 times a power of ten, within a quarter.
+micro = string(char(181)) + "m";
+views = [4000, 3999, 8000, 100, 4];
+lengths = [1000, 500, 2000, 20, 1];
+names = ["1 mm", "500 " + micro, "2 mm", "20 " + micro, "1 " + micro];
+
+for iView = 1:numel(views)
+    [microns, name] = HistologyImageBrowser.scaleBarLength(views(iView));
+    assert(abs(microns - lengths(iView)) < 1e-9 && name == names(iView), ...
+        "A view of %g um got a bar of %g, labelled %s", views(iView), microns, name);
+end
+
+app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
+closeApp = onCleanup(@() close_browser(app));
+
+assert(app.ShowScaleBarCheck.Value, "The scale bar is not on by default");
+
+% Its checkbox shares a full row with the output buttons, which must still fit
+% at the width the window first opens at.
+app.Fig.Position(3) = 1500;
+drawnow
+row = getpixelposition(app.FijiButton.Parent, true);
+last = getpixelposition(app.FijiButton, true);
+assert(sum(last([1 3])) <= sum(row([1 3])) + 1, ...
+    "Open in Fiji runs %g px past the end of its row", sum(last([1 3])) - sum(row([1 3])));
+
+pixelSize = 994 / 24;
+composites = find(app.View.CompositePath ~= "" & app.View.ProjPath ~= "");
+
+app.VariantDropDown.Value = "proj";
+app.MaxTilesField.Value = 12;
+app.CatalogTable.Selection = composites(1:2)';
+app.onSelectionChanged();
+drawnow
+
+tiles = scale_bar_tiles(app);
+assert(numel(tiles) == 2, "Expected 2 tiles, found %d", numel(tiles));
+arrayfun(@(ax) check_bar(ax, pixelSize), tiles);
+
+% Zooming in shortens it and keeps it in the corner of what is in view, and an
+% overlay redraw leaves one bar, not two.
+before = bar_microns(tiles(1));
+tiles(1).XLim = [40 60];
+tiles(1).YLim = [30 45];
+drawnow
+check_bar(tiles(1), pixelSize);
+assert(bar_microns(tiles(1)) < before, "The bar did not follow the zoom");
+
+app.refreshOverlays();
+check_bar(tiles(1), pixelSize);
+
+% Off and on, from the checkbox, the menu and the toolbar, with the picture
+% left standing.
+picture = findobj(tiles(1), Tag = "tilePicture");
+item = display_menu_item(app, "Scale Bar");
+item.MenuSelectedFcn(item, struct());
+assert(~app.ShowScaleBarCheck.Value && item.Checked == "off", ...
+    "The Display menu item did not turn the scale bar off");
+assert(isempty(findobj(app.ImagePanel, Tag = "scaleBar")), "The scale bar stayed when switched off");
+assert(~getpref(char(app.PrefGroup), "ShowScaleBar"), "The switch was not remembered");
+
+tool = mirror_tool(app, app.ShowScaleBarCheck);
+assert(tool.State == "off", "The toolbar switch did not follow the menu");
+tool.State = "on";
+tool.ClickedCallback(tool, []);
+assert(isvalid(picture), "Switching the scale bar redrew the picture");
+check_bar(tiles(1), pixelSize);
+
+% One on every channel side by side, and a linked zoom reaches them all.
+app.CatalogTable.Selection = composites(1);
+app.onSelectionChanged();
+app.onToggleChannelSplit();
+drawnow
+
+tiles = scale_bar_tiles(app);
+assert(numel(tiles) == 2, "Expected a tile per channel, found %d", numel(tiles));
+tiles(1).XLim = [40 60];
+tiles(1).YLim = [30 45];
+drawnow
+arrayfun(@(ax) check_bar(ax, pixelSize), tiles);
+app.onToggleChannelSplit();
+
+% A window of its own has them too.
+fig = app.onOpenInFigure();
+closeFig = onCleanup(@() close(fig));
+assert(numel(findobj(fig, Type = "patch", Tag = "scaleBar")) == 1, ...
+    "Open in Figure left the scale bar out");
+
+% A composite PNG has no calibration and takes the projection's.
+app.VariantDropDown.Value = "composite";
+app.onDisplayOptionChanged();
+drawnow
+check_bar(scale_bar_tiles(app), pixelSize);
+
+% A print density is not a calibration, whatever it would convert to.
+row = app.View(composites(1), :);
+imwrite(zeros(96, 128, "uint16"), row.ProjPath, "tif", Resolution = 72);
+app.onLoadData();
+app.VariantDropDown.Value = "proj";
+app.CatalogTable.Selection = find(app.View.Stem == row.Stem);
+app.onSelectionChanged();
+drawnow
+assert(isscalar(scale_bar_tiles(app)), "The uncalibrated image was not drawn");
+assert(isempty(findobj(app.ImagePanel, Tag = "scaleBar")), ...
+    "An uncalibrated image was given a scale bar");
+
+end
+
+function tiles = scale_bar_tiles(app)
+%SCALE_BAR_TILES The axes on screen that have a picture on them.
+
+pictures = findobj(app.ImagePanel, Tag = "tilePicture");
+tiles = arrayfun(@(picture) ancestor(picture, "axes"), pictures);
+
+end
+
+function microns = bar_microns(ax)
+%BAR_MICRONS Length the bar's label gives.
+
+label = findobj(ax, Type = "text", Tag = "scaleBar");
+assert(isscalar(label), "Expected one scale bar label, found %d", numel(label));
+
+parts = split(string(label.String), " ");
+microns = double(parts(1)) * (1 + 999 * (parts(2) == "mm"));
+
+end
+
+function check_bar(ax, pixelSize)
+%CHECK_BAR One bar, as long as its label says, at the bottom right of the view.
+
+bar = findobj(ax, Type = "patch", Tag = "scaleBar");
+assert(isscalar(bar), "Expected one scale bar, found %d", numel(bar));
+
+drawn = (max(bar.XData) - min(bar.XData)) * pixelSize;
+assert(abs(drawn - bar_microns(ax)) < 1e-6 * drawn, ...
+    "The bar is %g um long and says %g", drawn, bar_microns(ax));
+assert(drawn <= diff(ax.XLim) * pixelSize / 4 * (1 + 1e-6), "The bar is over a quarter of the view");
+
+assert(max(bar.XData) < ax.XLim(2) && max(bar.XData) > ax.XLim(2) - 0.1 * diff(ax.XLim), ...
+    "The bar is not at the right of the view");
+assert(ax.YDir == "reverse" && max(bar.YData) < ax.YLim(2) ...
+    && max(bar.YData) > ax.YLim(2) - 0.1 * diff(ax.YLim), "The bar is not at the bottom of the view");
+
+end
+
 function check_filename_pattern(rootPath)
 %CHECK_FILENAME_PATTERN A custom naming scheme reaches the catalog and persists.
 % Covers the whole path a lab with different filenames takes: the parser
@@ -3900,7 +4270,7 @@ function check_contrast_math()
 % stretch each color, and the saved form of the settings comes back checked.
 
 auto = struct(Mode = "percentile", Percentiles = [0 100], Ranges = struct(), ...
-    Scope = "each", Rgb = "linked", Gamma = 1);
+    Scope = "each", Rgb = "linked", Gamma = 1, Channels = struct());
 
 ramp = 0:100;
 
@@ -4004,6 +4374,7 @@ S = fixedRgb;
 S.Percentiles = [1 99];
 S.Scope = "all";
 S.Gamma = 0.7;
+S.Channels = struct(ch2 = struct(Percentiles = [2 98], Gamma = 0.5), rgb = struct(Mode = "fixed"));
 
 [back, ok] = HistologyImageBrowser.decodeContrast(HistologyImageBrowser.encodeContrast(S), auto);
 
@@ -4021,6 +4392,19 @@ assert(isequal(fieldnames(back.Ranges), {'rgb'}) && isequal(back.Ranges.rgb, [10
     "The saved ranges were not checked one by one");
 assert(back.Scope == "all" && back.Rgb == "separate", ...
     "A bad saved contrast setting took the good ones with it");
+
+% What one channel has of its own is checked the same way, and the rest of it is
+% what all channels have.
+back = HistologyImageBrowser.decodeContrast("{""Gamma"":2,""Channels"":{" + ...
+    """ch1"":{""Mode"":""fixed"",""Gamma"":1000}," + ...
+    """ch2"":{""Percentiles"":[5,500],""Gamma"":0.5,""Rgb"":""separate""}," + ...
+    """red"":{""Gamma"":3},""bogus"":{""Gamma"":3},""ch3"":7}}", auto);
+assert(isequal(back.Channels, struct(ch1 = struct(Mode = "percentile"), ch2 = struct(Gamma = 0.5))), ...
+    "The channels' own settings were not checked one by one: %s", jsonencode(back.Channels));
+one = HistologyImageBrowser.channelSettings(back, "ch1");
+two = HistologyImageBrowser.channelSettings(back, "ch2");
+assert(one.Gamma == 2 && two.Gamma == 0.5 && isequal(two.Percentiles, [0 100]), ...
+    "A channel's settings were not its own over those for all channels");
 
 % Fixed with nothing to be fixed to is not fixed.
 back = HistologyImageBrowser.decodeContrast("{""Mode"":""fixed"",""Ranges"":{""ch1"":[9,3]}}", auto);
@@ -4072,7 +4456,7 @@ before = {pictures.CData};
 % The fault itself: narrowing the percentiles did nothing to a composite.
 app.LowPercentileField.Value = 30;
 app.HighPercentileField.Value = 70;
-app.onDisplayOptionChanged();
+app.HighPercentileField.ValueChangedFcn(app.HighPercentileField, []);
 
 check_restretched_in_place(app, layout, pictures, "Narrowing the percentiles");
 assert(~isequal(before, {pictures.CData}), "Narrowing the percentiles changed nothing on a composite");
@@ -4200,14 +4584,16 @@ assert(~isempty(findobj(ui.Axes, Type = "area")), "The window drew no histogram"
 
 % A percentile typed into the Display panel shows up in the window.
 app.LowPercentileField.Value = 5;
-app.onDisplayOptionChanged();
+app.LowPercentileField.ValueChangedFcn(app.LowPercentileField, []);
 assert(ui.LowField.Value == 5, "The window did not follow a percentile set on the panel");
 
 % Gamma typed into the window reaches the settings, and its slider follows.
 ui.GammaField.Value = 2;
 ui.GammaField.ValueChangedFcn(ui.GammaField, []);
 
-assert(app.DisplayGamma == 2, "Gamma typed into the window was not taken");
+key = app.ContrastUi.Channel;
+now = @() HistologyImageBrowser.channelSettings(app.contrastSettings(), key);
+assert(now().Gamma == 2, "Gamma typed into the window was not taken");
 assert(abs(ui.GammaSlider.Value - 1) < 1e-9, "The gamma slider did not follow the field");
 
 % Dragging a level previews on the tiles without saving anything; the release
@@ -4216,7 +4602,6 @@ assert(abs(ui.GammaSlider.Value - 1) < 1e-9, "The gamma slider did not follow th
 % channel each, so the window has that one channel to set.
 group = char(HistologyImageBrowser.PrefGroup);
 savedContrast = getpref(group, "Contrast");
-key = app.ContrastUi.Channel;
 
 assert(key == "ch1" && ui.ChannelDropDown.Enable == "off", ...
     "One channel on screen was offered as %s, with a choice", key);
@@ -4230,7 +4615,7 @@ preview = picture.CData;
 pause(2 * HistologyImageBrowser.LiveContrastInterval);
 ui.WhiteSlider.ValueChangingFcn(ui.WhiteSlider, struct(Value = newWhite));
 
-assert(app.ContrastMode == "fixed", "Dragging White did not switch to a fixed range");
+assert(now().Mode == "fixed", "Dragging White did not switch to a fixed range");
 assert(~isequal(preview, picture.CData), "Dragging White did not preview on the tiles");
 assert(isequal(getpref(group, "Contrast"), savedContrast), "A drag saved its range before the release");
 
@@ -4249,7 +4634,7 @@ assert(ui.ModeDropDown.Value == "fixed" && ui.LowField.Enable == "off", ...
 
 % Auto goes back to the percentiles and keeps the range for later.
 ui.AutoButton.ButtonPushedFcn(ui.AutoButton, []);
-assert(app.ContrastMode == "percentile", "Auto did not go back to the percentiles");
+assert(now().Mode == "percentile", "Auto did not go back to the percentiles");
 assert(isfield(app.ContrastRanges, key), "Auto threw the fixed range away");
 
 % The histogram follows the marked tile.
@@ -4261,8 +4646,8 @@ assert(contains(ui.Header.Text, string(label.UserData)), ...
 
 % Reset puts everything back as the browser opens.
 ui.ResetButton.ButtonPushedFcn(ui.ResetButton, []);
-assert(app.ContrastMode == "percentile" && isempty(fieldnames(app.ContrastRanges)) ...
-    && app.DisplayGamma == 1 && app.ContrastScope == "each" && app.ContrastRgb == "linked" ...
+assert(now().Mode == "percentile" && isempty(fieldnames(app.ContrastRanges)) ...
+    && now().Gamma == 1 && now().Scope == "each" && app.ContrastRgb == "linked" ...
     && isequal([app.LowPercentileField.Value, app.HighPercentileField.Value], ...
         HistologyImageBrowser.DefaultContrastPercentiles), ...
     "Reset did not go back to the defaults");
@@ -4358,9 +4743,11 @@ newWhite = shown(1) + 0.5 * diff(shown);
 ui.WhiteField.Value = newWhite;
 ui.WhiteField.ValueChangedFcn(ui.WhiteField, []);
 
-assert(app.ContrastMode == "fixed" && max(abs(app.ContrastRanges.ch2 - [shown(1) newWhite])) < 1e-9, ...
+assert(app.ContrastChannels.ch2.Mode == "fixed" ...
+    && max(abs(app.ContrastRanges.ch2 - [shown(1) newWhite])) < 1e-9, ...
     "White did not set the second channel's range");
-assert(isfield(app.ContrastRanges, "ch1"), "The first channel was not fixed where it stood");
+assert(app.ContrastMode == "percentile" && ~isfield(app.ContrastRanges, "ch1"), ...
+    "Setting the second channel's range fixed the first as well");
 
 % The merge draws channel 1 in green and channel 2 in magenta, so green is
 % channel 1 alone and red is channel 2 alone.
@@ -4372,7 +4759,7 @@ assert(max(abs(after(:, :, 2) - before(:, :, 2)), [], "all") < 1e-12, ...
 assert(mean(after(:, :, 1), "all") > mean(before(:, :, 1), "all"), ...
     "Lowering the second channel's white did not brighten it");
 assert(contains(app.describeContrast(), "channel 1") && contains(app.describeContrast(), "channel 2"), ...
-    "The status did not name both channels' ranges: %s", app.describeContrast());
+    "The status did not name both channels: %s", app.describeContrast());
 
 % Shown on its own, the second channel is drawn by its own range too, and the
 % window has only that one channel to offer.
@@ -4424,6 +4811,116 @@ after = picture.CData;
 
 assert(isequal(after(:, :, 1), before(:, :, 1)) && mean(after(:, :, 2), "all") > mean(before(:, :, 2), "all"), ...
     "One color's range did not move that color alone");
+
+app.closeContrastWindow();
+reset_contrast(app);
+
+end
+
+function check_split_contrast(rootPath, metadataCSV)
+%CHECK_SPLIT_CONTRAST Side by side, a change made for channel 2 leaves channel 1
+% as it is drawn, in every section and whichever control makes it.
+% Two sections, because a range measured on one of them would move the other's
+% channel 1, and a range left over for channel 1, because switching channel 2 to
+% a fixed range used to bring it back.
+
+app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
+closeApp = onCleanup(@() close_browser(app)); %#ok<NASGU>
+
+reset_contrast(app);
+app.onResetFilters();
+app.VariantDropDown.Value = "proj";
+app.MaxTilesField.Value = 12;
+
+pairs = find(app.View.Stain == "WFA-PV" & app.View.NProfiles == 1 & app.View.NRois == 1);
+
+% The generated sections are equally bright, so the second is dimmed where the
+% browser reads it from: pooling the two has to have something to change.
+for page = 1:2
+    imagePath = app.resolveImagePath(app.View(pairs(2), :));
+    app.loadDisplayImage(imagePath, page);
+    cache = app.ImageCache;
+    key = char(HistologyImageBrowser.measureKey(imagePath) + "|" + page);
+    dimmed = cache(key);
+    dimmed.img = 0.5 * dimmed.img;
+    cache(key) = dimmed;
+end
+
+app.CatalogTable.Selection = pairs(1:2)';
+app.onSelectionChanged();
+app.chooseFromMenu(app.ChannelDropDown, "split");
+app.setContrast(Range = [0 7], Channel = "ch1");
+
+stem = app.drawnStems();
+stem = stem(1);
+pictures = tile_pictures(app);
+pages = arrayfun(@(p) HistologyImageBrowser.tilePage(ancestor(p, "axes")), pictures);
+first = pictures(pages == 1);
+second = pictures(pages == 2);
+assert(numel(first) == 2 && numel(second) == 2, "Two sections were not drawn side by side");
+
+    function changes(what, change)
+        layout = app.ImageLayout;
+        before = {{first.CData}, {second.CData}};
+        change();
+        check_restretched_in_place(app, layout, pictures, what);
+        assert(isequal(before{1}, {first.CData}), "%s for channel 2 changed channel 1", what);
+        assert(~isequal(before{2}, {second.CData}), "%s for channel 2 changed nothing", what);
+    end
+
+    function enter(control, value)
+        control.Value = value;
+        control.ValueChangedFcn(control, []);
+    end
+
+% Clicking channel 2 is enough for the panel's fields and for the window.
+app.setRoiTarget(stem, 2);
+app.runShortcut("adjustContrast");
+ui = app.ContrastUi;
+assert(ui.ChannelDropDown.Value == "ch2", "The window did not open on the channel clicked");
+
+changes("The panel's percentile", @() enter(app.LowPercentileField, 10));
+assert(ui.LowField.Value == 10, "The window did not follow the panel");
+changes("Gamma", @() enter(ui.GammaField, 0.5));
+changes("The window's percentile", @() enter(ui.HighField, 80));
+changes("Measured on", @() enter(ui.ScopeDropDown, "all"));
+changes("White", @() enter(ui.WhiteField, mean(app.ContrastUi.ShownRange)));
+assert(app.LowPercentileField.Enable == "off", "The panel's fields stayed live for a fixed channel");
+
+pause(2 * HistologyImageBrowser.LiveContrastInterval);
+changes("Dragging Black", @() ui.BlackSlider.ValueChangingFcn(ui.BlackSlider, ...
+    struct(Value = mean(app.ContrastUi.ShownRange))));
+changes("Auto", @() ui.AutoButton.ButtonPushedFcn(ui.AutoButton, []));
+changes("Method", @() enter(ui.ModeDropDown, "fixed"));
+
+% Clicking channel 1 moves the panel and the window to it, and choosing it in
+% the window is the same as clicking it.
+app.setRoiTarget(stem, 1);
+assert(ui.ChannelDropDown.Value == "ch1" && ui.GammaField.Value == 1 ...
+    && ui.ModeDropDown.Value == "percentile", "The window did not move to the channel clicked");
+assert(app.LowPercentileField.Enable == "on" && app.LowPercentileField.Value ...
+    == HistologyImageBrowser.DefaultContrastPercentiles(1), "The panel did not move to the channel clicked");
+
+enter(ui.ChannelDropDown, "ch2");
+assert(app.colormapPage() == 2 && app.LowPercentileField.Value == 10 && ui.GammaField.Value == 0.5, ...
+    "Choosing a channel in the window did not choose it on the panel");
+
+% It outlives the session with everything else.
+channels = app.ContrastChannels;
+reset_contrast_properties(app);
+app.loadPreferences();
+assert(isequal(app.ContrastChannels, channels), "One channel's contrast did not survive preferences");
+
+changes("Reset", @() ui.ResetButton.ButtonPushedFcn(ui.ResetButton, []));
+
+% All channels still reaches both.
+enter(ui.ChannelDropDown, "all");
+before = {pictures.CData};
+enter(ui.GammaField, 2);
+assert(~any(cellfun(@isequal, before, {pictures.CData})), "Gamma for all channels missed one");
+assert(isempty(fieldnames(app.ContrastChannels)) || ...
+    ~any(structfun(@(own) isfield(own, "Gamma"), app.ContrastChannels)), ...
+    "A channel kept a gamma of its own over the one for all channels");
 
 app.closeContrastWindow();
 reset_contrast(app);
@@ -4540,10 +5037,12 @@ function reset_contrast_properties(app)
 % what LOADPREFERENCES restores can set it again.
 
 app.ContrastMode = "percentile";
+app.ContrastPercentiles = HistologyImageBrowser.DefaultContrastPercentiles;
 app.ContrastRanges = struct();
 app.ContrastScope = "each";
 app.ContrastRgb = "linked";
 app.DisplayGamma = 1;
+app.ContrastChannels = struct();
 
 end
 

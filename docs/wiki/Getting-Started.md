@@ -45,7 +45,7 @@ folder itself.
 |---|---|---|
 | MATLAB, R2024b to R2025a | Everything | The automated tests run on R2025a. Releases older than R2022a cannot run the browser: it uses `clim` to draw a tile. |
 | Image Processing Toolbox | Drawing and dragging ROIs, placing the brain surface mark, display downsampling in the browser; most of the [Image Processing Tools](Image-Processing-Tools) | Without it, the browser still opens, catalogs, displays and plots. Only ROI drawing and editing and surface placement are disabled. |
-| [Bio-Formats for MATLAB](https://www.openmicroscopy.org/bio-formats/downloads/) (`bfmatlab`) | Showing raw `.czi` in the browser; `extract_czi_metadata`, `parseBfTiff`, `straighten_cortex*` | Optional for the browser. It finds `bfmatlab` automatically in any of these places: on the path, inside or beside this checkout, in `userpath`, or at the folder named by the `BFMATLAB_PATH` environment variable. |
+| [Bio-Formats for MATLAB](https://www.openmicroscopy.org/bio-formats/downloads/) (`bfmatlab`) | Showing raw `.czi` in the browser; `make_czi_projections`, `extract_czi_metadata`, `parseBfTiff`, `straighten_cortex*` | Optional for the browser. It finds `bfmatlab` automatically in any of these places: on the path, inside or beside this checkout, in `userpath`, or at the folder named by the `BFMATLAB_PATH` environment variable. |
 | MATLAB R2024b or newer, with Database Toolbox | Sending records to the [lab database](Lab-Database) | Optional. On an older release the database stays off and everything else works. |
 | R, with `readr dplyr tidyr ggplot2 scales lme4 lmerTest emmeans` | `ECM_Analysis/ecm_analysis.R` | `splines` ships with base R. The script stops with an `install.packages(...)` line if anything is missing. |
 

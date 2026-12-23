@@ -27,6 +27,7 @@ rows = obj.selectedRows();
 if isempty(rows) || height(rows) == 0
     obj.renderProfilePlot();
     obj.setStatus("No section selected.");
+    obj.syncContrastControls();
     obj.syncContrastDialog();
     return
 end
@@ -63,14 +64,17 @@ if obj.showImages()
     end
 
     obj.drawTiles(obj.ImageLayout, drawnRows, activeStem);
+    obj.fitImageTiles();
 end
 
 obj.renderProfilePlot();
 
 report_status(obj, nSelected, nDrawn, rows(1:nDrawn, :));
 
-% The Adjust Contrast window shows the histogram of a tile on screen, and the
-% tiles on screen have just been replaced.
+% The percentile fields show those of a channel on screen, and the Adjust
+% Contrast window the histogram of a tile on screen, and the tiles on screen
+% have just been replaced.
+obj.syncContrastControls();
 obj.syncContrastDialog();
 
 end

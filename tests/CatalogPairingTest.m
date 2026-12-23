@@ -191,6 +191,27 @@ classdef CatalogPairingTest < matlab.unittest.TestCase
             tc.verifyTrue(endsWith(fileparts(C.RoiValues{1}), stem), C.RoiValues{1});
         end
 
+        function aProjectionThatNamesItsMethodIsLeftOut(tc)
+            tc.writeImage("_proj.tif");
+            tc.writeLine("_proj_roi.roi");
+            tc.writeValues("_proj_values.csv");
+            before = build_histology_image_catalog(tc.Root);
+
+            tc.writeImage("_proj-sum.tif");
+            tc.writeLine("_proj-sum_roi.roi");
+            tc.writeValues("_proj-sum_values.csv");
+            tc.writeValues("_proj-max_ACx_values.csv");
+            tc.verifyEqual(build_histology_image_catalog(tc.Root), before, ...
+                "A file measured on another projection changed the section");
+
+            alone = string(tempname);
+            mkdir(alone);
+            tc.addTeardown(@() rmdir(alone, "s"));
+            imwrite(uint8(magic(8)), fullfile(alone, tc.Stem + "_proj-max.tif"), "tif");
+            tc.verifyEqual(height(build_histology_image_catalog(alone)), 0, ...
+                "Such a projection made a section of its own");
+        end
+
         function anEmptyCatalogHasTheSameColumns(tc)
             tc.writeValues("_proj_values.csv");
             full = build_histology_image_catalog(tc.Root);

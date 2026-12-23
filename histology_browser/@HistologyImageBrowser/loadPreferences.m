@@ -43,13 +43,12 @@ end
 apply_sheet_settings(obj, group);
 
 apply_dropdown(obj.VariantDropDown, read_text(group, "Variant", ""));
-apply_dropdown(obj.ColormapDropDown, read_text(group, "Colormap", ""));
+apply_colormaps(obj, read_text(group, "Colormap", ""));
 apply_stain_colormaps(obj, group);
 apply_catalog_columns(obj, group);
 apply_roi_names(obj, group);
 
-apply_numeric(obj.LowPercentileField, read_pref(group, "LowPercentile", []));
-apply_numeric(obj.HighPercentileField, read_pref(group, "HighPercentile", []));
+apply_percentiles(obj, read_pref(group, "LowPercentile", []), read_pref(group, "HighPercentile", []));
 apply_contrast(obj, group);
 apply_numeric(obj.MaxTilesField, read_pref(group, "MaxTiles", []));
 
@@ -58,6 +57,7 @@ apply_checkbox(obj.ShowBandCheck, read_pref(group, "ShowBand", []));
 apply_checkbox(obj.ShowBandGridCheck, read_pref(group, "ShowBandGrid", []));
 apply_checkbox(obj.ColorByIntensityCheck, read_pref(group, "ColorByIntensity", []));
 apply_checkbox(obj.ShowSurfaceCheck, read_pref(group, "ShowSurface", []));
+apply_checkbox(obj.ShowScaleBarCheck, read_pref(group, "ShowScaleBar", []));
 apply_dropdown(obj.ProfileLayoutDropDown, profile_layout_pref(group));
 apply_numeric(obj.ProfileSizeField, read_pref(group, "ProfileSize", []));
 
@@ -213,6 +213,24 @@ end
 
 end
 
+function apply_percentiles(obj, low, high)
+%APPLY_PERCENTILES Restore the percentiles older releases saved on their own.
+% Each is judged by itself before the two are put together, because joining values
+% of the wrong types can fail outright.
+
+if is_percentile(low) && is_percentile(high)
+    obj.ContrastPercentiles = sort(double([low, high]));
+end
+
+end
+
+function tf = is_percentile(value)
+%IS_PERCENTILE True for one number from 0 to 100.
+
+tf = isnumeric(value) && isscalar(value) && isreal(value) && value >= 0 && value <= 100;
+
+end
+
 function apply_contrast(obj, group)
 %APPLY_CONTRAST Restore what the Adjust Contrast window last set, and the
 % contrast remembered for each stain.
@@ -258,7 +276,7 @@ end
 
 defaults = struct(Mode = "percentile", ...
     Percentiles = HistologyImageBrowser.DefaultContrastPercentiles, ...
-    Ranges = struct(), Scope = "each", Rgb = "linked", Gamma = 1);
+    Ranges = struct(), Scope = "each", Rgb = "linked", Gamma = 1, Channels = struct());
 
 keep = false(size(stains));
 
@@ -319,8 +337,28 @@ end
 
 end
 
+function apply_colormaps(obj, value)
+%APPLY_COLORMAPS Restore the colormap each channel was last drawn in.
+% One name, as sessions before the channels had their own saved it, is every
+% channel's.
+
+if are_colormaps(obj, value)
+    obj.Colormaps = split(value, ",")';
+end
+
+obj.syncColormapControls();
+
+end
+
+function tf = are_colormaps(obj, value)
+%ARE_COLORMAPS True when every name in a comma separated list is still offered.
+
+tf = ~ismissing(value) && all(ismember(split(value, ","), string(obj.ColormapDropDown.Items)));
+
+end
+
 function apply_stain_colormaps(obj, group)
-%APPLY_STAIN_COLORMAPS Restore the colormap remembered for each stain.
+%APPLY_STAIN_COLORMAPS Restore the colormaps remembered for each stain.
 % The pairs are dropped rather than trusted when the two saved lists disagree
 % in length, or when a saved colormap is no longer offered, so a stale
 % preference cannot name a colormap the dropdown does not have.
@@ -332,7 +370,7 @@ if isempty(stains) || numel(stains) ~= numel(choices)
     return
 end
 
-keep = stains ~= "" & ~ismissing(stains) & ismember(choices, string(obj.ColormapDropDown.Items));
+keep = stains ~= "" & ~ismissing(stains) & arrayfun(@(value) are_colormaps(obj, value), choices);
 
 obj.ColormapStains = stains(keep);
 obj.ColormapChoices = choices(keep);

@@ -29,7 +29,7 @@ choice(obj, obj.DisplayMenu, obj.ChannelDropDown, "Channel");
 action(obj, obj.DisplayMenu, "Next Channel", "nextChannel", Mirror = obj.NextChannelButton);
 action(obj, obj.DisplayMenu, "Previous Channel", "previousChannel", ...
     Mirror = obj.PreviousChannelButton);
-choice(obj, obj.DisplayMenu, obj.ColormapDropDown, "Colormap");
+obj.buildColormapMenu(obj.DisplayMenu, @() obj.colormapPage());
 choice(obj, obj.DisplayMenu, obj.BackgroundDropDown, "Background");
 
 number(obj, obj.DisplayMenu, {obj.LowPercentileField, obj.HighPercentileField}, ...
@@ -46,8 +46,8 @@ number(obj, obj.DisplayMenu, {obj.MaxTilesField}, ...
 % -- Overlays -------------------------------------------------------------
 % In the order the panel and the tile's right-click menu list them. Four have
 % keys of their own, so the item runs the shortcut and picks up its status
-% message as well as its toggle; the band grid has none, which is what the
-% missing action name says.
+% message as well as its toggle; the band grid and the scale bar have none,
+% which is what the missing action name says.
 toggle(obj, obj.DisplayMenu, obj.ShowRoiCheck, "Line ROI", "toggleRoiOverlay", ...
     Separator = true);
 toggle(obj, obj.DisplayMenu, obj.ShowBandCheck, "Sampling Band", "toggleBandOverlay");
@@ -56,6 +56,7 @@ toggle(obj, obj.DisplayMenu, obj.ColorByIntensityCheck, "Shade ROI by Intensity"
 toggle(obj, obj.DisplayMenu, obj.ShowBandGridCheck, "Band Grid");
 toggle(obj, obj.DisplayMenu, obj.ShowSurfaceCheck, "Brain Surface Marks", ...
     "toggleSurfaceOverlay");
+toggle(obj, obj.DisplayMenu, obj.ShowScaleBarCheck, "Scale Bar");
 
 % -- Profile plot ---------------------------------------------------------
 choice(obj, obj.DisplayMenu, obj.ProfileLayoutDropDown, "Profiles", Separator = true);

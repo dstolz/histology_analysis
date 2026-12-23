@@ -3,13 +3,15 @@ function layout = tileLayout(obj, parent, rows)
 % One tile to a section flows, so the grid follows the shape of the panel. With
 % the channels side by side the grid is fixed instead, because a flowing one
 % would put a section's channels one above the other, or break them across two
-% rows. As many sections share a row as makes the pictures largest.
+% rows. As many sections share a row as makes the pictures largest, and each has
+% BLOCKCOLUMNS columns to itself, of which FITCHANNELBLOCKS gives its channels
+% as many as they fill.
 %
 % Parameters
 %   parent: Panel, figure or layout to put it in.
 %   rows: Catalog rows about to be drawn, for DRAWTILES to be given too.
 %
-% See also DRAWTILES, RENDERSELECTION, ONOPENINFIGURE.
+% See also DRAWTILES, FITCHANNELBLOCKS, RENDERSELECTION, ONOPENINFIGURE.
 
 if ~obj.channelsSplit()
     layout = tiledlayout(parent, "flow", Padding = "tight", TileSpacing = "tight");
@@ -25,8 +27,8 @@ end
 nChannels = max(arrayfun(@(p) HistologyImageBrowser.countPages(p), paths));
 nPerRow = sections_per_row(obj, paths, nChannels);
 
-layout = tiledlayout(parent, ceil(height(rows) / nPerRow), nPerRow * nChannels, ...
-    Padding = "tight", TileSpacing = "tight");
+layout = tiledlayout(parent, ceil(height(rows) / nPerRow), ...
+    nPerRow * HistologyImageBrowser.BlockColumns, Padding = "tight", TileSpacing = "none");
 
 end
 

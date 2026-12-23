@@ -10,7 +10,7 @@ function onExportView(obj, target)
 %   target: File to write, its extension choosing the format. Asked for when
 %       omitted.
 %
-% See also BUILDVIEWFIGURE, EXPORTFILENAME, ONOPENINFIGURE.
+% See also BUILDVIEWFIGURE, EXPORTVIEWNAME, ONOPENINFIGURE.
 
 arguments
     obj
@@ -69,7 +69,8 @@ filters = { ...
 
 target = "";
 
-[fileName, folderName] = uiputfile(filters, 'Export current view', char(obj.exportFileName()));
+[fileName, folderName] = uiputfile(filters, 'Export current view', ...
+    char(obj.exportViewName() + ".png"));
 
 if ~isequal(fileName, 0)
     target = string(fullfile(folderName, fileName));
@@ -103,6 +104,12 @@ if all(isfinite(viewSize)) && all(viewSize > 200)
     fig.Position(3:4) = viewSize;
 end
 
+% Channels side by side are fitted to the size of the figure, which has just
+% changed, and its callback may run only after the export.
+if ~isempty(fig.SizeChangedFcn)
+    fig.SizeChangedFcn(fig, []);
+end
+
 tiles = findobj(fig, Type = "axes");
 
 for V = obj.zoomedViews()
@@ -113,6 +120,7 @@ for V = obj.zoomedViews()
                 && isequal(HistologyImageBrowser.tileStamp(ax, "ImageSize", []), V.ImageSize)
             ax.XLim = V.XLim;
             ax.YLim = V.YLim;
+            HistologyImageBrowser.placeScaleBar(ax);
         end
     end
 end

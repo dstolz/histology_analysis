@@ -22,6 +22,12 @@ obj.ViewGrid.ColumnSpacing = 6;
 obj.ImagePanel = uipanel(obj.ViewGrid, Title = "Images");
 obj.ProfilePanel = uipanel(obj.ViewGrid, Title = "Profiles");
 
+% Channels side by side are fitted to the size of the panel, so they have to be
+% fitted again when it changes. The callback only runs with the automatic
+% resizing off, which the tiled layout in the panel does not depend on.
+obj.ImagePanel.AutoResizeChildren = "off";
+obj.ImagePanel.SizeChangedFcn = @(~,~) obj.fitImageTiles();
+
 % The panel's own default is taken as the starting background so the app opens
 % looking as it did before the color could be chosen; LOADPREFERENCES replaces
 % it when an earlier session picked something else.

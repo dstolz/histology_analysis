@@ -659,15 +659,17 @@ straight to `renderProfilePlot` rather than through the render-key comparison de
 ## Adjusting the contrast
 
 The two fields on the Display panel set each tile's black and white points as percentiles of
-its own pixels, so a dim section and a bright one both fill the screen. **Contrast...** beside
+its own pixels, so a dim section and a bright one both fill the screen. They act on the channel
+the **Colormap** list does, or on every channel of a merge. **Contrast...** beside
 them opens a window for what those two numbers cannot do. **Display > Adjust Contrast...**, a
 tile's right-click menu and `Ctrl+Shift+C` open it too; that is the key Fiji uses for its
 Brightness/Contrast window.
 
-- **Black** and **White** fix a range, in image units, for the channel chosen under
-  **Channel**, the same in every tile, so sections can be compared by eye. The first move
-  starts from the range the marked tile is showing, and every other channel is fixed where it
-  stands, so nothing jumps.
+- **Channel** is what every control below it is for: one channel, leaving the others as they are
+  drawn, or all of them. Side by side, clicking a channel chooses it here, and choosing it here is
+  the same as clicking it.
+- **Black** and **White** fix a range, in image units, the same in every tile, so sections can be
+  compared by eye. The first move starts from the range the marked tile is showing.
 - **Gamma** bends the curve between black and white, `out = in ^ gamma` as in `imadjust` and
   ImageJ. Below 1 lifts faint staining, above 1 sinks it.
 - **Measured on** says where the percentiles are taken. `Each tile` takes them from that tile
@@ -697,7 +699,16 @@ shown and what is exported cannot drift apart.
 Contrast and gamma are display settings. The profiles, the `*values.csv` files and every
 measurement read the original pixels.
 
-### One range per channel
+### Each channel has its own
+
+`ContrastMode`, `ContrastPercentiles`, `ContrastScope` and `DisplayGamma` are for all channels.
+`ContrastChannels` holds what single channels do differently: a struct whose field names are channel
+keys, each with any of `Mode`, `Percentiles`, `Scope` and `Gamma`. `channelSettings` lays a
+channel's own over the ones for all, and everything that stretches a page or describes the stretch
+goes through it. `setContrast(..., Channel = "ch2")` writes one channel's, and with `"all"` (the
+default) it writes the ones for all channels and drops that setting from each channel's own. These
+settings used to be global, so a change made with channel 2 chosen moved channel 1 as well. The
+colors of a composite share one set, under `rgb`; only their ranges are kept color by color.
 
 A fixed range belongs to one channel. `ContrastRanges` is a struct whose field names are channel
 keys (`channelKeys`): `ch1`, `ch2` and so on for the pages of a stack, `rgb` for a composite
@@ -714,8 +725,8 @@ the pooled percentiles in the same way under `All tiles together`.
 
 `tileChannels` lists a tile's channels with their keys, names and colors. The window's
 **Channel** list, the histogram's series, and "all channels" in `setContrast` all come from
-it. When a range is set while the percentiles are in force, `setContrast` fixes every other
-channel of the marked tile at the points it is drawn with, so the other channels do not change.
+it. A channel switched to a fixed range with none of its own starts at the points the marked tile
+draws it with; the other channels stay on their percentiles, in every tile.
 Switching a composite between `Keep color balance` and `Stretch each color` under a fixed range
 carries the range across. Each color takes the `rgb` range, which draws the same picture. Going
 back, `rgb` takes the span from the lowest black to the highest white, which keeps every color's
@@ -723,7 +734,7 @@ range inside it.
 
 ### Remembered for each stain
 
-`rememberStainContrast` and `applyStainContrast` follow the rule the colormap has always had.
+`rememberStainContrast` and `applyStainContrast` follow the rule the colormaps have always had.
 When the selection is all one stain, each contrast change is recorded for that stain, and
 selecting that stain again brings it back before the tiles are drawn. A stain with nothing
 recorded keeps the contrast on screen. A selection of several stains is no stain's, so it
@@ -770,7 +781,7 @@ rendered from it, so a shortcut cannot be advertised in one place and bound in a
 | `Ctrl+H` | Hide or show both together |
 | `Ctrl+O` | Redraw the view in a normal figure |
 | `Ctrl+Shift+O` | Open the marked section's image and ROIs in Fiji |
-| `Ctrl+P` | Export the view to an image file |
+| `Ctrl+P` | Export the view to an image file, named after the subject, section and channel shown |
 | `Ctrl+Shift+F` | Open the folder holding the marked section's image |
 | `F1` | Show the shortcut list |
 | `Ctrl+Shift+D` | Open the Database window of the lab database |
@@ -861,6 +872,21 @@ label readable either way round: over a dark section it disappears and only the 
 and over a bright brightfield one it is what the color reads against. The ROI state badge
 sits in the opposite corner so the two share the top edge without ever colliding.
 
+## The scale bar
+
+**Scale bar** on the Overlays row, on by default, draws a labelled bar at the bottom right of
+every image. `placeScaleBar` picks the longest 1, 2 or 5 times a power of ten that fits a quarter
+of the width in view, and runs again whenever the axes limits change, so the bar stays in its
+corner and stays a round number through a zoom or a pan. **Export View** and **Open in Figure**
+include it.
+
+`tilePixelSize` settles the scale. It believes only a unit ImageJ wrote in the TIFF, not a bare
+resolution tag, which most programs fill with a print density. A tile's axes are in the pixels of
+the image the section is measured on, so an image of another size counts its own pixel size by how
+many of its pixels go into one of those. An image with no unit, such as a composite PNG, takes the
+measured image's scale, provided the two have the same shape. A `.czi` is asked through
+Bio-Formats. With no scale from any of these there is no bar.
+
 ## Right-click on a plot
 
 Every image tile and the profile plot carry a context menu, and it comes up from whatever
@@ -870,7 +896,7 @@ only from bare axes.
 
 A tile's menu names the section it came up on at the top, then offers the rendition, the
 channel (and **Next Channel**), the colormap, the panel background, **Adjust Contrast...**, the
-five overlay switches, **Edit ROI**, **Draw Line**, **Open Containing Folder**, **Open in Fiji**, **Open in
+overlay switches, **Edit ROI**, **Draw Line**, **Open Containing Folder**, **Open in Fiji**, **Open in
 Figure** and **Export View**. The four per-tile items act on the tile that was actually
 right-clicked rather than on the first selected row: they point the ROI controls at that
 section — the same thing a plain left-click on the tile does — and then run the same action
@@ -892,8 +918,8 @@ because the items register with the same mirror list the Display menu uses.
 
 ## Redrawing only what changed
 
-Switching an overlay on or off — **Line ROI**, **Sampling band**, **Shade ROI by intensity**,
-**Band grid** — replaces just the graphics drawn over each image. The tiled layout, the
+Switching an overlay on or off — **Line ROI**, **Sampling band**, **Shade ROI**,
+**Band grid**, **Scale bar** — replaces just the graphics drawn over each image. The tiled layout, the
 images, their contrast stretch, and the axes around them are all left standing, and an ROI
 being dragged keeps the very handle the mouse is holding. On a nine-tile view a sampling
 band toggle went from about 0.82 s to about 0.17 s that way, a little under five times
@@ -931,6 +957,25 @@ Side by side is the `split` choice of the Channel list. `tileLayout` makes a fix
 `drawTiles` draws one tile per page, links each section's tiles with `linkaxes`, and stamps the
 page on each, so `refreshTileImages` knows which page a tile is fixed to. `sectionTiles` returns
 all of a section's tiles, and `tileAxes` the one that carries the ROI handles.
+
+A section's channels meet with no gap between them. A picture keeps its shape, so in a tile wider
+than it is it leaves a gap either side, whatever the layout's `TileSpacing`. `drawTiles` therefore
+puts each section's channels in a layout of their own, and `fitChannelBlocks` gives that layout
+just the width its pictures fill, out of the `BlockColumns` columns `tileLayout` makes for each
+section. It runs again whenever the panel changes size. MATLAB also rounds a picture to whole or half
+pixels, which can leave two channels up to a pixel or so apart, so `drawTiles` puts a black axes
+behind them: a sliver of it doesn't show, where the background would be a white line.
+
+## A colormap for each channel
+
+`Colormaps` holds one colormap name per page, and `setColormap(page, name)` is what every control
+calls. The other pages are written down as they are drawn at that moment, so setting the first
+never moves the rest; a page past the end of the list takes the first one's colormap. The list on
+the panel shows one page at a time, the one `colormapPage` names: the channel shown, or side by side
+the one last clicked. The Colormap submenus are built by `buildColormapMenu`, and a tile's acts on
+the channel that was right-clicked. The merge keeps `MergeColors`. The names are saved joined by
+commas, for the session under `Colormap` and for each stain in `ColormapChoices`; a single name, as
+older sessions saved it, is every channel's.
 
 Every display control shares one callback, so which of the three happened is settled
 by comparing the settings in force against the ones the tiles on screen were drawn from,

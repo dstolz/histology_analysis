@@ -12,7 +12,8 @@ function C = crop_roi_image(imagePath, roi, options)
 % measurement (MEASURE_LINE_PROFILE) reads from. Every page of a multi-page
 % TIFF is cropped, in its own data class, and the TIFF resolution tags and
 % ImageJ description are copied across, so the crop keeps the original's
-% calibration.
+% calibration. The description's "images=" line is left out, because with it
+% ImageJ reads every page after the first from the wrong place.
 %
 % Without rotation the crop is the axis-aligned bounding box of the band, cut
 % straight out of the image: the pixel values are the original ones, unchanged.
@@ -566,7 +567,11 @@ for iPage = 1:numel(pages)
     end
 
     if has_value(source, "ImageDescription")
-        tags.ImageDescription = char(source.ImageDescription);
+        text = page_description(source.ImageDescription);
+
+        if ~isempty(text)
+            tags.ImageDescription = text;
+        end
     end
 
     t.setTag(tags);
@@ -576,6 +581,17 @@ for iPage = 1:numel(pages)
         t.writeDirectory();
     end
 end
+
+end
+
+function text = page_description(text)
+%PAGE_DESCRIPTION The original's ImageDescription without its "images=" line.
+% ImageJ takes that line to mean that the pages follow each other with nothing
+% in between, which holds only for the TIFFs it writes: the Tiff class puts a
+% directory between them. Without it ImageJ finds the pages by their
+% directories, and the other lines (unit, channels, ...) still say the rest.
+
+text = regexprep(char(text), "^images=[^\r\n]*(\r\n|\r|\n)?", "", "lineanchors");
 
 end
 

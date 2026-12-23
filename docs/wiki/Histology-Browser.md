@@ -43,7 +43,7 @@ shortcut. From left to right:
 | **Dataset** | Choose the root folder; Load Dataset (Ctrl+L) |
 | **Sections** | First, previous, next and last section; Select All; Reset filters; mark the selection **Measured** (Ctrl+M) |
 | **Line ROI** | Edit ROI (stays pressed while you edit); Draw Line; Add ROI; Save ROI; Revert; Detect, Mark and Clear the brain surface |
-| **Drawing** | Previous and next channel (Ctrl+Shift+K / Ctrl+K); channels side by side (Ctrl+J): pressed means on; Contrast... (Ctrl+Shift+C); then the overlays Line ROI, Sampling band, Shade ROI by intensity, Band grid, Brain surface: pressed means drawn |
+| **Drawing** | Previous and next channel (Ctrl+Shift+K / Ctrl+K); channels side by side (Ctrl+J): pressed means on; Contrast... (Ctrl+Shift+C); then the overlays Line ROI, Sampling band, Shade ROI, Band grid, Brain surface, Scale bar: pressed means drawn |
 | **Panels** | Data column, Display row: pressed means on screen |
 | **Output** | Open in Figure, Export View, Export Data..., Open in Fiji, Open Folder |
 | **Help** | Keyboard shortcuts (F1) |
@@ -126,8 +126,8 @@ The controls are grouped in rows, each named on the left. The groups are the sam
 
 | Group | Controls |
 |---|---|
-| **Image** | Rendition: `Projection`, `Mid plane`, `Composite`, `Raw`. **Channel**, with an arrow either side to step through them: see [Comparing channels](#comparing-channels). **Colormap**: `gray`, `bone`, `hot`, `parula`, `turbo`, `green`, `magenta`. **Contrast...** (Ctrl+Shift+C) opens the [Adjust Contrast window](#adjust-contrast-window); the two fields after it are the lower and upper percentile, default 0.5% and 99.7%. **Background** of the image panel. **Max tiles** (12). |
-| **Overlays** | **Line ROI** (Ctrl+1), **Sampling band** (Ctrl+2), **Shade ROI by intensity** (Ctrl+3), **Band grid**, **Brain surface** (Ctrl+4). At the right end: **Open in Figure** (Ctrl+O), **Export View** (Ctrl+P), **Export Data...** (Ctrl+Shift+E), **Open in Fiji** (Ctrl+Shift+O). |
+| **Image** | Rendition: `Projection`, `Mid plane`, `Composite`, `Raw`. **Channel**, with an arrow either side to step through them: see [Comparing channels](#comparing-channels). **Colormap** of the channel shown: `gray`, `bone`, `hot`, `parula`, `turbo`, `green`, `magenta`; see [A colormap for each channel](#a-colormap-for-each-channel). **Contrast...** (Ctrl+Shift+C) opens the [Adjust Contrast window](#adjust-contrast-window); the two fields after it are the lower and upper percentile, default 0.5% and 99.7%, of the channel **Colormap** acts on, or of every channel of a merge. **Background** of the image panel. **Max tiles** (12). |
+| **Overlays** | **Line ROI** (Ctrl+1), **Sampling band** (Ctrl+2), **Shade ROI** by intensity (Ctrl+3), **Band grid**, **Brain surface** (Ctrl+4), **Scale bar** (on by default). At the right end: **Open in Figure** (Ctrl+O), **Export View** (Ctrl+P), **Export Data...** (Ctrl+Shift+E), **Open in Fiji** (Ctrl+Shift+O). |
 | **Profiles** | **Position** of the profile plot (`Below images`, `Above images`, `Left of images`, `Right of images`, `Hidden`, `Profiles only`). **Size %**: the plot's share (default 33). **Channels**: `Channel 1`, `All, one plot` (default), `All, separate`. **Normalize** and **over** (`Each trace` / `All traces`). **Distance**: `As measured`, `From line start`, `Percent of line`, `From brain surface`. |
 | **ROI** | **ROI** selector for sections with several ROIs. **Add ROI** (Ctrl+N). **Name ROIs...** **Edit ROI** (Ctrl+E), **Width px** (the width of the ROI being edited, or else of new lines), **Draw Line** (Ctrl+D), **Save ROI** (Ctrl+S), **Revert** (Ctrl+Z). The line below lists the section's ROIs and says what the buttons will act on. |
 | **Surface** | **Detect** (Ctrl+B), **Mark Surface** (Ctrl+Shift+B), **Clear**, and where the mark sits. |
@@ -146,9 +146,9 @@ with a page per channel (`Projection` or `Mid plane`).
   position stay where they are. After the last channel comes the first. The merge isn't one of the
   stops, so two channels alternate.
 - **Side by side.** Choose `Side by side` under **Channel**, or press **Ctrl+J**. Each channel gets
-  a tile of its own, next to each other, with the channel's name in the label. The tiles are
-  locked together: zoom or pan one and the others follow. **Ctrl+J** again goes back to the channel
-  you came from, at the same place.
+  a tile of its own, with the channel's name in the label, and the pictures meet with no gap
+  between them. The tiles are locked together: zoom or pan one and the others follow. **Ctrl+J**
+  again goes back to the channel you came from, at the same place.
 
 With several sections selected, each section's channels sit together and move together, and the
 sections stay independent. **Max tiles** counts sections, not channels. A line ROI is drawn on every
@@ -156,6 +156,18 @@ channel; its drag handles are on the first one, and clicking another channel mov
 
 A tile's label names the channel it shows. A section whose file lacks the chosen channel says so
 on its tile instead of showing another one.
+
+#### A colormap for each channel
+
+Every channel (page) of an image has a colormap of its own, so WFA can be green and PV magenta.
+
+- **One channel shown:** **Colormap** sets that channel's. Step to the next one and set its.
+- **Side by side:** click a channel, then choose its **Colormap**. Or right-click the channel and
+  choose from **Colormap** there.
+
+When an image has several channels, the label beside the list says which one it sets (`Ch 2 map`).
+The merge has fixed colors of its own, so the list is off while it is shown. Like the contrast, the
+colormaps are remembered for the stain on screen and come back when it is selected.
 
 #### Adjust Contrast window
 
@@ -167,21 +179,23 @@ and the tiles follow a slider while you drag it.
 | Control | What it does |
 |---|---|
 | **Histogram** | Pixels of the marked tile, on a log scale. Click another tile to see its histogram. Solid lines are the black and white points that tile is drawn with; the dashed curve is how intensities map to the screen. A merge, channels side by side, or a composite stretched color by color, gets a histogram, a curve and a pair of lines for each channel, in that channel's color. The channel chosen under **Channel** is drawn in front. |
-| **Channel** | Which channel **Black** and **White** are for: one channel of a merge, one color of a composite stretched color by color, or **All channels**. With several channels it starts on the first. Greyed when the tile has only one. |
-| **Black**, **White** | A **fixed range**, in image units, for the chosen channel, the same in every tile, so sections are compared on the same scale. The first move starts from the picture on screen, and every other channel is fixed where it stands, so nothing else changes. |
+| **Channel** | Which channel the controls below are for: one channel of a merge or of a side by side view, one color of a composite stretched color by color, or **All channels**. The other channels stay as they are. With several channels it starts on the first, or side by side on the one you last clicked. Side by side, clicking a channel chooses it here, and choosing it here is the same as clicking it. Greyed when the tile has only one. |
+| **Black**, **White** | A **fixed range**, in image units, for the chosen channel, the same in every tile, so sections are compared on the same scale. The first move starts from the picture on screen. |
 | **Gamma** | Applied after black and white: `out = in ^ gamma`. Below 1 brings up faint staining, above 1 pushes it down. Black and white stay put. Default 1. |
 | **Method** | `Auto (percentiles)` or `Fixed range`. |
 | **Percentiles** | The same two numbers as the panel. Greyed, like the panel's, while a fixed range is in force. |
 | **Measured on** | `Each tile`: every section fills the range on its own. `All tiles together`: one pair of points from every tile on screen, so a dimmer section looks dimmer. |
 | **RGB images** | For composites and other RGB files. `Keep color balance` (default) stretches the three colors together, with one range. `Stretch each color` stretches them separately, which brings up a dim stain, and gives each color a range of its own. |
-| **Auto** / **Reset** | Back to the percentiles, keeping the fixed ranges for later / back to the defaults, with no fixed ranges. |
+| **Auto** / **Reset** | The chosen channel back to the percentiles, keeping its fixed range for later / back to the defaults, with no fixed range. Choose **All channels** to reset every one. |
 
-**Each channel keeps its own range.** The channels of a merge are different stains of unrelated
-brightness, so a range set for channel 2 applies to channel 2 only, in the merge and when it is
-shown on its own. A composite's range is kept apart from the stack's channels, because the two
-are not in the same units. A channel with no range of its own is drawn by its percentiles. The
-status bar, the **Contrast...** button's tooltip and the foot of the window name the fixed ranges
-in force.
+**Each channel keeps its own contrast.** The channels of a section are different stains of unrelated
+brightness, so a range, percentiles, **Measured on** or gamma set for channel 2 apply to channel 2
+only: side by side, in the merge, and when it is shown on its own. A composite's contrast is kept
+apart from the stack's channels, because the two are not in the same units. Its colors have a range
+each when they are stretched separately, and share the rest.
+
+A channel set to **Fixed range** that has no range of its own is drawn by its percentiles. The
+status bar, the **Contrast...** button's tooltip and the foot of the window name it.
 
 **Contrast is remembered for each stain.** When the selected sections are all one stain, the
 contrast set while they are on screen is kept for that stain. Selecting sections of that stain
@@ -206,12 +220,17 @@ profile plot all share it, so you can match a picture to its curve at a glance.
 - **Missing information** is written along the bottom of the tile: no atlas plate (or a plate
   that is not a number) and no profile.
 - **Line ROI**: a circle marks the start point. The **sampling band** around it shows the width
-  the profile averages over. **Shade ROI by intensity** colors the band by the channel the tile
-  shows (channel 1 on a merge or a composite), from each line's own minimum to its maximum, so the
-  same color on two lines is not the same intensity.
+  the profile averages over. **Shade ROI** colors the band by the intensity of the channel the
+  tile shows (channel 1 on a merge or a composite), from each line's own minimum to its maximum, so
+  the same color on two lines is not the same intensity.
 - **ROIs and renditions.** Lines are measured on the projection. A rendition of another shape
   than the projection is shown without ROIs, and its tile says why. Set **Image** to
   `Projection` to see or edit them.
+- **Scale bar** (bottom right): a round length, at most a quarter of the width in view, that
+  changes as you zoom. It is also in **Export View** and **Open in Figure**. The scale comes from
+  the unit Fiji saved in the image. When the image has none, as a composite PNG, it comes from the
+  projection, provided the two have the same shape; they may differ in size. A `.czi` has its own.
+  An image with no scale gets no bar.
 - **ROI target**: the tile that ROI buttons act on has a heavier frame and a filled label ending
   in `(ROI target)`. Click any tile to make it the target. This doesn't change the selection.
 - **Right-click** any part of a tile for a menu:
@@ -368,7 +387,7 @@ labelled `surface`. So a grid of tiles shows which sections you have checked. **
 | **Dataset > Export Selection to Workspace...** or the **Export Data...** button (Ctrl+Shift+E) | A table in the base workspace (default name `histology`), with **one row per ROI** of each selected section. |
 | **Dataset > Export All Data with Profiles to Workspace...** | The same table for every section in the catalog, whatever the filters and selection (default name `histologyAll`). |
 | **Dataset > Export Profiles to File...** (Ctrl+Shift+X), or **Export All Profiles to File...** | Three CSV files: `<name>_rois.csv`, `<name>_profiles.csv` and `<name>_columns.csv`. See [below](#the-exported-files). |
-| **Export View** (Ctrl+P) | The current view (tiles and profile plot, at the zoom on screen), saved to a PNG, TIFF or PDF file. |
+| **Export View** (Ctrl+P) | The current view (tiles and profile plot, at the zoom on screen), saved to a PNG, TIFF or PDF file. The offered name gives the subject, section, hemisphere and stain shown, and the channel when there are several, as in `SUBJ-ID-101_12_L_WFA-PV_ch1.png`. |
 | **Open in Figure** (Ctrl+O) | The current view (tiles and profile plot, placed as the **Position** and **Size %** settings place them) redrawn in an ordinary MATLAB figure, which you can edit further. |
 
 The exported table contains:
@@ -423,7 +442,7 @@ Numbers are written at full precision. An unsaved line is exported as on screen 
 ## Preferences
 
 Window position and size, the root folder, display settings (contrast and gamma included, and the
-colormap and contrast for each stain), catalog columns and the column sort, filename pattern, ROI
+colormaps and contrast for each stain), catalog columns and the column sort, filename pattern, ROI
 names, the width for new lines, the Fiji launcher, and tracker settings (except a tracker named on
 the launch call) are all remembered between sessions. The filters, **Show** and **Sort by** are
 not. They are stored in the MATLAB preference group `HistologyImageBrowser`.
@@ -435,7 +454,7 @@ To start fresh: `rmpref("HistologyImageBrowser")`.
 
 ## Speed notes
 
-- **Overlay toggles and ROI edits redraw only what changed.** Line, band, shading, grid,
+- **Overlay toggles and ROI edits redraw only what changed.** Line, band, shading, grid, scale bar,
   dragging and saving update in place.
 - **Contrast and gamma restretch the tiles in place.** Nothing is read again and the overlays
   stay put, which is what lets the Adjust Contrast sliders preview as you drag them.

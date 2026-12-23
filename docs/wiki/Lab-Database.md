@@ -28,6 +28,7 @@ These runs keep a provenance record:
 | ECM Browser **Save plot** / **Save data** | `histology_analysis/ecm_browser_plot` / `_data` | `sourceFiles` of the analysis | the file saved |
 | ECM Browser **Export bundle** | `histology_analysis/ecm_browser_bundle` | `sourceFiles` of the analysis | the seven files of the bundle |
 | `crop_roi_image` | `histology_analysis/crop_roi_image` | the image, and the `.roi` file and its surface mark file when the line is given as a file | the crop |
+| `make_czi_projections` (not with `DryRun = true`), one per `.czi` | `histology_analysis/make_czi_projections` | the `.czi` | the projections written |
 | `combine_values_csv(..., outCSV=)` | `histology_analysis/combine_values_csv` | the values files in the table, the tracker CSV | the combined CSV |
 
 The browser exports, the ROI save and the surface batch record an image by its size and time,
@@ -44,8 +45,9 @@ to name. A crop leaves out a surface mark made on an earlier line and names it i
 `parameters.surface_mark_not_used`.
 
 A preview is not recorded: `batch_detect_brain_surface(..., DryRun = true)` writes no mark and
-keeps no record; its results table is still written to `OutputCsv`. The tests keep nothing in
-your outbox (see [Testing](#testing)).
+keeps no record; its results table is still written to `OutputCsv`.
+`make_czi_projections(..., DryRun = true)` writes no projection and keeps no record. The tests keep
+nothing in your outbox (see [Testing](#testing)).
 
 Each record is a JSON file in a `.provenance` folder next to the run's first output:
 `<folder>\.provenance\<time>_<step>_<id>.json`. Its format is `histology-provenance/1`. A run
@@ -127,7 +129,8 @@ Each run's record is kept on this computer, in this program's outbox (`histology
 when the run ends. A timer of the client sends what waits, one record at a time, when the
 server answers. The timer starts when the histology browser or the ECM Browser opens, and when
 a run's record is kept, so a script with no window sends too (`histdb.start()` starts it by
-hand; `histdb.flush()` sends at once, after a run). Nothing is sent while a run is going.
+hand; `histdb.flush()` sends at once, after a run). Nothing is sent while a run is going, nor
+between the files of a `make_czi_projections` batch.
 
 Work done while the database was off can be recorded afterwards, from the records on disk:
 `histdb.backfill("D:/GM6001_HISTOLOGY")` puts every record the outbox doesn't hold yet into it,

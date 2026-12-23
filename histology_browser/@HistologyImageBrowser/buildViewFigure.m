@@ -23,9 +23,10 @@ function fig = buildViewFigure(obj, rows, options)
 %
 % Returns
 %   fig: The figure. The plot's axes carries the Tag "profilePlot", and with an
-%       axes per channel the others carry "profileChannelPlot".
+%       axes per channel the others carry "profileChannelPlot". With the
+%       channels side by side, its SizeChangedFcn fits them to its size.
 %
-% See also DRAWTILES, RENDERPROFILEPLOT, APPLYVIEWLAYOUT, ONOPENINFIGURE,
+% See also DRAWTILES, FITCHANNELBLOCKS, RENDERPROFILEPLOT, APPLYVIEWLAYOUT, ONOPENINFIGURE,
 % ONEXPORTVIEW.
 
 arguments
@@ -75,6 +76,12 @@ end
 if ~isempty(profileAxes)
     obj.renderProfilePlot(profileAxes);
     frame_legend(obj, profileAxes);
+end
+
+% After the plot, whose labels take some of the room the pictures had.
+if ~isempty(imageLayout) && obj.channelsSplit()
+    fit_channels(fig, imageLayout);
+    fig.SizeChangedFcn = @(~,~) fit_channels(fig, imageLayout);
 end
 
 end
@@ -156,6 +163,29 @@ profileAxes.Tag = "profilePlot";
 textColor = obj.tileTextColor();
 profileAxes.XColor = textColor;
 profileAxes.YColor = textColor;
+
+end
+
+function fit_channels(fig, imageLayout)
+%FIT_CHANNELS Close the gaps between channels side by side, at this figure size.
+% A layout nested in another does not report its own size, so it is worked out
+% from its share of the figure. The profile plot's labels take a strip of the
+% height as well; allowing too much for them only draws the pictures a little
+% smaller, while too little would open the gap.
+
+if ~isvalid(imageLayout)
+    return
+end
+
+area = fig.InnerPosition(3:4);
+outer = imageLayout.Parent;
+
+if isa(outer, "matlab.graphics.layout.TiledChartLayout")
+    area = area .* flip(imageLayout.Layout.TileSpan ./ outer.GridSize);
+    area(2) = area(2) - 70;
+end
+
+HistologyImageBrowser.fitChannelBlocks(imageLayout, area);
 
 end
 

@@ -157,6 +157,70 @@ classdef BrowserTilesTest < BrowserTestCase
             testCase.verifyEqual(double(picture.YData([1 end])), [1.5 95.5], "AbsTol", 1e-9);
         end
 
+        function theScaleBarIsTrueForEveryRendition(testCase)
+            app = testCase.openBrowser();
+            row = BrowserTilesTest.compositeRow(app);
+
+            % 994 um in 24 px, as the fixture's projections are calibrated.
+            pixelSize = 994 / 24;
+
+            % A composite of half the size says nothing of its scale. A mid plane
+            % of half the size says its pixels are twice as wide.
+            rgb = imread(row.CompositePath);
+            imwrite(rgb(1:2:end, 1:2:end, :), row.CompositePath);
+            mid = imread(row.MidPath);
+            imwrite(mid(1:2:end, 1:2:end), row.MidPath, "tif", Resolution = 1 / (2 * pixelSize), ...
+                Description = sprintf("ImageJ=1.53t\nunit=um\n"));
+
+            testCase.show(app, row.Stem);
+            bars = cell(1, 3);
+            variants = ["proj", "composite", "mid"];
+
+            for iVariant = 1:3
+                app.chooseFromMenu(app.VariantDropDown, variants(iVariant));
+                ax = app.tileAxes(row.Stem);
+                bar = findobj(ax, Type = "patch", Tag = "scaleBar");
+                testCase.assertNumElements(bar, 1, variants(iVariant) + " has no scale bar");
+                bars{iVariant} = [bar.XData(:), bar.YData(:)];
+
+                testCase.verifyEqual(ax.UserData.PixelSize, pixelSize, "RelTol", 1e-4, variants(iVariant));
+
+                % 127 px in view are 5.26 mm, so the bar is 1 mm: 24.1 px.
+                label = findobj(ax, Type = "text", Tag = "scaleBar");
+                testCase.verifyEqual(BrowserTilesTest.words(label), "1 mm", variants(iVariant));
+                testCase.verifyEqual(max(bar.XData) - min(bar.XData), 24.1449, "AbsTol", 0.01, ...
+                    variants(iVariant) + " has a bar of another length");
+            end
+
+            testCase.verifyEqual(bars{2}, bars{1}, "AbsTol", 0.01, "The composite's bar is elsewhere");
+            testCase.verifyEqual(bars{3}, bars{1}, "AbsTol", 0.01, "The mid plane's bar is elsewhere");
+        end
+
+        function anImageOfAnotherShapeHasNoBorrowedScale(testCase)
+            app = testCase.openBrowser();
+            row = BrowserTilesTest.squareComposite(app);
+            testCase.show(app, row.Stem);
+            app.chooseFromMenu(app.VariantDropDown, "composite");
+
+            ax = app.tileAxes(row.Stem);
+            testCase.assertNotEmpty(findobj(ax, Tag = "tileMismatch"), "The shapes were taken for the same");
+            testCase.verifyEmpty(findobj(ax, Tag = "scaleBar"), ...
+                "An image that says nothing of its scale was given the projection's");
+        end
+
+        function theScaleFollowsAProjectionExportedAgain(testCase)
+            app = testCase.openBrowser();
+            stem = BrowserTilesTest.pairStem(app);
+            testCase.show(app, stem);
+            path = app.rowForStem(stem).ProjPath;
+            imwrite(imread(path, 1), path, "tif", Resolution = 1 / 10, ...
+                Description = sprintf("ImageJ=1.53t\nunit=um\n"));
+            app.renderSelection();
+
+            testCase.verifyEqual(app.tileAxes(stem).UserData.PixelSize, 10, "RelTol", 1e-4, ...
+                "The scale bar is of the calibration the file had before");
+        end
+
         function anotherShapeHasNoOverlay(testCase)
             app = testCase.openBrowser();
             row = BrowserTilesTest.squareComposite(app);
@@ -413,22 +477,39 @@ classdef BrowserTilesTest < BrowserTestCase
 
         function theExportIsNamedForWhatItShows(testCase)
             app = testCase.openBrowser();
-            stems = app.View.Stem(app.View.Stain == "WFA-PV" & app.View.NProfiles > 0);
+            stem = BrowserTilesTest.pairStem(app);
+            V = app.View;
+            one = V(V.Stem == stem, :);
+            name = one.SubjectID + "_" + one.SectionID + "_" + one.Hemisphere + "_WFA-PV";
 
-            testCase.show(app, stems(1));
-            testCase.verifyEqual(app.exportFileName(), stems(1) + "_ch1.png");
+            testCase.show(app, stem);
+            testCase.verifyEqual(app.exportViewName(), name + "_ch1");
             app.chooseFromMenu(app.ChannelDropDown, "merge");
-            testCase.verifyEqual(app.exportFileName(), stems(1) + "_merge.png");
+            testCase.verifyEqual(app.exportViewName(), name + "_merge");
+            app.chooseFromMenu(app.ChannelDropDown, "split");
+            testCase.verifyEqual(app.exportViewName(), name + "_channels");
 
+            % Two sections: what they share is named once, and what differs is
+            % named for both.
             app.chooseFromMenu(app.ChannelDropDown, 2);
-            testCase.show(app, stems(1:2));
-            testCase.verifyEqual(app.exportFileName(), "2_sections_ch2.png");
+            other = V.Stem(find(V.Stain == "WFA-PV" & V.NProfiles > 0 & V.Stem ~= stem, 1));
+            testCase.show(app, [stem, other]);
+            name = app.exportViewName();
+            sections = app.selectedRows().SectionID;
+            testCase.verifyTrue(endsWith(name, "_WFA-PV_ch2"), name);
+            testCase.verifyTrue(all(arrayfun(@(id) contains(name, id), sections)), name);
+
+            app.ProfileLayoutDropDown.Value = "only";
+            app.onLayoutOptionChanged();
+            testCase.verifyTrue(endsWith(app.exportViewName(), "_WFA-PV_profiles"), app.exportViewName());
         end
 
         function aChannelWithoutAFixedRangeIsNamed(testCase)
             app = testCase.openBrowser();
             testCase.show(app, BrowserTilesTest.pairStem(app));
-            app.setContrast(Mode = "fixed", Range = [100 2000], Channel = "ch1");
+
+            % For all channels, of which only the one on screen can be given it.
+            app.setContrast(Mode = "fixed", Range = [100 2000]);
             testCase.verifyEqual(app.describeContrast(), "fixed range 100 to 2000");
 
             app.chooseFromMenu(app.ChannelDropDown, 2);
@@ -439,6 +520,24 @@ classdef BrowserTilesTest < BrowserTestCase
             testCase.verifyTrue(startsWith(app.contrastStainNote(), "Channel 2 has no fixed range"), ...
                 "The Adjust Contrast window does not say so");
             testCase.verifyFalse(isfield(app.ContrastRanges, "ch2"), "A range was invented");
+        end
+
+        function aFixedRangeForOneChannelLeavesTheOthersAuto(testCase)
+            app = testCase.openBrowser();
+            testCase.show(app, BrowserTilesTest.pairStem(app));
+            app.chooseFromMenu(app.ChannelDropDown, "split");
+            app.setContrast(Mode = "fixed", Range = [100 2000], Channel = "ch1");
+            app.setContrast(Percentiles = [5 95], Channel = "ch2");
+
+            testCase.verifyEqual(app.describeContrast(), "channel 1: fixed range 100 to 2000; " + ...
+                "channel 2: auto, 5 to 95 percentile of each tile");
+            testCase.verifyFalse(contains(app.contrastStainNote(), "no fixed range"), ...
+                "A channel that is on auto was said to lack a range");
+
+            % Fixed without a range: said, with that channel's own percentiles.
+            app.ContrastChannels.ch2.Mode = "fixed";
+            testCase.verifyTrue(startsWith(app.contrastStainNote(), "Channel 2 has no fixed range " + ...
+                "and is auto-stretched, 5 to 95 percentile of each tile"), app.contrastStainNote());
         end
     end
 

@@ -252,7 +252,8 @@ classdef BrowserLoadTest < BrowserTestCase
                 "ProfileLayout", "ProfileNorm", "ProfileScope", "ProfileDistance", ...
                 "ProfileChannels", "FigureWindowState", "ColormapStains", "ColormapChoices", ...
                 "RoiNameKeys", "RoiNameLabels", "CatalogColumns", "CatalogSortColumn", ...
-                "CatalogSortDirection", "ContrastStains", "ContrastStainSettings"];
+                "CatalogSortDirection", "ContrastStains", "ContrastStainSettings", ...
+                "Contrast", "LowPercentile", "HighPercentile", "ShowScaleBar"];
             wrong = {[], 42, struct(), {1, 2}, ["a", "b"], string(missing)};
 
             app = testCase.bareBrowser();
@@ -277,6 +278,9 @@ classdef BrowserLoadTest < BrowserTestCase
             setpref(BrowserLoadTest.group(), cellstr(names), repmat({struct()}, 1, numel(names)));
             opened = testCase.bareBrowser();
             testCase.verifyTrue(isvalid(opened.Fig), "The browser did not open");
+            testCase.verifyEqual(opened.ContrastPercentiles, ...
+                HistologyImageBrowser.DefaultContrastPercentiles, "A wrong value became a percentile");
+            testCase.verifyEqual(opened.Colormaps, "gray", "A wrong value became a colormap");
         end
 
         function aFirstLaunchHasNoRootFolder(testCase)

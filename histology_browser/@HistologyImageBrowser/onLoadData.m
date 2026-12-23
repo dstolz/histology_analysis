@@ -190,6 +190,7 @@ function clear_image_caches(obj)
 
 obj.ImageCache = containers.Map("KeyType", "char", "ValueType", "any");
 obj.CacheOrder = strings(0, 1);
+obj.PixelSizes = containers.Map("KeyType", "char", "ValueType", "double");
 obj.ChannelProfileCache = containers.Map("KeyType", "char", "ValueType", "any");
 obj.ChannelPages = {};
 obj.ChannelPagesPath = "";

@@ -33,7 +33,8 @@ addpath_nogit(pwd)
 
 That adds the whole repository, including `histology_browser/`, `ECM_Analysis/` and `tools/`.
 The functions in the table below live at the repository root and several call helpers in
-`tools/`, so use `addpath_nogit`, or add both the root and `tools/`.
+`tools/`, so use `addpath_nogit`, or add both the root and `tools/`. `make_czi_projections`
+also needs `histology_browser/`.
 
 ## Histology browser
 
@@ -64,6 +65,7 @@ path (`ecm_export_for_r.m`, `ecm_analysis.R`).
 | [histologyLabeller.m](histologyLabeller.m) | Interactive montage browser for labeling image crops or paired image sets. |
 | [InteractiveAffineOverlay.m](InteractiveAffineOverlay.m) | Keyboard-driven affine overlay tool for aligning a foreground image onto a background image. |
 | [InteractiveRotator.m](InteractiveRotator.m) | Interactive image rotation helper used by other histology workflows. |
+| [make_czi_projections.m](make_czi_projections.m) | Projects `.czi` Z stacks (max, min, mean, median, sum, std) to calibrated TIFFs, `<stem>_proj-<method>.tif`, one page per channel. |
 | [organize_images_by_section_gui.m](organize_images_by_section_gui.m) | GUI that moves each `.czi` file into a folder of its own name, after asking. |
 | [parabola_offset.m](parabola_offset.m) | Computes curves offset from a fitted polynomial, and their arc lengths. |
 | [parseBfTiff.m](parseBfTiff.m) | Reads OME-TIFF data through Bio-Formats and returns image channels plus metadata. |
@@ -79,8 +81,8 @@ path (`ecm_export_for_r.m`, `ecm_analysis.R`).
 ## Dependencies
 
 - MATLAB. Image Processing Toolbox for drawing ROIs and for most of the root tools; Curve Fitting and Parallel Computing toolboxes for the straightening tools.
-- Bio-Formats (`parseBfTiff.m`, `straighten_cortex*.m`, `extract_czi_metadata.m`, and showing
-  raw `.czi` files in the browser).
+- Bio-Formats (`make_czi_projections.m`, `parseBfTiff.m`, `straighten_cortex*.m`,
+  `extract_czi_metadata.m`, and showing raw `.czi` files in the browser).
 - MATLAB R2024b or newer with Database Toolbox, only to send records to the lab database.
 - [histology_browser/](histology_browser/) on the MATLAB path for `ECM_Analysis/`.
 - R, for `ECM_Analysis/ecm_analysis.R`.

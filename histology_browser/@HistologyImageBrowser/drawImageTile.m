@@ -19,7 +19,8 @@ function drawImageTile(obj, ax, row, tileColor, isActive, options)
 %       draggable ROI handles, of which there is one set, and on every tile
 %       drawn outside the browser.
 %
-% See also DRAWTILES, TILEHEADING, TILECOLORS, DRAWROIOVERLAY, ATTACHROIEDITOR, ACTIVEROISTEM, MARKTILE.
+% See also DRAWTILES, TILEHEADING, TILECOLORS, DRAWROIOVERLAY, ATTACHROIEDITOR,
+% DRAWSCALEBAR, ACTIVEROISTEM, MARKTILE.
 
 arguments
     obj
@@ -37,7 +38,7 @@ end
 imagePath = obj.resolveImagePath(row);
 [title, label] = obj.tileHeading(row, imagePath, options.Page, options.ChannelName);
 
-stamp_tile(ax, row, tileColor, options, [], true, label);
+stamp_tile(ax, row, tileColor, options, [], true, label, NaN);
 
 ax.Color = obj.ImageBackground;
 
@@ -69,7 +70,7 @@ centers = (centers - 0.5) .* scale + 0.5;
 
 hImage = image(ax, centers(1, :), centers(2, :), img, CDataMapping = "scaled");
 clim(ax, [0 1]);
-colormap(ax, resolve_colormap(obj.ColormapDropDown.Value));
+colormap(ax, obj.tileColormap(options.Page));
 
 % Hovering the picture used to raise a data tip over whatever was underneath
 % the pointer, which got in the way of reading the section and of dragging an
@@ -89,7 +90,8 @@ hImage.UserData = imageSize;
 % the picture is drawn therefore left every tile that actually had an image on
 % it anonymous, and only the blank ones identifiable -- the exact opposite of
 % what the stamp is for.
-stamp_tile(ax, row, tileColor, options, frameSize, all(mismatch == ""), label);
+stamp_tile(ax, row, tileColor, options, frameSize, all(mismatch == ""), label, ...
+    obj.tilePixelSize(row, imagePath, imageSize, frameSize, all(mismatch == "")));
 
 axis(ax, "image");
 ax.XTick = [];
@@ -99,6 +101,12 @@ ax.YLim = [1 frameSize(1)];
 ax.Box = "on";
 ax.XColor = tileColor;
 ax.YColor = tileColor;
+
+% Channels side by side meet with nothing between them, so the section's frame
+% is only the lines along the top and the bottom.
+if options.ChannelName ~= ""
+    ax.YColor = "none";
+end
 
 hold(ax, "on");
 obj.drawRoiOverlay(ax, row, tileColor);
@@ -111,6 +119,7 @@ if options.Handles && obj.isEditingRow(row)
     obj.attachSurfaceEditor(ax, row);
 end
 
+obj.drawScaleBar(ax);
 note_missing_metadata(ax, row);
 note_mismatch(ax, mismatch);
 place_title(ax, title, tileColor);
@@ -167,7 +176,7 @@ handle.UserData = string(label);
 
 end
 
-function stamp_tile(ax, row, tileColor, options, imageSize, isMeasured, label)
+function stamp_tile(ax, row, tileColor, options, imageSize, isMeasured, label, pixelSize)
 %STAMP_TILE Record on the axes which section it shows and in what color.
 % Anything reaching this axes later -- the ROI editor looking for its own tile,
 % an overlay redrawn mid-drag, a context menu item asked to act on the tile
@@ -176,14 +185,15 @@ function stamp_tile(ax, row, tileColor, options, imageSize, isMeasured, label)
 % TILESTAMP are the readers; this is the one writer, but for SETROITARGET, which
 % moves Handles from one channel to another, and REFRESHTILEIMAGES, which
 % rewords Label when the channel changes. ImageSize is the size of the image the
-% axes are in the pixels of, and empty on a tile with no picture. Measured is
+% axes are in the pixels of, and empty on a tile with no picture. PixelSize is the
+% microns in one of those pixels, NaN when they are not calibrated. Measured is
 % false when that is not the image the ROIs are measured on, so no ROI may be
 % drawn or placed there. Label is the title, without the channel on a side by
 % side tile.
 
 ax.UserData = struct(Stem = string(row.Stem), TileColor = tileColor, ...
     Page = options.Page, Handles = options.Handles, ...
-    ImageSize = imageSize, Measured = isMeasured, Label = label);
+    ImageSize = imageSize, PixelSize = pixelSize, Measured = isMeasured, Label = label);
 
 end
 
@@ -272,21 +282,6 @@ text(ax, 0.02, 0.88, mismatch, ...
     BackgroundColor = [0.35 0.15 0.15], ...
     Margin = 2, ...
     Tag = "tileMismatch");
-
-end
-
-function cmap = resolve_colormap(name)
-%RESOLVE_COLORMAP Build the requested colormap, including two tinted ramps.
-
-switch string(name)
-    case "green"
-        cmap = [zeros(256, 1), linspace(0, 1, 256)', zeros(256, 1)];
-    case "magenta"
-        ramp = linspace(0, 1, 256)';
-        cmap = [ramp, zeros(256, 1), ramp];
-    otherwise
-        cmap = feval(char(name), 256);
-end
 
 end
 
