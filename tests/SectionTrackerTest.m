@@ -484,6 +484,29 @@ classdef SectionTrackerTest < BrowserTestCase
             testCase.verifyEqual(state("grid"), grid);
         end
 
+        function notesAndChangesAreListedApart(testCase)
+            [tracker, state] = SectionTrackerTest.preparedSheet();
+            uids = tracker.column("Row UID");
+            expected = table();
+            expected.Uid = uids(1:2);
+            expected.MeasuredText = ["torn"; ""];
+            SectionTrackerTest.setCell(state, 5, 11, "torn");
+            SectionTrackerTest.setCell(state, 6, 11, "yes");
+            before = state("grid");
+
+            message = SectionTrackerTest.messageOf(@() tracker.updateByUid(uids(1:2), ...
+                {"Measured", "yes"}, expected = expected), "SectionTracker:ChangedSinceLoad");
+
+            % The note was there at the load and the yes was not.
+            parts = split(string(message), string(newline) + newline);
+            testCase.assertNumElements(parts, 2, message);
+            testCase.verifySubstring(parts(1), "1 row(s) hold a note in Measured");
+            testCase.verifySubstring(parts(1), testCase.First + ": Measured holds 'torn'");
+            testCase.verifySubstring(parts(2), "1 row(s) changed since they were loaded");
+            testCase.verifySubstring(parts(2), testCase.Second + ": Measured holds 'yes'");
+            testCase.verifyEqual(state("grid"), before);
+        end
+
         function headersAreMatchedWhateverTheirCase(testCase)
             [tracker, state] = fake_section_tracker();
             SectionTrackerTest.setCell(state, 4, 4, " image  FILENAME");

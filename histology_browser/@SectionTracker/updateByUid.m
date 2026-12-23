@@ -153,7 +153,9 @@ if nChanged > 0
     identifier = "SectionTracker:ChangedSinceLoad";
 end
 
-error(identifier, "%s", strjoin(parts, newline + newline))
+% NEWLINE is a character, and adding two of those gives a number.
+blankLine = string(newline) + newline;
+error(identifier, "%s", strjoin(parts, blankLine))
 
 end
 
