@@ -24,7 +24,8 @@ function [surfaceDistance, hasMark] = ecm_surface_distance(offset, lineLength, d
 %
 % Returns
 %   surfaceDistance: The surface on the profile's distance axis, or NaN when
-%       there is no mark or it cannot be placed.
+%       there is no mark or it cannot be placed. A mark before the line's start
+%       or past its end is not on the line and cannot be placed.
 %   hasMark: True when a mark was there, so a caller can tell a section with
 %       no mark from one whose mark could not be placed (hasMark true,
 %       surfaceDistance NaN).
@@ -44,6 +45,12 @@ span = d(end) - d(1);
 
 if offset < 0 || ~isscalar(lineLength) || ~isfinite(lineLength) || lineLength <= 0 ...
         || ~isfinite(span) || span <= 0
+    return
+end
+
+% Past the end by more than rounding, the mark belongs to another line than the
+% one the profile was measured on.
+if offset > lineLength * (1 + 1e-6)
     return
 end
 

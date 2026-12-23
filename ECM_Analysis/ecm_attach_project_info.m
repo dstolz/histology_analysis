@@ -12,7 +12,10 @@ function histology = ecm_attach_project_info(histology, project, options)
 % it onto the sections:
 %
 %   Treatment    "GM6001" or "Vehicle" on an infused hemisphere; for a
-%                control (no infused hemisphere) "Control L" / "Control R"
+%                control (no infused hemisphere, and Condition "Control")
+%                "Control L" / "Control R". A subject with no infused
+%                hemisphere and another Condition is left missing, with a
+%                warning that names it
 %   Infusion1h, Infusion3h   that hemisphere's infusion columns
 %   CannulaDist  AtlasPlate minus that hemisphere's cannula plate (a control
 %                is measured from ControlCannulaPlate)
@@ -20,6 +23,11 @@ function histology = ecm_attach_project_info(histology, project, options)
 % plus the subject-level columns Condition, LeftCannulaPlate,
 % RightCannulaPlate, Sex, InfusionQuality, GM6001Molarity_uM_ and
 % IncludeInAnalysis.
+%
+% The sheet must give each subject and hemisphere once: a subject listed twice,
+% or with the drug and the vehicle on one side, is an error, because its
+% sections would be repeated. Subjects of the sections that are not in the
+% sheet are printed; their sections are kept, with the sheet's columns missing.
 %
 % Parameters
 %   histology: Sections table (SubjectID, Hemisphere "L"/"R", AtlasPlate, ...).
@@ -57,7 +65,7 @@ else
 end
 
 % "Left"/"Right" in the project sheet -> "L"/"R" used in the image filenames
-hemiCode = @(s) regexprep(strtrim(string(s)), "^(L|R).*$", "$1", "ignorecase");
+hemiCode = @(s) upper(regexprep(strtrim(plain_text(s)), "^(L|R).*$", "$1", "ignorecase"));
 
 P = P(P.SubjectID ~= "" & ~ismissing(P.SubjectID), :);
 projVars = ["SubjectID", "Condition", "LeftCannulaPlate", "RightCannulaPlate", "Sex", ...
@@ -78,18 +86,60 @@ Pdrug.Infusion1h = P.GM6001Infusion1H;
 Pdrug.Infusion3h = P.GM6001Infusion3H;
 
 % controls have no infused hemisphere; keep their subject-level info on both
-isCtl = ~ismember(Pveh.Hemisphere, ["L", "R"]) & ~ismember(Pdrug.Hemisphere, ["L", "R"]);
-Pctl = [Pveh(isCtl, :); Pdrug(isCtl, :)];
-Pctl.Hemisphere = [repmat("L", sum(isCtl), 1); repmat("R", sum(isCtl), 1)];
+noSide = ~ismember(Pveh.Hemisphere, ["L", "R"]) & ~ismember(Pdrug.Hemisphere, ["L", "R"]);
+Pctl = [Pveh(noSide, :); Pdrug(noSide, :)];
+Pctl.Hemisphere = [repmat("L", sum(noSide), 1); repmat("R", sum(noSide), 1)];
 Pctl.Treatment  = repmat("None", height(Pctl), 1);
+
+% without a side only the Condition can say that a subject is a control; for
+% any other, what each hemisphere received is not known
+unknownSide = noSide & ~strcmpi(strtrim(plain_text(P.Condition)), "Control");
+if any(unknownSide)
+    ind = repmat(unknownSide(noSide), 2, 1);
+    Pctl.Treatment(ind) = missing;
+    Pctl.Infusion1h = blank_rows(Pctl.Infusion1h, ind);
+    Pctl.Infusion3h = blank_rows(Pctl.Infusion3h, ind);
+end
 
 Plong = [Pveh; Pdrug; Pctl];
 Plong(~ismember(Plong.Hemisphere, ["L", "R"]), :) = [];   % drop uninfused/NA rows
 
+% a key given twice would repeat every section it matches
+sheetIds = string(Plong.SubjectID);
+[~, first] = unique(sheetIds + "|" + Plong.Hemisphere);
+repeated = true(height(Plong), 1);
+repeated(first) = false;
+if any(repeated)
+    error("ecm_attach_project_info:duplicateKeys", ...
+        "The project sheet gives a hemisphere more than once for %s: " + ...
+        "the subject is listed twice, or the drug and the vehicle are on the same side.", ...
+        strjoin(unique(sheetIds(repeated)), ", "));
+end
+
+sectionIds = plain_text(histology.SubjectID);
+sectionIds(sectionIds == "") = "(no SubjectID)";
+
+unknownIds = unique(string(P.SubjectID(unknownSide)));
+unknownIds = unknownIds(ismember(unknownIds, sectionIds));
+if ~isempty(unknownIds)
+    warning("ecm_attach_project_info:noInfusionSide", ...
+        "No infusion side is given for %s, and the Condition is not Control. Treatment is left missing on these sections.", ...
+        strjoin(unknownIds, ", "));
+end
+
+nSections = height(histology);
 histology = outerjoin(histology, Plong, ...
     Keys = ["SubjectID", "Hemisphere"], ...
     MergeKeys = true, ...
     Type = "left");
+assert(height(histology) == nSections, "ecm_attach_project_info:rowCount", ...
+    "The join gave %d rows for %d sections.", height(histology), nSections);
+
+notInSheet = ~ismember(sectionIds, string(P.SubjectID));
+if any(notInSheet)
+    fprintf("%d of %d sections are of subjects not in the project sheet: %s\n", ...
+        sum(notInSheet), nSections, strjoin(unique(sectionIds(notInSheet)), ", "));
+end
 
 ind = histology.Treatment == "None";
 histology.Treatment(ind) = "Control " + histology.Hemisphere(ind);
@@ -112,9 +162,31 @@ if options.SaveTo ~= ""
         run.input(string(project), Role = "other", Kind = "project_sheet");
     end
     run.willWrite(options.SaveTo);
-    save(options.SaveTo, "histology");
+    try
+        save(options.SaveTo, "histology");
+    catch ME
+        run.fail(ME);
+        rethrow(ME);
+    end
     run.output(options.SaveTo, Kind = "ecm_sections");
     run.finish();
 end
 
+end
+
+function t = plain_text(v)
+%PLAIN_TEXT V as strings, "" where it is missing.
+t = string(v);
+t(ismissing(t)) = "";
+end
+
+function v = blank_rows(v, rows)
+%BLANK_ROWS Clear ROWS of a sheet column to what the join gives an unmatched section.
+if iscell(v)
+    v(rows) = {''};
+elseif islogical(v) || isinteger(v)
+    v(rows) = 0;
+else
+    v(rows) = missing;
+end
 end

@@ -20,7 +20,8 @@ function A = ecm_prepare_analysis_data(T, options)
 % Distances are used in whatever unit the profile was measured in -- microns
 % for a calibrated image, pixels for one without -- so surfaceSearch,
 % peakRange, depthRange, binStep, and a distance-unit smoothing window are all
-% in that same unit.
+% in that same unit. Sections measured in different units (PixelUnit, which the
+% browser exports) are refused, because their depths cannot be put on one axis.
 %
 % Parameters
 %   options.fileVar: Variable naming one profile's section. "" resolves to the
@@ -86,6 +87,8 @@ function A = ecm_prepare_analysis_data(T, options)
 %       distances are differences of floating-point sample positions and do not
 %       compare equal on their own.
 %   options.errorMetric: sem, std, or ci95.
+%   options.allowMixedUnits: Prepare sections whose PixelUnit differ anyway,
+%       their distances taken as they are. A.unit is then "mixed units".
 %   options.verbose: Print per-section progress.
 %   options.sourceFiles: The files T was loaded from (e.g. the saved sections
 %       .mat). Nothing here reads them; they are kept in A.options so what is
@@ -108,6 +111,9 @@ function A = ecm_prepare_analysis_data(T, options)
 %        compared column-wise without re-interpolating.
 %      - diagnostics: One row per input section with its status, message, and
 %        SurfaceMethod.
+%      - unit: The distance unit of the sections that hold samples, from
+%        PixelUnit; "" when T has no such column or it is blank, "mixed units"
+%        when allowMixedUnits let different ones through.
 %      - vars: The variable names and layout that were resolved.
 %      - options, groupVars: The resolved settings.
 %
@@ -137,6 +143,7 @@ arguments
     options.depthRange (1,2) double = [-Inf Inf]
     options.binStep (1,1) double {mustBeNonnegative} = 0
     options.errorMetric (1,1) string {mustBeMember(options.errorMetric,["sem","std","ci95"])} = "sem"
+    options.allowMixedUnits (1,1) logical = false
     options.verbose (1,1) logical = true
     options.sourceFiles (:,1) string = strings(0, 1)
 end
@@ -156,6 +163,8 @@ keepVars = resolve_keep_vars(T, options.keepVars, vars, groupVars);
 % row of one file in the long one. Both are read through the same loop below.
 fileGroups = group_rows(T, vars);
 nFiles = numel(fileGroups);
+
+unit = shared_unit(T, fileGroups, vars, options.allowMixedUnits);
 
 pointTables = cell(nFiles, 1);
 peakRows = cell(nFiles, 1);
@@ -303,6 +312,7 @@ grid = build_grid(pointTables(processed), peakTable, binStep);
 
 A = struct();
 A.options = options;
+A.unit = unit;
 A.vars = vars;
 A.groupVars = groupVars;
 A.aligned = alignedTable;
@@ -473,6 +483,86 @@ end
 
 G = findgroups(string(T.(vars.file)));
 fileGroups = splitapply(@(idx) {idx}, (1:height(T))', G);
+
+end
+
+function unit = shared_unit(T, fileGroups, vars, allowMixed)
+%SHARED_UNIT The one distance unit of every profile that holds samples.
+% A profile without samples adds nothing to the analysis, so its unit is not
+% compared. A profile with no unit differs from one that has a unit.
+
+unit = "";
+
+if ~ismember("PixelUnit", string(T.Properties.VariableNames))
+    return
+end
+
+noUnit = "(no unit)";
+units = string(T.PixelUnit);
+units(ismissing(units)) = "";
+units = strtrim(units);
+units(units == "") = noUnit;
+
+nFiles = numel(fileGroups);
+unitOfFile = strings(nFiles, 1);
+nUnits = zeros(nFiles, 1);
+fileIds = strings(nFiles, 1);
+
+for iFile = 1:nFiles
+    rowIdx = fileGroups{iFile};
+
+    try
+        [d, y] = read_samples(T, rowIdx, vars);
+    catch
+        % The caller's loop reads this profile again and reports the error.
+        continue
+    end
+
+    hasSample = isfinite(d) & isfinite(y);
+
+    if ~any(hasSample)
+        continue
+    end
+
+    if vars.layout == "long"
+        rowIdx = rowIdx(hasSample);
+    end
+
+    fileUnits = unique(units(rowIdx));
+    nUnits(iFile) = numel(fileUnits);
+    unitOfFile(iFile) = strjoin(fileUnits, " and ");
+    fileIds(iFile) = string(T.(vars.file)(rowIdx(1)));
+end
+
+measured = nUnits > 0;
+
+if ~any(measured)
+    return
+end
+
+[found, ~, iFound] = unique(unitOfFile(measured));
+
+if isscalar(found) && all(nUnits(measured) == 1)
+    if found ~= noUnit
+        unit = found;
+    end
+
+    return
+end
+
+if allowMixed
+    unit = "mixed units";
+    return
+end
+
+[~, iMain] = max(accumarray(iFound, 1));
+mainUnit = found(iMain);
+odd = measured & (unitOfFile ~= mainUnit | nUnits > 1);
+
+error("ecm_prepare_analysis_data:MixedUnits", ...
+    "The sections were not all measured in the same distance unit. Most are in %s; these are not: %s. " + ...
+    "Calibrate their images and measure them again, leave them out, or set allowMixedUnits = true.", ...
+    mainUnit, strjoin(fileIds(odd) + " [" + unitOfFile(odd) + "]", ", "))
 
 end
 
