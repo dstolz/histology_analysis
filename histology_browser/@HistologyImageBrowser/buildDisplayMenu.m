@@ -72,6 +72,8 @@ build_roi_submenu(obj);
 % -- Output ---------------------------------------------------------------
 action(obj, obj.DisplayMenu, "Open in Figure", "openInFigure", Separator = true);
 action(obj, obj.DisplayMenu, "Export View", "exportView");
+action(obj, obj.DisplayMenu, "Export Data...", "exportWorkspace");
+action(obj, obj.DisplayMenu, "Open in Fiji", "openInFiji");
 
 % The panel is built before the menu is, so its state is already there to be
 % read and the menu opens agreeing with it.
@@ -117,6 +119,8 @@ action(obj, menu, "Mark Brain Surface", "markSurface", Mirror = obj.MarkSurfaceB
 % through RUNSHORTCUT to an action KEYBINDINGS does not carry.
 press(obj, menu, "Clear Brain Surface", obj.ClearSurfaceButton, ...
     @() obj.onClearSurface());
+
+action(obj, menu, "Next ROI", "nextRoi", Separator = true);
 
 end
 

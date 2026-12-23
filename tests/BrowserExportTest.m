@@ -234,7 +234,7 @@ classdef BrowserExportTest < BrowserTestCase
             testCase.selectStem(app, testCase.Stem);
 
             BrowserExportTest.setPlot(app, "first", "range", "each");
-            testCase.verifyEqual(string(app.ProfileAxes.Title.String), "Channel 1");
+            testCase.verifyEqual(string(app.ProfileAxes.Title.String), "Ch 1 (WFA)");
             testCase.verifyEqual(string(app.ProfileAxes.YLabel.String), ...
                 "normalized intensity (0-1, each trace)");
 

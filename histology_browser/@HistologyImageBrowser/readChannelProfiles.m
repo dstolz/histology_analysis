@@ -23,6 +23,7 @@ function [channels, note] = readChannelProfiles(obj, row, key, P)
 % READPROFILE both give the unsaved geometry its due. Measurements are kept per
 % image and line, so redrawing the plot reads nothing, and the pages of the
 % last section read are kept too, so dragging its line does not reread them.
+% An image is known by MEASUREKEY, so one exported again is measured again.
 %
 % Parameters
 %   row: One catalog row.
@@ -101,7 +102,8 @@ end
 
 lineNote = newer_line_note(obj, row, key);
 
-cacheKey = char(imagePath + sprintf("|%.8g", R.x1, R.y1, R.x2, R.y2, R.strokeWidth));
+imageKey = HistologyImageBrowser.measureKey(imagePath);
+cacheKey = char(imageKey + sprintf("|%.8g", R.x1, R.y1, R.x2, R.y2, R.strokeWidth));
 
 if isKey(obj.ChannelProfileCache, cacheKey)
     others = obj.ChannelProfileCache(cacheKey);
@@ -110,7 +112,7 @@ if isKey(obj.ChannelProfileCache, cacheKey)
 end
 
 try
-    pages = other_pages(obj, imagePath);
+    pages = other_pages(obj, imagePath, imageKey);
 catch ME
     note = string(ME.message);
     return
@@ -182,12 +184,13 @@ end
 
 end
 
-function pages = other_pages(obj, imagePath)
+function pages = other_pages(obj, imagePath, imageKey)
 %OTHER_PAGES Full resolution pixels of every page after the first.
 % Only the last section's are kept: a page is tens of megabytes, and the one
-% case that measures the same pages again is a line being moved over them.
+% case that measures the same pages again is a line being moved over them. They
+% are kept under IMAGEKEY, which names the file's size and time with its path.
 
-if obj.ChannelPagesPath == imagePath
+if obj.ChannelPagesPath == imageKey
     pages = obj.ChannelPages;
     return
 end
@@ -214,6 +217,6 @@ if ismember(lower(string(ext)), [".tif", ".tiff"])
 end
 
 obj.ChannelPages = pages;
-obj.ChannelPagesPath = imagePath;
+obj.ChannelPagesPath = imageKey;
 
 end

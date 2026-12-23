@@ -450,6 +450,12 @@ if N.distance == "surface" && N.nUnmarked > 0
         sum(isnan([N.profiles.surface]) & [N.profiles.channel] == 1));
 end
 
+% These keep their own values, so the intensity axis does not hold for them.
+if N.nUnscaled > 0
+    lines(end + 1, 1) = sprintf("%d trace(s) not scaled: no positive maximum or mean", ...
+        N.nUnscaled);
+end
+
 end
 
 function draw_surface_rules(ax, profiles)
@@ -490,7 +496,8 @@ function [traces, missingLabels, remarks] = read_traces(obj, rows, nDrawn, every
 %
 % With EVERYCHANNEL each ROI contributes a trace per channel of its image, and
 % REMARKS says of which lines the other channels are missing or in doubt, and
-% why. Without it only the values files are read, and no image's pixels.
+% why. Without it only the values files are read, and no image's pixels: an
+% image's header says how many channels it has, which is what names the first.
 
 % Declared with its fields rather than as a bare empty struct, so the first
 % append lands in an array that already has the shape it is growing.
@@ -535,8 +542,16 @@ for iRow = 1:nDrawn
                 remarks(end + 1) = struct(label = label, text = note); %#ok<AGROW>
             end
         else
-            channels = struct(page = 1, name = "Channel 1", ...
+            channels = struct(page = 1, name = "", ...
                 distance = double(P.distance(:)), intensity = double(P.intensity(:)));
+        end
+
+        % Channel 1 by itself is still named after its stain, because that is
+        % what NORMALIZEPROFILES pools the traces of several sections by.
+        if isscalar(channels)
+            names = HistologyImageBrowser.channelNames(row.Stain, ...
+                channel_count(obj.measureImagePath(row)));
+            channels.name = names(1);
         end
 
         % The surface rides along on the trace rather than being looked up

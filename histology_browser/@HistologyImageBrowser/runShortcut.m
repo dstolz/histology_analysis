@@ -39,6 +39,9 @@ switch action
         % No name is passed, so the key asks for one exactly as the menu does.
         obj.onExportWorkspace();
 
+    case "exportProfiles"
+        obj.onExportProfiles();
+
     case "toggleMeasured"
         toggle_measured(obj);
 

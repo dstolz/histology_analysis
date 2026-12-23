@@ -3326,8 +3326,10 @@ assert(isequal(string(S.Properties.VariableNames), ["Distance", "Intensity"]), .
     "Row %d packed its profile under the wrong column names", iRow);
 
 units = string(S.Properties.VariableUnits);
-assert(units(1) == T.PixelUnit(iRow), ...
-    "Row %d measured its distance in %s but reported %s", iRow, units(1), T.PixelUnit(iRow));
+expected = T.PixelUnit(iRow);
+if P.hasData, expected = P.unit; end
+assert(units(1) == expected, ...
+    "Row %d measured its distance in %s but reported %s", iRow, expected, units(1));
 
 assert(T.RoiState(iRow) == R.state, ...
     "Row %d exported ROI state %s rather than %s", iRow, T.RoiState(iRow), R.state);
