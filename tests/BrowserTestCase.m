@@ -2,10 +2,11 @@ classdef (Abstract) BrowserTestCase < matlab.unittest.TestCase
     %BROWSERTESTCASE Base class for tests that open the histology browser.
     %   A test class that derives from this one gets, for the length of the
     %   class: the repository on the path, the lab database client isolated
-    %   (histdb.isolate), and the browser's preference group emptied, then put
-    %   back as it was. openBrowser gives a test a synthetic dataset of its own
-    %   (make_test_dataset) and a browser loaded with it; both go when the test
-    %   ends, so a test may write ROI, values and surface files freely.
+    %   (histdb.isolate), and the browser's preference group emptied before
+    %   each test, then put back as it was. openBrowser gives a test a synthetic
+    %   dataset of its own (make_test_dataset) and a browser loaded with it; both
+    %   go when the test ends, so a test may write ROI, values and surface files
+    %   freely.
     %
     %   The suites run under matlab -batch, where nobody can answer a dialog: a
     %   test must never reach uiconfirm, uigetfile, uiputfile or questdlg.
@@ -33,6 +34,17 @@ classdef (Abstract) BrowserTestCase < matlab.unittest.TestCase
                 rmpref(group);
             end
             testCase.addTeardown(@() BrowserTestCase.restorePreferences(group, saved));
+        end
+    end
+
+    methods (TestMethodSetup)
+        function startFromDefaults(~)
+            % A browser saves its display settings as they change, and the next
+            % one opens with them: each test starts with none saved.
+            group = char(HistologyImageBrowser.PrefGroup);
+            if ispref(group)
+                rmpref(group);
+            end
         end
     end
 

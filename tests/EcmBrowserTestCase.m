@@ -40,6 +40,16 @@ classdef (Abstract) EcmBrowserTestCase < matlab.unittest.TestCase
         end
     end
 
+    methods (TestMethodSetup)
+        function startWithNothingSaved(~)
+            % Each test starts with no saved configuration of an earlier one.
+            group = EcmBrowserTestCase.PrefGroup;
+            if ispref(group)
+                rmpref(group);
+            end
+        end
+    end
+
     methods (Access = protected)
         function [A, histology] = prepareFixture(testCase, varargin)
             %PREPAREFIXTURE The ECM fixture's sections, joined to its project sheet and prepared.
