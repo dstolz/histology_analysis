@@ -56,6 +56,10 @@ end
 
 obj.setBusy("Preparing the '%s' tab ...", obj.SheetTab);
 
+tracker.WaitFcn = @(seconds) obj.setBusy( ...
+    "Waiting %g s for Google before checking the change ...", seconds);
+stopTelling = onCleanup(@() stop_telling(tracker)); %#ok<NASGU>
+
 try
     report = tracker.ensureSchema();
 catch ME
@@ -71,10 +75,19 @@ obj.pushStatus("success", "%s", describe_result(obj.SheetTab, report));
 
 end
 
+function stop_telling(tracker)
+%STOP_TELLING Stop the tracker writing to the status bar.
+
+if isvalid(tracker)
+    tracker.WaitFcn = [];
+end
+
+end
+
 function text = describe_plan(sheetTab, planned)
 %DESCRIBE_PLAN Say what is about to change, before anything does.
 
-parts = "The '" + sheetTab + "' tab will be changed:";
+parts = "Change the '" + sheetTab + "' tab? This will:";
 
 if ~isempty(planned.columnsAdded)
     parts(end+1) = "  - Add " + strjoin("'" + planned.columnsAdded(:)' + "'", " and ") ...
@@ -85,11 +98,12 @@ if planned.uidsAssigned > 0
     parts(end+1) = "  - Give an identifier to " + planned.uidsAssigned + " row(s).";
 end
 
+parts(end+1) = "";
+
 for note = describe_left_alone(planned)
-    parts(end+1) = "  - " + note; %#ok<AGROW>
+    parts(end+1) = note; %#ok<AGROW>
 end
 
-parts(end+1) = "";
 parts(end+1) = "No existing cell is changed. Google Sheets keeps version " + ...
     "history, so this can be undone from File > Version history.";
 
@@ -137,7 +151,8 @@ end
 if ~isempty(report.sharedUids)
     notes(end+1) = numel(report.sharedUids) + " row(s) share an identifier, " ...
         + "usually because a row was copied, and cannot be written to: " ...
-        + strjoin(report.sharedUids, ", ") ...
+        + SectionTracker.listSome(report.sharedUids, ", ", ...
+            "Rows that share an identifier:") ...
         + ". Clear the Row UID of each copy, then run this again.";
 end
 

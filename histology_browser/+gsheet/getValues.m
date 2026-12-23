@@ -1,4 +1,4 @@
-function grid = getValues(credentialsPath, spreadsheetId, range)
+function grid = getValues(credentialsPath, spreadsheetId, range, options)
 %GETVALUES Read a rectangle of cells as text.
 % Cells come back formatted, that is, exactly as they read on screen, so the
 % table this builds matches what someone editing the tracker sees. Numbers stay
@@ -10,6 +10,7 @@ function grid = getValues(credentialsPath, spreadsheetId, range)
 %   spreadsheetId: Spreadsheet ID, not a full URL.
 %   range: A1 notation, e.g. "'Sections'!A1:C9", or a quoted tab name for the
 %     whole tab.
+%   options.rateWaits, options.notify: As GSHEET.REQUEST takes them.
 %
 % Returns
 %   grid: Struct with fields
@@ -24,13 +25,16 @@ arguments
     credentialsPath (1,1) string
     spreadsheetId (1,1) string
     range (1,1) string
+    options.rateWaits (1,2) double = [1 2]
+    options.notify = []
 end
 
 url = "https://sheets.googleapis.com/v4/spreadsheets/" + spreadsheetId ...
     + "/values/" + gsheet.encodeSegment(range) ...
     + "?majorDimension=ROWS&valueRenderOption=FORMATTED_VALUE";
 
-payload = gsheet.authorizedRequest("GET", url, credentialsPath);
+payload = gsheet.authorizedRequest("GET", url, credentialsPath, ...
+    rateWaits = options.rateWaits, notify = options.notify);
 
 grid = struct();
 grid.range = "";

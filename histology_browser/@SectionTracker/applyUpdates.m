@@ -7,15 +7,16 @@ function report = applyUpdates(obj, uids, updates, options)
 % The whole batch, values and timestamps together, goes out as a single request
 % so a row can never be left carrying a new value under an old stamp.
 %
-% options.originals comes from READORIGINALS, read before the tab was. It is
-% needed whenever options.verify is true.
+% With options.verify the cells are read once more, as entered, right before they
+% are written. That copy is what a cell written over by mistake is put back
+% from, and the write is not sent when it shows that the rows, or the cells to
+% be written, changed since the first read.
 
 arguments
     obj (1,1) SectionTracker
     uids (:,1) string
     updates cell
     options.verify (1,1) logical = true
-    options.originals struct = struct()
 end
 
 pairs = validate_updates(obj, updates);
@@ -25,15 +26,20 @@ sheetRows = obj.SheetRows(rows);
 keys = obj.column(obj.KeyColumn);
 keys = keys(rows);
 
-stamp = SectionTracker.timestamp();
-
 writeColumns = [pairs.column, obj.canonicalColumn(obj.UpdatedColumn)];
-writeValues = [pairs.value, stamp];
 writeSheetColumns = zeros(1, numel(writeColumns));
 
 for iColumn = 1:numel(writeColumns)
     writeSheetColumns(iColumn) = obj.columnNumber(writeColumns(iColumn));
 end
+
+if options.verify
+    originals = obj.readOriginals();
+    obj.checkUnmoved(originals, sheetRows, uids, keys, writeColumns, writeSheetColumns);
+end
+
+stamp = SectionTracker.timestamp();
+writeValues = [pairs.value, stamp];
 
 batch = build_batch(obj.SheetName, sheetRows, writeSheetColumns, writeValues);
 
@@ -47,7 +53,7 @@ if options.verify
     % must not read as though it had not been.
     try
         sheetRows = verify_write(obj, uids, keys, writeColumns, writeValues, ...
-            written, options.originals);
+            writeSheetColumns, written, originals);
     catch ME
         if startsWith(ME.identifier, "SectionTracker:Write")
             rethrow(ME)
@@ -194,16 +200,20 @@ end
 
 end
 
-function sheetRows = verify_write(obj, uids, keys, columns, values, written, originals)
+function sheetRows = verify_write(obj, uids, keys, columns, values, sheetColumns, written, originals)
 %VERIFY_WRITE Confirm that every row holds the values that were meant for it.
 % This is the answer to the gap the Sheets API leaves open. It cannot prevent
 % the tab changing between the read and the write, so what the rows hold
 % afterwards is what decides. A row that has moved since is no failure as long
 % as its values moved with it.
 %
+% A cell that already held the value sent to it reads correctly wherever that
+% value went. So each column also has to be where its values were sent, and when
+% one is not, the cells that were written are looked at one by one.
+%
 % Returns where each row sits now.
 
-obj.read();
+obj.read(afterWrite = true);
 
 present = obj.column(obj.UidColumn);
 names = obj.column(obj.KeyColumn);
@@ -233,19 +243,63 @@ for iUid = 1:numel(uids)
     end
 end
 
-if isempty(lost) && isempty(different)
+asExpected = isempty(lost) && isempty(different);
+[inPlace, shifts] = compare_columns(obj, columns, sheetColumns);
+
+if asExpected && inPlace
     return
 end
 
 outcome = obj.recoverCells(written, originals);
 
+if asExpected && outcome.nStray == 0
+    % Every written cell was found where it was sent, or all the columns moved
+    % by the same amount: they moved together, after the write.
+    if outcome.nUnplaced == 0 || all(shifts == shifts(1))
+        return
+    end
+
+    error("SectionTracker:WriteUnconfirmed", ...
+        "Columns were moved while the change was being written. The %d row(s) " + ...
+        "hold what was meant for them, but another cell may have been written " + ...
+        "over. Check the sheet's version history for: %s", ...
+        numel(keys), SectionTracker.listSome(keys, ", "))
+end
+
 if isempty(lost) && outcome.nStray == 0
     error("SectionTracker:WriteUnconfirmed", ...
-        "The sheet reads back differently: %s", strjoin(different, "; "))
+        "The sheet reads back differently in %d cell(s): %s", ...
+        numel(different), SectionTracker.listSome(different, "; "))
 end
 
 error("SectionTracker:WriteMisplaced", ...
-    "The tab changed while it was being written. Meant for: %s. %s", ...
-    strjoin(unique(keys), ", "), outcome.text)
+    "The tab changed while it was being written. Meant for %d row(s): %s. %s", ...
+    numel(keys), SectionTracker.listSome(keys, ", "), outcome.text)
+
+end
+
+function [inPlace, shifts] = compare_columns(obj, columns, sheetColumns)
+%COMPARE_COLUMNS Whether the values were sent to where their columns are now.
+%
+% Returns
+%   inPlace: True when each sheet column written to carries the header meant.
+%   shifts: How far each column now is from where its values were sent, NaN for
+%     one that is gone.
+
+headerIndex = obj.HeaderRow - obj.Grid.firstRow + 1;
+headers = SectionTracker.canonicalHeader(obj.Grid.values(headerIndex, :));
+
+inPlace = true;
+shifts = nan(1, numel(columns));
+
+for iColumn = 1:numel(columns)
+    position = sheetColumns(iColumn) - obj.Grid.firstColumn + 1;
+    inPlace = inPlace ...
+        && SectionTracker.textAt(headers, 1, position) == columns(iColumn);
+
+    if obj.hasColumn(columns(iColumn))
+        shifts(iColumn) = obj.columnNumber(columns(iColumn)) - sheetColumns(iColumn);
+    end
+end
 
 end

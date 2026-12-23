@@ -39,6 +39,10 @@ arguments
     options.dryRun (1,1) logical = false
 end
 
+if ~options.dryRun
+    writing = obj.beginWrite(); %#ok<NASGU>
+end
+
 obj.read();
 
 report = struct( ...
@@ -162,7 +166,7 @@ function read_after_write(obj)
 %READ_AFTER_WRITE Read the tab again, once something has been sent to it.
 
 try
-    obj.read();
+    obj.read(afterWrite = true);
 catch ME
     error("SectionTracker:WriteUnconfirmed", ...
         "The change was sent, but the sheet could not be read afterwards to " + ...
@@ -180,9 +184,7 @@ if nAssigned == 0
     return
 end
 
-% Read again, copy first, so that the rows are the ones there now and the time
-% between reading them and writing to them is as short as it can be.
-originals = obj.readOriginals();
+% Read again, so that the rows are the ones there now.
 obj.read();
 
 blank = rows_to_identify(obj);
@@ -226,6 +228,12 @@ for iRow = 1:nAssigned
         anchorHeader = obj.UidColumn, ...
         anchorValue = uids(iRow)); %#ok<AGROW>
 end
+
+% The copy is the last thing read before the write. A row that moved since, or
+% was given an identifier, stops it.
+originals = obj.readOriginals();
+obj.checkUnmoved(originals, sheetRows, strings(nAssigned, 1), names(blank), ...
+    obj.UidColumn, uidColumn);
 
 before = struct();
 before.uids = existing(existing ~= "");
@@ -286,7 +294,8 @@ end
 
 error("SectionTracker:UidWriteFailed", ...
     "Identifiers were written, but the tab was edited at the same time and " + ...
-    "these rows are not as they were: %s. Check them before running this again.", ...
-    strjoin(unique(wrong, "stable"), ", "))
+    "%d row(s) are not as they were: %s. Check them before running this again.", ...
+    numel(unique(wrong)), SectionTracker.listSome(unique(wrong, "stable"), ", ", ...
+    "Rows whose identifier is not as it was:"))
 
 end

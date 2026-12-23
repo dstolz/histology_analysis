@@ -286,7 +286,7 @@ row = struct( ...
     "SliceID", "", "ImageDate", "", "LaserPower", "", "Notes", "", ...
     "ProcessingID", "", "TrackerUid", "", "Measured", false, ...
     "AtlasPlateText", "", "TrackerMatch", "", "TrackerShare", 0, ...
-    "TrackerFilename", "", "TrackerUpdated", "");
+    "TrackerFilename", "", "TrackerUpdated", "", "TrackerMeasuredText", "");
 
 end
 
@@ -712,11 +712,13 @@ row.ProcessingID = tracker_text(metadataTable, idx, "Processing ID");
 % Carried so a write can be aimed back at the tracker row this came from. The
 % join is by filename stem and tolerates a tracker entry being a prefix of the
 % image name, which is fine for reading but too loose to write through: the
-% identifier says exactly which row, with no matching to redo. The filename and
-% the time stamp are what that row held when it was loaded.
+% identifier says exactly which row, with no matching to redo. The filename, the
+% time stamp and the Measured cell's own text are what that row held when it was
+% loaded.
 row.TrackerUid = tracker_text(metadataTable, idx, SectionTracker.UidColumn);
 row.TrackerFilename = tracker_text(metadataTable, idx, imageFilenameColumn);
 row.TrackerUpdated = tracker_text(metadataTable, idx, SectionTracker.UpdatedColumn);
+row.TrackerMeasuredText = tracker_text(metadataTable, idx, SectionTracker.MeasuredColumn);
 row.Measured = SectionTracker.isMeasured( ...
     tracker_text(metadataTable, idx, SectionTracker.MeasuredColumn));
 

@@ -67,6 +67,10 @@ classdef SectionTracker < handle
         % of handles so a test can drive the whole class against an in-memory
         % grid without a network or a key file.
         Transport struct = struct()
+
+        % Called with a number of seconds before waiting for Google to accept
+        % the read that checks a write, so that the wait can be shown.
+        WaitFcn = []
     end
 
     properties (SetAccess = private)
@@ -74,6 +78,12 @@ classdef SectionTracker < handle
         % Table leaves out unnamed columns and blank rows, and a write that
         % went astray may have landed in one of those.
         Grid struct = struct()
+    end
+
+    properties (Access = private)
+        % A wait for Google lets other callbacks run, and a second write
+        % started from one of them would be checked together with the first.
+        IsWriting (1,1) logical = false
     end
 
     properties (Constant)
@@ -103,7 +113,7 @@ classdef SectionTracker < handle
         % class folder, which is how MATLAB is told they are methods at all.
         % The private block below does the same for the ones it holds.
 
-        read(obj)                       % Read the tab into Table.
+        read(obj, options)              % Read the tab into Table.
 
         report = ensureSchema(obj, options)  % Add the columns a write needs.
 
@@ -156,10 +166,10 @@ classdef SectionTracker < handle
             % class names ranges and nothing else.
 
             transport = struct( ...
-                getValues = @(range) gsheet.getValues( ...
-                    obj.CredentialsPath, obj.SpreadsheetId, range), ...
-                getCells = @(range) gsheet.getCells( ...
-                    obj.CredentialsPath, obj.SpreadsheetId, range), ...
+                getValues = @(range, varargin) gsheet.getValues( ...
+                    obj.CredentialsPath, obj.SpreadsheetId, range, varargin{:}), ...
+                getCells = @(range, varargin) gsheet.getCells( ...
+                    obj.CredentialsPath, obj.SpreadsheetId, range, varargin{:}), ...
                 updateValues = @(updates) gsheet.updateValues( ...
                     obj.CredentialsPath, obj.SpreadsheetId, updates), ...
                 sheetInfo = @() gsheet.sheetInfo( ...
@@ -227,11 +237,132 @@ classdef SectionTracker < handle
         % immediately after a read, and enforcing that is the whole reason the
         % public writes are the two that read first.
         report = applyUpdates(obj, uids, updates, options)
+        view = readEntered(obj, options)
         originals = readOriginals(obj)
+        checkUnmoved(obj, originals, sheetRows, uids, keys, headers, sheetColumns)
         shortfall = sendCells(obj, updates)
         outcome = recoverCells(obj, written, originals)
         rows = rowsForUids(obj, uids)
         uids = requireUids(obj, rows)
+
+        function guard = beginWrite(obj)
+            %BEGINWRITE Keep a second write out until the guard is released.
+
+            if obj.IsWriting
+                error("SectionTracker:Busy", ...
+                    "Another change is still being written. Wait for it to " + ...
+                    "finish, then try again.")
+            end
+
+            obj.IsWriting = true;
+            guard = onCleanup(@() obj.endWrite());
+        end
+
+        function endWrite(obj)
+            %ENDWRITE Let the next write in.
+
+            if isvalid(obj)
+                obj.IsWriting = false;
+            end
+        end
+
+        function settings = patience(obj)
+            %PATIENCE What a read that checks a write asks of the transport.
+            % Without this read a correct write has to be reported as
+            % unconfirmed, so it waits longer than others do for Google's
+            % limit on reads per minute to pass.
+
+            settings = {"rateWaits", [5 15], "notify", @(seconds) obj.announceWait(seconds)};
+        end
+
+        function announceWait(obj, seconds)
+            %ANNOUNCEWAIT Tell whoever asked to know that a wait begins.
+
+            if ~isempty(obj.WaitFcn)
+                obj.WaitFcn(seconds);
+            end
+        end
+    end
+
+    methods (Static, Access = private)
+        function view = viewOf(text, firstRow, firstColumn)
+            %VIEWOF The text of a whole tab with its header row located.
+            %
+            % Returns
+            %   view: Struct with fields text, firstRow, firstColumn,
+            %     headerIndex (row of text, NaN when there is no header row)
+            %     and headers (in canonical spelling).
+
+            view = struct(text = text, firstRow = firstRow, ...
+                firstColumn = firstColumn, headerIndex = NaN, ...
+                headers = strings(1, size(text, 2)));
+
+            if isempty(text)
+                return
+            end
+
+            isKey = SectionTracker.canonicalHeader(text) == SectionTracker.KeyColumn;
+            headerIndex = find(any(isKey, 2), 1, "first");
+
+            if ~isempty(headerIndex)
+                view.headerIndex = headerIndex;
+                view.headers = SectionTracker.canonicalHeader(text(headerIndex, :));
+            end
+        end
+
+        function text = textAt(texts, row, column)
+            %TEXTAT One cell of a read. Google leaves trailing blanks out of it.
+
+            text = "";
+
+            if ~isempty(row) && ~isempty(column) && row >= 1 && column >= 1 ...
+                    && row <= size(texts, 1) && column <= size(texts, 2)
+                text = texts(row, column);
+            end
+        end
+
+        function value = valueAt(cells, row, column)
+            %VALUEAT The same for a read of cells as they were entered.
+
+            value = '';
+
+            if ~isempty(row) && ~isempty(column) && row >= 1 && column >= 1 ...
+                    && row <= size(cells, 1) && column <= size(cells, 2)
+                value = cells{row, column};
+            end
+        end
+
+        function tf = sameEntry(shown, entered)
+            %SAMEENTRY Whether what a cell shows can be what was entered in it.
+            % False only when the two are certainly different. A formula, a
+            % date or a percentage shows something that cannot be compared with
+            % what the cell holds.
+
+            if isempty(entered)
+                tf = shown == "";
+            elseif ischar(entered) || isstring(entered)
+                entered = strtrim(string(entered));
+                tf = startsWith(entered, "=") || shown == entered ...
+                    || "'" + shown == entered;
+            elseif islogical(entered)
+                tf = ~ismember(upper(shown), ["", "TRUE", "FALSE"]) ...
+                    || upper(shown) == upper(string(entered));
+            elseif shown == ""
+                tf = false;
+            elseif isempty(regexp(shown, "^-?\d+(\.\d+)?$", "once"))
+                tf = true;
+            else
+                % A cell may show fewer decimals than it holds.
+                nDecimals = 0;
+
+                if contains(shown, ".")
+                    nDecimals = strlength(extractAfter(shown, "."));
+                end
+
+                tf = abs(entered - str2double(shown)) ...
+                    <= 0.5 * 10 ^ -nDecimals + 1e-9 * abs(entered);
+            end
+        end
     end
 
     methods (Static)
@@ -262,6 +393,42 @@ classdef SectionTracker < handle
 
             stamp = string(datetime("now", TimeZone = "UTC"), ...
                 SectionTracker.TimestampFormat);
+        end
+
+        function text = listSome(items, separator, heading)
+            %LISTSOME The first ten of a list, and how many more there are.
+            % A list of hundreds pushes the rest of a dialog off the screen.
+            % When HEADING is given, a list that is cut short is printed whole
+            % in the command window under it, so that no item is lost.
+
+            arguments
+                items string
+                separator (1,1) string
+                heading (1,1) string = ""
+            end
+
+            maxShown = 10;
+            items = items(:);
+            nMore = numel(items) - maxShown;
+
+            if isempty(items)
+                text = "";
+                return
+            end
+
+            text = strjoin(items(1:min(end, maxShown)), separator);
+
+            if nMore <= 0
+                return
+            end
+
+            text = text + separator + "and " + nMore + " more";
+
+            if heading ~= ""
+                text = text + " (all are listed in the command window)";
+                fprintf("%s\n", heading);
+                fprintf("  %s\n", items);
+            end
         end
 
         function names = consumedColumns()

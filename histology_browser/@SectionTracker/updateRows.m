@@ -4,8 +4,8 @@ function report = updateRows(obj, criteria, updates, options)
 % that read rather than against anything held from before. Between a read and
 % the write that follows it there is still a window in which somebody could
 % reorder the tab, and the Sheets API offers nothing to close it: there is no
-% conditional write. What can be done is to keep the window to one round trip
-% and to check afterwards, which is what VERIFY does.
+% conditional write. What can be done is to look again right before the write and
+% to check afterwards, which is what VERIFY does.
 %
 % Nothing is written unless the criteria match. A write aimed at rows that are
 % no longer there is a mistake worth hearing about, not a no-op to pass over.
@@ -36,11 +36,7 @@ arguments
     options.verify (1,1) logical = true
 end
 
-originals = struct();
-
-if options.verify
-    originals = obj.readOriginals();
-end
+writing = obj.beginWrite(); %#ok<NASGU>
 
 obj.read();
 
@@ -61,8 +57,7 @@ end
 
 uids = obj.requireUids(idx);
 
-report = obj.applyUpdates(uids, updates, ...
-    verify = options.verify, originals = originals);
+report = obj.applyUpdates(uids, updates, verify = options.verify);
 
 end
 

@@ -1,18 +1,26 @@
 function outcome = recoverCells(obj, written, originals)
 %RECOVERCELLS Find where a failed write landed, and put back what it went over.
 % Internal. Called when a read after a write shows that some row does not hold
-% what was meant for it. The tab as it now stands is in obj.Grid.
+% what was meant for it, or that a column is not where its values were sent. The
+% tab as it now stands is in obj.Grid.
 %
 % Somebody inserting, deleting or sorting between the read and the write shifts
 % the cells the ranges name. The values are then at the sheet positions they
 % were sent to, under another header or beside another section. Each row of a
-% write carries one value nothing else in the tab holds, its time stamp or its
-% new identifier. Where that value is still at the position it was sent to,
-% nothing has moved since, and the other cells sent with it can be judged too.
+% write carries a value that marks it, its time stamp or its new identifier.
+% Where that value is still at the position it was sent to, nothing has moved
+% since, and the other cells sent with it can be judged too.
 %
 % A cell is put back only when it still holds exactly what this write put
-% there, and only when its row and its column can both be recognized in
-% ORIGINALS. Everything else is named, for a person to look at.
+% there, when its row and its column can both be recognized in ORIGINALS, and
+% when it was not being edited as ORIGINALS was read. Everything else is named,
+% for a person to look at.
+%
+% A cell can only be written to by its position, and the tab may move once more
+% before that write arrives. So the tab is read again afterwards, and what was
+% put back is judged by the row's own identifier, file name and header. When it
+% did not arrive, nothing more is sent: the message names the cell it was meant
+% for and what is now at the position it was sent to.
 %
 % Parameters
 %   written: Struct array, one element per cell sent, with fields sheetRow,
@@ -22,25 +30,24 @@ function outcome = recoverCells(obj, written, originals)
 %
 % Returns
 %   outcome: Struct with fields
-%      - nStray: Number of cells found where they were not meant to be.
+%      - nStray: Number of cells written over that were not meant to be.
+%      - nUnplaced: Number of cells sent whose row has moved since, so that
+%        what is at the position they were sent to says nothing about them.
 %      - restored: Description of each cell that was put back.
 %      - unrestored: Description of each cell that was not.
 %      - text: Both, as sentences for an error message.
 %
 % See also SECTIONTRACKER/APPLYUPDATES, SECTIONTRACKER/ENSURESCHEMA.
 
-after = obj.Grid.values;
-firstRow = obj.Grid.firstRow;
-firstColumn = obj.Grid.firstColumn;
+tab = SectionTracker.viewOf( ...
+    obj.Grid.values, obj.Grid.firstRow, obj.Grid.firstColumn);
 
-tab = struct();
-tab.text = after;
-tab.headerIndex = obj.HeaderRow - firstRow + 1;
-tab.headers = SectionTracker.canonicalHeader(after(tab.headerIndex, :));
-tab.uidColumn = find(tab.headers == obj.UidColumn, 1);
-tab.keyColumn = find(tab.headers == obj.KeyColumn, 1);
+after = tab.text;
+firstRow = tab.firstRow;
+firstColumn = tab.firstColumn;
 
 nStray = 0;
+nUnplaced = 0;
 restored = strings(0, 1);
 unrestored = strings(0, 1);
 
@@ -48,15 +55,20 @@ handled = false(size(after));
 labels = strings(0, 1);
 rows = [];
 columns = [];
-values = {};
+entries = {};
 
 for iCell = 1:numel(written)
     this = written(iCell);
     row = this.sheetRow - firstRow + 1;
     column = this.sheetColumn - firstColumn + 1;
+    anchorColumn = this.anchorColumn - firstColumn + 1;
 
-    if text_at(after, row, this.anchorColumn - firstColumn + 1) ~= this.anchorValue ...
-            || text_at(after, row, column) ~= strtrim(this.value)
+    if SectionTracker.textAt(after, row, anchorColumn) ~= this.anchorValue
+        nUnplaced = nUnplaced + 1;
+        continue
+    end
+
+    if SectionTracker.textAt(after, row, column) ~= strtrim(this.value)
         continue
     end
 
@@ -64,23 +76,32 @@ for iCell = 1:numel(written)
         handled(row, column) = true;
     end
 
-    if text_at(tab.headers, 1, column) == this.header && is_meant_row(tab, row, this)
+    if SectionTracker.textAt(tab.headers, 1, column) == this.header ...
+            && is_meant_row(tab, row, this)
+        continue
+    end
+
+    entry = original_entry(tab, originals, row, column);
+
+    % A cell that already held the value sent to it has lost nothing.
+    if entry.found && entry.settled && ~isnumeric(entry.value) ...
+            && ~islogical(entry.value) && string(entry.value) == this.value
         continue
     end
 
     nStray = nStray + 1;
-    label = describe_cell(tab, row, column, this.sheetRow, this.sheetColumn);
-    [found, original] = original_value(tab, originals, row, column);
+    label = describe_cell(tab, row, column);
+    reason = why_not_put_back(tab, entry, column);
 
-    if ~found || ~can_put_back(tab, original, column)
-        unrestored(end+1, 1) = label; %#ok<AGROW>
+    if reason ~= ""
+        unrestored(end+1, 1) = label + ", " + reason; %#ok<AGROW>
         continue
     end
 
     labels(end+1, 1) = label; %#ok<AGROW>
     rows(end+1) = this.sheetRow; %#ok<AGROW>
     columns(end+1) = this.sheetColumn; %#ok<AGROW>
-    values{end+1} = original; %#ok<AGROW>
+    entries{end+1} = entry; %#ok<AGROW>
 end
 
 % A marking value found anywhere else was moved there after it was written. What
@@ -96,43 +117,30 @@ for iStray = 1:numel(strayRows)
     end
 
     nStray = nStray + 1;
-    unrestored(end+1, 1) = describe_cell(tab, row, column, ...
-        row + firstRow - 1, column + firstColumn - 1); %#ok<AGROW>
+    unrestored(end+1, 1) = describe_cell(tab, row, column) ...
+        + ", moved since it was written"; %#ok<AGROW>
 end
 
 if ~isempty(rows)
-    putBack = put_back(obj, rows, columns, values);
-    restored = labels(putBack);
-    unrestored = [unrestored; labels(~putBack)];
+    problems = put_back(obj, rows, columns, entries);
+    isBack = problems == "";
+    restored = labels(isBack);
+    unrestored = [unrestored; labels(~isBack) + ", " + problems(~isBack)];
 end
 
 outcome = struct();
 outcome.nStray = nStray;
+outcome.nUnplaced = nUnplaced;
 outcome.restored = restored;
 outcome.unrestored = unrestored;
-outcome.text = describe(restored, unrestored);
+outcome.text = describe(restored, unrestored, originals.readAt);
 
 end
 
-function text = text_at(texts, row, column)
-%TEXT_AT One cell of the tab. Google leaves trailing blanks out of a read.
+function text = named_text(view, row, header)
+%NAMED_TEXT One named column of a row, blank when the tab has no such column.
 
-text = "";
-
-if row >= 1 && column >= 1 && row <= size(texts, 1) && column <= size(texts, 2)
-    text = texts(row, column);
-end
-
-end
-
-function text = row_text(tab, row, column)
-%ROW_TEXT One named column of a row, blank when the tab has no such column.
-
-text = "";
-
-if ~isempty(column)
-    text = text_at(tab.text, row, column);
-end
+text = SectionTracker.textAt(view.text, row, find(view.headers == header, 1));
 
 end
 
@@ -140,8 +148,8 @@ function tf = is_meant_row(tab, row, this)
 %IS_MEANT_ROW True when a row is the one a value was written for.
 
 tf = row > tab.headerIndex ...
-    && row_text(tab, row, tab.uidColumn) == this.uid ...
-    && row_text(tab, row, tab.keyColumn) == this.key;
+    && named_text(tab, row, SectionTracker.UidColumn) == this.uid ...
+    && named_text(tab, row, SectionTracker.KeyColumn) == this.key;
 
 end
 
@@ -163,13 +171,60 @@ end
 
 end
 
-function [found, original] = original_value(tab, originals, row, column)
-%ORIGINAL_VALUE What a cell held before, looked up by its row and its header.
+function rows = find_entry(view, uid, key)
+%FIND_ENTRY Rows of a read that carry an identifier or, failing that, a file name.
 
-found = false;
-original = '';
+rows = zeros(0, 1);
+isEntry = (1:size(view.text, 1))' > view.headerIndex;
 
-header = text_at(tab.headers, 1, column);
+if uid ~= ""
+    rows = find(isEntry & column_text(view, SectionTracker.UidColumn) == uid);
+end
+
+if isempty(rows) && key ~= ""
+    rows = find(isEntry & column_text(view, SectionTracker.KeyColumn) == key);
+end
+
+end
+
+function text = column_text(view, header)
+%COLUMN_TEXT One named column of a read, blank when it is absent.
+
+column = find(view.headers == header, 1);
+
+if isempty(column)
+    text = strings(size(view.text, 1), 1);
+else
+    text = view.text(:, column);
+end
+
+end
+
+function tf = is_blank_in_nameless_rows(view, header)
+%IS_BLANK_IN_NAMELESS_ROWS True when no row without a file name holds anything here.
+
+isEntry = (1:size(view.text, 1))' > view.headerIndex;
+isNameless = isEntry & column_text(view, SectionTracker.KeyColumn) == "";
+values = column_text(view, header);
+tf = all(values(isNameless) == "");
+
+end
+
+function entry = original_entry(tab, originals, row, column)
+%ORIGINAL_ENTRY What a cell held before, looked up by its row and its header.
+%
+% Returns
+%   entry: Struct with fields
+%      - found: True when the cell was recognized in the originals.
+%      - settled: True when the read just before the originals agrees with them.
+%      - value: What the cell held, as it was entered.
+%      - header, uid, key: What the cell is recognized by. A row with no file
+%        name has no identity: uid and key are then both blank.
+
+header = SectionTracker.textAt(tab.headers, 1, column);
+entry = struct(found = false, settled = false, value = '', ...
+    header = header, uid = "", key = "");
+
 originalColumn = find(originals.headers == header);
 
 if header == "" || row <= tab.headerIndex ...
@@ -177,147 +232,204 @@ if header == "" || row <= tab.headerIndex ...
     return
 end
 
-originalUids = column_text(originals, SectionTracker.UidColumn);
-originalKeys = column_text(originals, SectionTracker.KeyColumn);
-
-uid = row_text(tab, row, tab.uidColumn);
-key = row_text(tab, row, tab.keyColumn);
-
-originalRow = [];
-
-if uid ~= ""
-    originalRow = find(originalUids == uid);
-end
+uid = named_text(tab, row, SectionTracker.UidColumn);
+key = named_text(tab, row, SectionTracker.KeyColumn);
 
 % The identifier may be the very thing that was written over. The file name
 % then finds the row, as long as only one row has it.
-if isempty(originalRow) && key ~= "" && sum(tab.text(:, tab.keyColumn) == key) == 1
-    originalRow = find(originalKeys == key);
+originalRow = find_entry(originals, uid, "");
+
+if isempty(originalRow) && key ~= "" && isscalar(find_entry(tab, "", key))
+    originalRow = find_entry(originals, "", key);
 end
 
-if numel(originalRow) == 1
-    original = originals.cells{originalRow, originalColumn};
-    found = true;
+before = originals.before;
+
+if isscalar(originalRow)
+    entry.found = true;
+    entry.value = originals.cells{originalRow, originalColumn};
+    entry.uid = named_text(originals, originalRow, SectionTracker.UidColumn);
+    entry.key = named_text(originals, originalRow, SectionTracker.KeyColumn);
+
+    rowBefore = find_entry(before, entry.uid, entry.key);
+
+    if isscalar(rowBefore) && sum(before.headers == header) == 1
+        entry.settled = SectionTracker.sameEntry( ...
+            named_text(before, rowBefore, header), entry.value);
+    end
+
     return
 end
 
 % A row with no file name is a spacer or a new row. When no such row held
 % anything in this column, this one did not either.
 if isempty(originalRow) && key == ""
-    found = all(originals.text(originalKeys == "", originalColumn) == "");
+    entry.found = is_blank_in_nameless_rows(originals, header);
+    entry.settled = is_blank_in_nameless_rows(before, header);
 end
 
 end
 
-function text = column_text(originals, header)
-%COLUMN_TEXT One column of the originals as text, blank when it is absent.
-
-column = find(originals.headers == header, 1);
-
-if isempty(column)
-    text = strings(size(originals.text, 1), 1);
-else
-    text = originals.text(:, column);
-end
-
-end
-
-function tf = can_put_back(tab, original, column)
-%CAN_PUT_BACK True when writing a value RAW leaves the cell as it was.
+function reason = why_not_put_back(tab, entry, column)
+%WHY_NOT_PUT_BACK Why a cell cannot be written back as it was, "" when it can.
 % A formula would come back as text. A number has to survive being written as
 % JSON. An identifier that another row now holds must not be given out twice.
 
-if ischar(original) || isstring(original)
-    tf = ~startsWith(string(original), "=");
+reason = "";
 
-    if tf && ~isempty(tab.uidColumn) && column == tab.uidColumn
-        uid = strtrim(string(original));
-        tf = uid == "" || ~any(tab.text(:, column) == uid);
+if ~entry.found
+    reason = "whose earlier content is not known";
+    return
+end
+
+if ~entry.settled
+    reason = "which was being edited at the same time";
+    return
+end
+
+value = entry.value;
+
+if ischar(value) || isstring(value)
+    if startsWith(string(value), "=")
+        reason = "which held a formula";
+    elseif entry.header == SectionTracker.UidColumn
+        uid = strtrim(string(value));
+
+        if uid ~= "" && any(tab.text(:, column) == uid)
+            reason = "whose identifier another row now has";
+        end
     end
-elseif islogical(original)
-    tf = true;
-else
-    tf = isequal(jsondecode(jsonencode(original)), original);
+elseif ~islogical(value) && ~isequal(jsondecode(jsonencode(value)), value)
+    reason = "whose number could not be sent back exactly";
 end
 
 end
 
-function putBack = put_back(obj, rows, columns, values)
-%PUT_BACK Write the original values, then read them to see that they are there.
-% Failing here leaves the sheet no worse than it was found, so nothing is
-% raised: the cells are reported as not put back.
+function problems = put_back(obj, rows, columns, entries)
+%PUT_BACK Write the original values, then read the tab to see where they are.
+% Nothing is raised, because the caller has an error of its own to report. This
+% is the only attempt: a value that did not arrive is somewhere it was not meant
+% to be, and sending more by position could repeat that.
+%
+% Returns
+%   problems: One entry per cell, "" when its row now holds its original.
 
-putBack = false(numel(rows), 1);
+problems = strings(numel(rows), 1);
 updates = struct(range = {}, values = {});
 
 for iCell = 1:numel(rows)
     updates(end+1) = struct( ...
         range = gsheet.a1Range(obj.SheetName, rows(iCell), columns(iCell)), ...
-        values = {values(iCell)}); %#ok<AGROW>
+        values = {{entries{iCell}.value}}); %#ok<AGROW>
 end
 
 try
     obj.Transport.updateValues(updates);
-    grid = obj.Transport.getCells(gsheet.quoteSheetName(obj.SheetName));
+catch ME
+    % An answer that never came does not say that nothing was written, so that
+    % case is settled by reading like any other.
+    if ~strcmp(ME.identifier, "gsheet:WriteUnconfirmed")
+        problems(:) = "because Google did not accept the change";
+        return
+    end
+end
+
+try
+    now = obj.readEntered(afterWrite = true);
 catch
+    problems(:) = "or at least not confirmed: the original was sent, but the " + ...
+        "sheet could not be read afterwards";
     return
 end
 
 for iCell = 1:numel(rows)
-    row = rows(iCell) - grid.firstRow + 1;
-    column = columns(iCell) - grid.firstColumn + 1;
-    now = '';
-
-    if row >= 1 && column >= 1 && row <= size(grid.values, 1) ...
-            && column <= size(grid.values, 2)
-        now = grid.values{row, column};
+    if ~is_back(now, entries{iCell})
+        problems(iCell) = "because the tab moved again; " ...
+            + describe_position(now, rows(iCell), columns(iCell));
     end
-
-    putBack(iCell) = (isempty(now) && isempty(values{iCell})) ...
-        || isequal(now, values{iCell});
 end
 
 end
 
-function label = describe_cell(tab, row, column, sheetRow, sheetColumn)
+function tf = is_back(now, entry)
+%IS_BACK Whether the row a value came from holds it again, under its own header.
+
+tf = false;
+
+if sum(now.headers == entry.header) ~= 1
+    return
+end
+
+if entry.uid == "" && entry.key == ""
+    tf = is_blank_in_nameless_rows(now, entry.header);
+    return
+end
+
+row = find_entry(now, entry.uid, entry.key);
+
+if ~isscalar(row) ...
+        || named_text(now, row, SectionTracker.UidColumn) ~= entry.uid ...
+        || named_text(now, row, SectionTracker.KeyColumn) ~= entry.key
+    return
+end
+
+value = SectionTracker.valueAt(now.cells, row, find(now.headers == entry.header, 1));
+tf = (isempty(value) && isempty(entry.value)) || isequal(value, entry.value);
+
+end
+
+function text = describe_position(view, sheetRow, sheetColumn)
+%DESCRIBE_POSITION Say what is now at a position that was written to.
+
+row = sheetRow - view.firstRow + 1;
+column = sheetColumn - view.firstColumn + 1;
+
+text = "the original was sent to a cell that is now " ...
+    + describe_cell(view, row, column) + " and holds '" ...
+    + SectionTracker.textAt(view.text, row, column) + "'";
+
+end
+
+function label = describe_cell(view, row, column)
 %DESCRIBE_CELL Name a cell by section, header, and position.
 
-label = row_text(tab, row, tab.keyColumn);
+label = named_text(view, row, SectionTracker.KeyColumn);
 
-if label == "" || row <= tab.headerIndex
+if label == "" || row <= view.headerIndex
     label = "a row with no file name";
 end
 
-header = text_at(tab.headers, 1, column);
+header = SectionTracker.textAt(view.headers, 1, column);
 
 if header == ""
     header = "unnamed column";
 end
 
-label = label + " (" + header + ", cell " + gsheet.columnLetter(sheetColumn) ...
-    + sheetRow + ")";
+label = label + " (" + header + ", cell " ...
+    + gsheet.columnLetter(column + view.firstColumn - 1) ...
+    + (row + view.firstRow - 1) + ")";
 
 end
 
-function text = describe(restored, unrestored)
+function text = describe(restored, unrestored, readAt)
 %DESCRIBE Say what was put back and what still needs looking at.
 
 parts = strings(1, 0);
 
-if ~isempty(restored)
-    parts(end+1) = "Written over by mistake and put back: " ...
-        + strjoin(restored, "; ") + ".";
-end
-
 if ~isempty(unrestored)
-    parts(end+1) = "Not put back: " + strjoin(unrestored, "; ") ...
-        + ". Check these in the sheet's version history.";
+    heading = "Not put back: ";
+    parts(end+1) = heading + SectionTracker.listSome(unrestored, "; ", heading) ...
+        + ". Check " + numel(unrestored) + " cell(s) in the sheet's version history.";
 end
 
-text = "";
-
-if ~isempty(parts)
-    text = strjoin(parts, " ");
+if ~isempty(restored)
+    heading = "Written over by mistake and put back to what it held at " ...
+        + readAt + ": ";
+    parts(end+1) = heading + SectionTracker.listSome(restored, "; ", heading) ...
+        + ". Only values are put back, not formatting, links or formulas. " ...
+        + "Check these too if somebody was editing them then.";
 end
+
+text = strjoin(parts, " ");
 
 end

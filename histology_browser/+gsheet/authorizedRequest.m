@@ -9,7 +9,8 @@ function payload = authorizedRequest(method, url, credentialsPath, options)
 %   method, url: As GSHEET.REQUEST takes them.
 %   credentialsPath: Path to the service account JSON key file.
 %   options.body: Request body text. Empty sends no body.
-%   options.send, options.wait: Handed to GSHEET.REQUEST.
+%   options.send, options.wait, options.rateWaits, options.notify: Handed to
+%     GSHEET.REQUEST.
 %   options.authorize: Called with (credentialsPath, forceRefresh) in place of
 %     GSHEET.ACCESSTOKEN, for tests.
 %
@@ -25,6 +26,8 @@ arguments
     options.body (1,1) string = ""
     options.send = []
     options.wait = []
+    options.rateWaits (1,2) double = [1 2]
+    options.notify = []
     options.authorize = []
 end
 
@@ -38,7 +41,8 @@ end
 
 try
     payload = gsheet.request(method, url, token = token, account = account, ...
-        body = options.body, send = options.send, wait = options.wait);
+        body = options.body, send = options.send, wait = options.wait, ...
+        rateWaits = options.rateWaits, notify = options.notify);
     return
 catch ME
     if ~strcmp(ME.identifier, "gsheet:Unauthorized")
@@ -55,6 +59,7 @@ catch ME
 end
 
 payload = gsheet.request(method, url, token = token, account = account, ...
-    body = options.body, send = options.send, wait = options.wait);
+    body = options.body, send = options.send, wait = options.wait, ...
+    rateWaits = options.rateWaits, notify = options.notify);
 
 end

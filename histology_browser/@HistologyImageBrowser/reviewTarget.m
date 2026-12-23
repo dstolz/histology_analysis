@@ -90,7 +90,9 @@ target.writable = true;
 target.shared = describe_shared(obj, target.uids);
 
 nAmbiguous = sum(ambiguous);
-nAbsent = sum(~identified & ~ambiguous);
+isUnidentified = in_tracker(obj.View, target.rows) & ~identified & ~ambiguous;
+nUnidentified = sum(isUnidentified);
+nAbsent = sum(~identified & ~ambiguous & ~isUnidentified);
 skipped = strings(1, 0);
 reasons = strings(1, 0);
 
@@ -98,6 +100,14 @@ if nAbsent > 0
     skipped(end+1) = nAbsent + " skipped (no tracker row)";
     reasons(end+1) = sprintf("%d of %d selected section(s) have no tracker row " + ...
         "and will be skipped.", nAbsent, numel(identified));
+end
+
+if nUnidentified > 0
+    skipped(end+1) = nUnidentified + " skipped (tracker row has no identifier; " ...
+        + "run Prepare Sheet for Writing, then load again)";
+    reasons(end+1) = sprintf("%d of %d selected section(s) have a tracker row with " + ...
+        "no identifier and will be skipped. Run Dataset > Google Sheet Tracker > " + ...
+        "Prepare Sheet for Writing, then load again.", nUnidentified, numel(identified));
 end
 
 if nAmbiguous > 0
@@ -109,6 +119,17 @@ end
 if ~isempty(skipped)
     target.skipped = strjoin(skipped, "; ");
     target.reason = strjoin(reasons, " ");
+end
+
+end
+
+function tf = in_tracker(view, rows)
+%IN_TRACKER Whether each section has a tracker row, false when not recorded.
+
+tf = false(numel(rows), 1);
+
+if ismember("InTracker", string(view.Properties.VariableNames))
+    tf = reshape(logical(view.InTracker(rows)), [], 1);
 end
 
 end
@@ -188,15 +209,12 @@ function reason = describe_unidentified(obj, nSelected)
 % The two causes look identical from the browser but are fixed differently, so
 % the tracker's own state is what decides which is named.
 
-inTracker = false;
+nInTracker = sum(in_tracker(obj.View, selected_indices(obj)));
 
-if ismember("InTracker", string(obj.View.Properties.VariableNames))
-    inTracker = any(obj.View.InTracker(selected_indices(obj)));
-end
-
-if inTracker
-    reason = "The tracker rows for these sections have no identifier yet. " + ...
-        "Run Dataset > Google Sheet Tracker > Prepare Sheet for Writing.";
+if nInTracker > 0
+    reason = sprintf("The tracker rows of %d of the %d selected section(s) have no " + ...
+        "identifier yet. Run Dataset > Google Sheet Tracker > Prepare Sheet for " + ...
+        "Writing, then load again (Ctrl+L).", nInTracker, nSelected);
     return
 end
 

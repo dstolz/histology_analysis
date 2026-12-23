@@ -10,8 +10,9 @@ function payload = request(method, url, options)
 %
 % A GET that Google turns away because it is busy (429, 500, 502, 503, 504) is
 % tried up to three times in all, waiting as long as Google asks or 1 and then
-% 2 seconds. Nothing else is tried again: a POST that came back 503 may still
-% have been carried out.
+% 2 seconds. Google's limit is counted by the minute, so a read that matters
+% more than a quick answer can ask for longer waits after a 429. Nothing else is
+% tried again: a POST that came back 503 may still have been carried out.
 %
 % The error identifier says whether the request can have taken effect.
 % gsheet:Unauthorized (401), gsheet:Forbidden (403), gsheet:NotFound (404),
@@ -31,6 +32,10 @@ function payload = request(method, url, options)
 %     struct (method, url, token, body, contentType, timeout); returns a struct
 %     (status, data, reason, retryAfter).
 %   options.wait: Called with the seconds to wait before another try.
+%   options.rateWaits: Seconds to wait after the first and the second 429 that
+%     do not say how long to wait.
+%   options.notify: Called with the seconds just before each wait, so that a
+%     person can be told of it.
 %
 % Returns
 %   payload: Decoded JSON reply, as a struct.
@@ -45,6 +50,8 @@ arguments
     options.timeout (1,1) double = 30
     options.send = []
     options.wait = []
+    options.rateWaits (1,2) double = [1 2]
+    options.notify = []
 end
 
 send = options.send;
@@ -92,12 +99,20 @@ for iTry = 1:maxTries
 
     delay = 2 ^ (iTry - 1);
 
+    if reply.status == 429
+        delay = options.rateWaits(iTry);
+    end
+
     if ~isnan(reply.retryAfter)
         delay = max(0, reply.retryAfter);
     end
 
     if delay > longestWait
         break
+    end
+
+    if ~isempty(options.notify)
+        options.notify(delay);
     end
 
     wait(delay);
@@ -226,8 +241,10 @@ end
 
 function text = describe_error(reply)
 %DESCRIBE_ERROR Pull the human-readable reason out of an error response.
-% Google nests it under error.message; anything else is passed through as-is so
-% an unexpected shape still reaches the caller instead of being swallowed.
+% The Sheets API nests it under error.message. The token service gives a short
+% code in error and the explanation in error_description. Anything else is
+% passed through as-is so an unexpected shape still reaches the caller instead
+% of being swallowed.
 
 data = reply.data;
 
@@ -250,6 +267,17 @@ if isstruct(data) && isfield(data, "error")
 
     if ischar(detail) || isstring(detail)
         text = string(detail);
+        code = text;
+
+        if isfield(data, "error_description") && ~isempty(data.error_description)
+            text = text + ": " + string(data.error_description);
+        end
+
+        if code == "invalid_grant"
+            text = text + " (Check that this computer's clock is right, and " ...
+                + "that the key has not been deleted or replaced.)";
+        end
+
         return
     end
 end

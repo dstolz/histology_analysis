@@ -276,10 +276,29 @@ lines = "  " + hide_links(obj, flipud(obj.StatusHistory(:)));
 end
 
 function lines = hide_links(obj, lines)
-%HIDE_LINKS Take links and the tracker's address out of the status messages.
+%HIDE_LINKS Take the tracker's address and key out of the status messages.
 % A tracker that could not be read is reported with the address it was asked
-% for, which is withheld from the settings above for the same reason.
+% for, the key file, or the account the key is for. They are withheld from the
+% settings above for the same reason.
 
+keyFile = strtrim(string(obj.SheetCredentials));
+
+if keyFile ~= ""
+    lines = replace(lines, keyFile, "(key file withheld)");
+end
+
+% The key may since have been replaced by another, so a message about a key file
+% is also searched for any path to one.
+isAboutKey = contains(lines, ["key file", "service account", "service_account", ...
+    "not valid JSON", "credential"], IgnoreCase = true);
+
+if any(isAboutKey)
+    lines(isAboutKey) = regexprep(lines(isAboutKey), ...
+        "([A-Za-z]:[\\/]|\\\\|(?<!\S)[/~])[^\n]*?\.json", "(key file withheld)", ...
+        "ignorecase");
+end
+
+lines = regexprep(lines, "[\w.+-]+@[\w.-]*gserviceaccount\.com", "(account withheld)");
 lines = regexprep(lines, "https?://\S+", "(link withheld)");
 
 try

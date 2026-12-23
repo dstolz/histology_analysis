@@ -5,8 +5,10 @@ function ok = writeReview(obj, uids, updates, description)
 % load, and the table is what someone is reading while they work.
 %
 % The rows are compared with what was loaded before anything is sent. A row
-% that now belongs to another section is refused, and one whose review state
-% somebody has changed since is asked about.
+% that now belongs to another section is refused. One whose review state somebody
+% has changed since is asked about, and so is one whose Measured cell holds a
+% note: the browser shows that section as not measured, so the question is the
+% only place the note is seen before it is lost.
 %
 % A write that failed is reported by what is known of it: nothing was sent, it
 % was sent and could not be confirmed, or it may have reached the wrong row.
@@ -34,6 +36,10 @@ end
 
 expected = loaded_state(obj.Catalog, uids);
 
+tracker.WaitFcn = @(seconds) obj.setBusy( ...
+    "Waiting %g s for Google before checking the change ...", seconds);
+stopTelling = onCleanup(@() stop_telling(tracker)); %#ok<NASGU>
+
 while true
     obj.setBusy("Writing %s to %d tracker row(s) ...", description, numel(uids));
 
@@ -41,17 +47,24 @@ while true
         report = tracker.updateByUid(uids, updates, expected = expected);
         break
     catch ME
-        if ~strcmp(ME.identifier, "SectionTracker:ChangedSinceLoad")
+        if ~ismember(string(ME.identifier), ...
+                ["SectionTracker:ChangedSinceLoad", "SectionTracker:MeasuredHoldsText"])
             report_failure(obj, ME);
             return
         end
     end
 
+    title = "Replace Notes In Measured";
+
+    if strcmp(ME.identifier, "SectionTracker:ChangedSinceLoad")
+        title = "Tracker Changed Since Load";
+    end
+
     choice = obj.confirm( ...
-        "The tracker has changed since it was loaded:" + newline + newline ...
-        + ME.message + newline + newline ...
-        + "Overwrite with '" + description + "'?", ...
-        "Tracker Changed Since Load", ["Overwrite", "Cancel"], "Cancel", "Cancel");
+        "Mark " + numel(uids) + " tracker row(s) '" + description ...
+        + "' and overwrite what they hold now?" + newline + newline ...
+        + ME.message, ...
+        title, ["Overwrite", "Cancel"], "Cancel", "Cancel");
 
     if choice ~= "Overwrite"
         obj.setWarning("The tracker was not changed. Load again (Ctrl+L) to see what it holds now.");
@@ -67,6 +80,15 @@ end
 apply_locally(obj, uids, updates, report.UpdatedAt(1));
 
 ok = true;
+
+end
+
+function stop_telling(tracker)
+%STOP_TELLING Stop the tracker writing to the status bar.
+
+if isvalid(tracker)
+    tracker.WaitFcn = [];
+end
 
 end
 
@@ -94,8 +116,8 @@ if ismember("TrackerFilename", fields)
     expected.ImageFilename = string(catalog.TrackerFilename(rows));
 end
 
-if ismember("Measured", fields)
-    expected.Measured = logical(catalog.Measured(rows));
+if ismember("TrackerMeasuredText", fields)
+    expected.MeasuredText = string(catalog.TrackerMeasuredText(rows));
 end
 
 if ismember("TrackerUpdated", fields)
@@ -106,11 +128,15 @@ end
 
 function expected = shown_state(tracker, expected)
 %SHOWN_STATE The review state the tracker's last read found in those rows.
+% What Measured holds has been quoted in the question, so it is also what was
+% agreed to be replaced.
 
 present = tracker.column(tracker.UidColumn);
-measured = SectionTracker.isMeasured(tracker.column(tracker.MeasuredColumn));
+measured = tracker.column(tracker.MeasuredColumn);
 stamps = tracker.column(tracker.UpdatedColumn);
 fields = string(expected.Properties.VariableNames);
+
+expected.AgreedText = repmat(string(missing), height(expected), 1);
 
 for iRow = 1:height(expected)
     row = find(present == expected.Uid(iRow), 1);
@@ -119,8 +145,10 @@ for iRow = 1:height(expected)
         continue
     end
 
-    if ismember("Measured", fields)
-        expected.Measured(iRow) = measured(row);
+    expected.AgreedText(iRow) = measured(row);
+
+    if ismember("MeasuredText", fields)
+        expected.MeasuredText(iRow) = measured(row);
     end
 
     if ismember("LastUpdated", fields)
@@ -165,6 +193,7 @@ for iPair = 1:2:numel(updates)
 
     if columnName == SectionTracker.MeasuredColumn
         assign(obj, uids, "Measured", SectionTracker.isMeasured(value));
+        assign(obj, uids, "TrackerMeasuredText", value);
     end
 end
 

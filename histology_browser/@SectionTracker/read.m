@@ -1,4 +1,4 @@
-function read(obj)
+function read(obj, options)
 %READ Pull the tracker tab and rebuild the table from what is there now.
 % The header is searched for rather than assumed to be row 1, because the tab
 % carries blank and title rows above it, exactly as the exported CSV did. The
@@ -6,14 +6,29 @@ function read(obj)
 % later write name a rectangle; that mapping is only trustworthy until the tab
 % changes, so nothing outside this class is given it to hold on to.
 %
+% Parameters
+%   options.afterWrite: This read checks a write, so it waits longer for Google
+%     when the limit on reads per minute has been reached.
+%
 % See also SECTIONTRACKER/UPDATEROWS, SECTIONTRACKER/ENSURESCHEMA.
+
+arguments
+    obj (1,1) SectionTracker
+    options.afterWrite (1,1) logical = false
+end
 
 if ~obj.isConfigured()
     error("SectionTracker:NotConfigured", ...
         "Set the spreadsheet and the service account key file before reading.")
 end
 
-grid = obj.Transport.getValues(gsheet.quoteSheetName(obj.SheetName));
+waiting = {};
+
+if options.afterWrite
+    waiting = obj.patience();
+end
+
+grid = obj.Transport.getValues(gsheet.quoteSheetName(obj.SheetName), waiting{:});
 
 values = string(grid.values);
 values(ismissing(values)) = "";

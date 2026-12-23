@@ -19,9 +19,15 @@ function report = updateByUid(obj, uids, updates, options)
 %      - Uid: Row identifier.
 %      - ImageFilename: A different one now raises
 %        SectionTracker:RowIdentityChanged.
-%      - Measured: Logical. A different one now raises
+%      - MeasuredText: Text of the Measured cell. A different one now raises
 %        SectionTracker:ChangedSinceLoad.
-%      - LastUpdated: Text. As for Measured.
+%      - LastUpdated: Text. As for MeasuredText.
+%      - AgreedText: Text in the Measured cell that a person has agreed to
+%        replace, missing where nobody was asked.
+%     When Measured is being written and its cell holds text that is neither
+%     blank nor a way of saying yes, that text is somebody's note. It raises
+%     SectionTracker:MeasuredHoldsText unless it is the AgreedText. The message
+%     of this error and of ChangedSinceLoad quotes what the cells hold.
 %
 % Returns
 %   report: Table of what was written, one row per tracker row touched.
@@ -36,25 +42,22 @@ arguments
     options.expected table = table()
 end
 
-originals = struct();
-
-if options.verify
-    originals = obj.readOriginals();
-end
+writing = obj.beginWrite(); %#ok<NASGU>
 
 obj.read();
 
 if height(options.expected) > 0
-    check_expected(obj, uids, options.expected);
+    check_expected(obj, uids, updates, options.expected);
 end
 
-report = obj.applyUpdates(uids, updates, ...
-    verify = options.verify, originals = originals);
+report = obj.applyUpdates(uids, updates, verify = options.verify);
 
 end
 
-function check_expected(obj, uids, expected)
+function check_expected(obj, uids, updates, expected)
 %CHECK_EXPECTED Refuse a write to a row that is not what the caller saw.
+% The cells are compared as text. Whether Measured reads as a yes would not tell
+% a blank cell from one that somebody has written a note in.
 
 rows = obj.rowsForUids(uids);
 fields = string(expected.Properties.VariableNames);
@@ -64,7 +67,12 @@ measured = obj.column(obj.MeasuredColumn);
 stamps = obj.column(obj.UpdatedColumn);
 
 moved = strings(0, 1);
+notes = strings(0, 1);
 changed = strings(0, 1);
+nChanged = 0;
+
+writesMeasured = any(cellfun(@(name) isscalar(string(name)) ...
+    && SectionTracker.canonicalHeader(name) == obj.MeasuredColumn, updates(1:2:end)));
 
 for iUid = 1:numel(uids)
     row = rows(iUid);
@@ -84,11 +92,11 @@ for iUid = 1:numel(uids)
         end
     end
 
-    isMeasured = SectionTracker.isMeasured(measured(row));
+    text = measured(row);
     differs = false;
 
-    if ismember("Measured", fields)
-        differs = isMeasured ~= logical(expected.Measured(was));
+    if ismember("MeasuredText", fields)
+        differs = ~strcmp(text, strtrim(string(expected.MeasuredText(was))));
     end
 
     if ismember("LastUpdated", fields)
@@ -96,34 +104,78 @@ for iUid = 1:numel(uids)
             strtrim(string(expected.LastUpdated(was))));
     end
 
-    if differs
-        state = "not measured";
+    isNote = writesMeasured && text ~= "" && ~SectionTracker.isMeasured(text);
 
-        if isMeasured
-            state = "measured";
-        end
+    if isNote && ismember("AgreedText", fields)
+        isNote = ~strcmp(text, string(expected.AgreedText(was)));
+    end
 
-        stamp = stamps(row);
+    nChanged = nChanged + differs;
 
-        if stamp == ""
-            stamp = "never";
-        end
-
-        changed(end+1) = names(row) + ": now " + state ...
-            + ", last updated " + stamp; %#ok<AGROW>
+    if isNote
+        notes(end+1) = describe_state(names(row), text, stamps(row)); %#ok<AGROW>
+    elseif differs
+        changed(end+1) = describe_state(names(row), text, stamps(row)); %#ok<AGROW>
     end
 end
 
 if ~isempty(moved)
     error("SectionTracker:RowIdentityChanged", ...
-        "The identifiers in the '%s' tab are no longer beside the sections " + ...
+        "%d identifier(s) in the '%s' tab are no longer beside the sections " + ...
         "they were loaded with: %s. The tracker columns were sorted " + ...
         "separately, or the file name was edited. Check the sheet, then " + ...
-        "load again.", obj.SheetName, strjoin(moved, "; "))
+        "load again.", numel(moved), obj.SheetName, ...
+        SectionTracker.listSome(moved, "; "))
+end
+
+% A note is what would be lost, so the notes are listed first.
+parts = strings(1, 0);
+
+if ~isempty(notes)
+    heading = numel(notes) + " row(s) hold a note in Measured, which would be lost:";
+    parts(end+1) = heading + newline ...
+        + SectionTracker.listSome(notes, newline, heading);
 end
 
 if ~isempty(changed)
-    error("SectionTracker:ChangedSinceLoad", "%s", strjoin(changed, newline))
+    heading = numel(changed) + " row(s) changed since they were loaded:";
+    parts(end+1) = heading + newline ...
+        + SectionTracker.listSome(changed, newline, heading);
 end
+
+if isempty(parts)
+    return
+end
+
+identifier = "SectionTracker:MeasuredHoldsText";
+
+if nChanged > 0
+    identifier = "SectionTracker:ChangedSinceLoad";
+end
+
+error(identifier, "%s", strjoin(parts, newline + newline))
+
+end
+
+function text = describe_state(name, measured, stamp)
+%DESCRIBE_STATE What a row holds now, with the Measured cell quoted.
+
+longest = 300;
+measured = regexprep(measured, "\s+", " ");
+
+if measured == ""
+    state = "Measured is blank";
+elseif strlength(measured) > longest
+    state = "Measured holds '" + extractBefore(measured, longest + 1) ...
+        + "...' (" + strlength(measured) + " characters)";
+else
+    state = "Measured holds '" + measured + "'";
+end
+
+if stamp == ""
+    stamp = "never";
+end
+
+text = name + ": " + state + ", last updated " + stamp;
 
 end
