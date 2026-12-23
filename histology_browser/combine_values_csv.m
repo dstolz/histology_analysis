@@ -25,11 +25,13 @@ function S = combine_values_csv(rootPath, options)
 %
 % Parameters
 %   rootPath: Root folder containing values CSV files.
-%   options.outCSV: Optional path to write the combined table. A file
+%   options.outCSV: Optional path to write the combined table (.txt is added
+%     to a name with no extension, as WRITETABLE does). A file
 %     written there keeps its provenance in a .provenance folder beside it
 %     (histdb.Run, "histology_analysis/combine_values_csv"): the values files
-%     combined and the tracker CSV, with their SHA-256, the file written, how
-%     many files were combined and how many were not (the counts in summary),
+%     combined and the tracker CSV, with their SHA-256 as they were when they
+%     were read, the file written, how many files were combined and how many
+%     were not (the counts in summary),
 %     and the path and message of each that could not be read.
 %     A combine that stopped before the last file (cancelled, or an error
 %     with continueOnError = false) is recorded as failed, with how many
@@ -81,6 +83,14 @@ end
 resolvedOptions = options;
 resolvedOptions.outCSV = string(options.outCSV);
 resolvedOptions.metadataCSV = string(options.metadataCSV);
+
+% What each file is just before it is read, for the provenance record: a file
+% rewritten while the combine goes on is then recorded as it was read.
+readAs = histdb.fingerprint();
+
+if resolvedOptions.outCSV ~= "" && resolvedOptions.metadataCSV ~= ""
+    readAs = histdb.fingerprint(resolvedOptions.metadataCSV);
+end
 
 metadataInfo = load_metadata(resolvedOptions.metadataCSV, options.metadataTable, ...
     options.filenamePattern);
@@ -163,6 +173,10 @@ for iStep = 1:nFiles
     end
 
     try
+        if ~isempty(run)
+            readAs = [readAs, histdb.fingerprint(thisFilePath)]; %#ok<AGROW>
+        end
+
         if has_no_samples(thisFilePath)
             message = "The file holds no samples.";
 
@@ -252,7 +266,7 @@ if resolvedOptions.outCSV ~= ""
         "nEmpty", nEmpty, ...
         "nUntracked", nUntracked, ...
         "nAmbiguous", nAmbiguous);
-    write_combined(run, combined, resolvedOptions, metadataInfo, fileRows, counts);
+    write_combined(run, combined, resolvedOptions, metadataInfo, fileRows, counts, readAs);
 end
 
 S.combined = combined;
@@ -276,18 +290,18 @@ S.summary.nCombinedRows = height(combined);
 
 end
 
-function write_combined(run, combined, options, metadataInfo, fileRows, counts)
+function write_combined(run, combined, options, metadataInfo, fileRows, counts, readAs)
 %WRITE_COMBINED Write the combined table to outCSV and keep the provenance of the run.
-% The inputs are the values files that are in the table, hashed now that
-% they have been read, and the tracker CSV when the metadata came from one.
+% The inputs are the values files that are in the table, as they were when they
+% were read (readAs), and the tracker CSV when the metadata came from one.
 % The files that could not be read are named with the reason, so the record
 % alone says what the table lacks.
 
 combinedFiles = string([fileRows([fileRows.Status] == "ok").FilePath]);
-run.input(combinedFiles, Kind = "line_profile");
+run.input(combinedFiles, Kind = "line_profile", Snapshot = readAs);
 
 if metadataInfo.source == "csv"
-    run.input(options.metadataCSV, Role = "other", Kind = "section_tracker");
+    run.input(options.metadataCSV, Role = "other", Kind = "section_tracker", Snapshot = readAs);
 end
 
 for name = string(fieldnames(counts))'
@@ -300,6 +314,12 @@ if ~isempty(unread)
     % A cell, so that one file is written as a list too.
     run.note("files_not_combined", num2cell(struct( ...
         "path", {unread.FilePath}, "message", {unread.Message})));
+end
+
+[~, ~, ext] = fileparts(options.outCSV);
+
+if ext == ""
+    options.outCSV = options.outCSV + ".txt";   % as writetable would, so that the record names the file written
 end
 
 run.willWrite(options.outCSV);

@@ -106,7 +106,8 @@ classdef ProvenanceCallSitesTest < matlab.unittest.TestCase
             report = fullfile(tc.Folder, "report.csv");
             mkdir(report);
 
-            tc.verifyError(@() quietly(@() batch_detect_brain_surface(root, OutputCsv = report)), ?MException);
+            tc.verifyError(@() quietly(@() batch_detect_brain_surface(root, OutputCsv = report)), ...
+                tc.writeErrorAt(report));
 
             files = strings(0, 1);
             for k = 1:numel(roiPaths)
@@ -142,6 +143,107 @@ classdef ProvenanceCallSitesTest < matlab.unittest.TestCase
             second = tc.onlyRecord(fullfile(tc.Folder, ".provenance"));
             tc.assertNumElements(second.outputs, 1, "every mark was kept");
             tc.verifyEqual(strlength(string(second.outputs.replaces_sha256)), 64, "what the report replaced");
+            isMark = string({second.inputs.kind}) == "surface_mark";
+            tc.verifyEqual(sort(namesOf(string({second.inputs(isMark).path}))), ...
+                sort(namesOf(regexprep(roiPaths, "\.roi$", "_surface.json"))), "the report's distances are the marks'");
+        end
+
+        function aBatchNamesWhatItReadAsItWasThen(tc)
+            root = tc.stepDataset();
+            first = containers.Map("KeyType", "char", "ValueType", "any");
+            report = fullfile(tc.Folder, "report");
+
+            quietly(@() batch_detect_brain_surface(root, OutputCsv = report, ...
+                ProgressFcn = @(k, ~, roiPath) tc.changeTheFirst(first, k, roiPath)));
+
+            tc.assertTrue(isKey(first, 'was'), "the first ROI was changed while the second was next");
+            was = first('was');
+            rec = tc.onlyRecord(fullfile(tc.Folder, ".provenance"));
+            tc.verifyEqual(string(rec.status), "succeeded");
+            tc.verifyEqual(string(rec.outputs(1).path), report + ".txt", "the name writetable gives it");
+            tc.verifyTrue(isfile(report + ".txt"));
+            tc.verifyEmpty(rec.missing_outputs);
+            paths = string({rec.inputs.path});
+            for k = 1:2
+                f = rec.inputs(paths == was(k).path);
+                tc.assertNumElements(f, 1);
+                tc.verifyEqual(string(f.sha256), was(k).sha256);
+                tc.verifyEqual(f.bytes, was(k).bytes);
+                tc.verifyTrue(f.changed_since_read);
+            end
+            tc.verifyEqual(nnz([rec.inputs.changed_since_read]), 2, "no other file changed");
+        end
+
+        function aBatchThatIsStoppedNamesTheMarksItWrote(tc)
+            [root, roiPaths] = tc.stepDataset();
+            tc.assertGreaterThan(numel(roiPaths), 2);
+            seen = containers.Map("KeyType", "double", "ValueType", "any");
+
+            tc.verifyError(@() quietly(@() batch_detect_brain_surface(root, ...
+                OutputCsv = fullfile(tc.Folder, "report.csv"), ...
+                ProgressFcn = @(k, ~, roiPath) stopAtTheThird(seen, k, roiPath))), "test:stop");
+
+            d = dir(fullfile(root, "**", ".provenance", "*.json"));
+            tc.assertNumElements(d, 1, "one record, beside the first mark written");
+            rec = jsondecode(fileread(fullfile(d.folder, d.name)));
+            tc.verifyEqual(string(rec.status), "failed");
+            tc.verifySubstring(string(rec.error), "2 of " + numel(roiPaths));
+            done = [string(seen(1)); string(seen(2))];
+            tc.verifyEqual(sort(string({rec.outputs.path}))', ...
+                sort(regexprep(done, "\.roi$", "_surface.json")), "the two marks written, and no other file");
+            tc.verifyEqual(sort(string({rec.inputs.path}))', ...
+                sort([done; replace(done, "_proj_roi.roi", "_proj.tif")]));
+            tc.verifyFalse(isfolder(fullfile(tc.Folder, ".provenance")));
+        end
+
+        function aMarkLeftHalfWrittenIsOnTheRecord(tc)
+            [root, roiPaths] = tc.stepDataset();
+            shadow = fullfile(tc.Folder, "shadow");
+            mkdir(shadow);
+            writelines(["function write_surface_mark(markPath, ~)"; ...
+                "writelines(""{ half"", markPath);"; ...
+                "error(""test:full"", ""No space left"");"; "end"], fullfile(shadow, "write_surface_mark.m"));
+            addpath(shadow);
+            tc.addTeardown(@() rmpath(shadow));
+            tc.assertEqual(string(which("write_surface_mark")), string(fullfile(shadow, "write_surface_mark.m")));
+
+            T = quietly(@() batch_detect_brain_surface(root, OutputCsv = fullfile(tc.Folder, "report.csv")));
+
+            tc.verifyEqual(unique(T.Action), "skipped");
+            rec = tc.onlyRecord(fullfile(tc.Folder, ".provenance"));
+            n = numel(roiPaths);
+            tc.verifyEqual(string({rec.outputs.kind}), ["surface_detection_report", repmat("surface_mark", 1, n)]);
+            tc.assertNumElements(rec.parameters.marks_not_written_whole, n);
+            tc.verifySubstring(string(rec.parameters.marks_not_written_whole(1).message), "No space left");
+            tc.verifyNumElements(rec.inputs, 2 * n, "each ROI and its image");
+        end
+
+        function aCombineNamesWhatItReadAsItWasThen(tc)
+            data = fullfile(tc.Folder, "data");
+            mkdir(data);
+            values = [string(fullfile(data, tc.Stem + "_values.csv")); string(tc.sectionFile(data, 2))];
+            write_values_csv(values(1), (0:9)', (1:10)');
+            write_values_csv(values(2), (0:9)', (1:10)');
+            tracker = string(fullfile(tc.Folder, "tracker.csv"));
+            writelines(["Image Filename,Slide"; tc.Stem + "_proj.tif,03"], tracker);
+            was = histdb.fingerprint([values; tracker]);
+            changed = containers.Map("KeyType", "char", "ValueType", "any");
+
+            S = combine_values_csv(data, outCSV = fullfile(tc.Folder, "combined"), metadataCSV = tracker, ...
+                progressFcn = @(k, ~, filePath) changeWhatWasRead(changed, k, filePath, tracker));
+
+            tc.assertEqual(S.summary.nSucceeded, 2);
+            tc.verifyFalse(any(S.combined.intensity > 10), "the first file was read before it changed");
+            rec = tc.onlyRecord(fullfile(tc.Folder, ".provenance"));
+            tc.verifyEqual(string(rec.outputs.path), fullfile(tc.Folder, "combined.txt"), "the name writetable gives it");
+            tc.verifyTrue(isfile(rec.outputs.path));
+            paths = string({rec.inputs.path});
+            tc.verifyEqual(sort(paths), sort(string({was.path})));
+            for k = 1:3
+                f = rec.inputs(paths == was(k).path);
+                tc.verifyEqual(string(f.sha256), was(k).sha256);
+                tc.verifyEqual(f.changed_since_read, ismember(was(k).path, [string(changed('path')), tracker]));
+            end
         end
 
         function aStaleManualMarkIsReportedAndLeftAlone(tc)
@@ -209,16 +311,18 @@ classdef ProvenanceCallSitesTest < matlab.unittest.TestCase
             save(mat, "histology");
             out = fullfile(tc.Folder, "R");
             sections = fullfile(out, "sections - sections.csv");
-            mkdir(fullfile(out, "sections - profiles.csv"));
+            inTheWay = fullfile(out, "sections - profiles.csv");
+            mkdir(inTheWay);
+            cannotWrite = tc.writeErrorAt(inTheWay);
 
-            tc.verifyError(@() quietly(@() ecm_export_for_r(mat, out)), ?MException);
+            tc.verifyError(@() quietly(@() ecm_export_for_r(mat, out)), cannotWrite);
             rec = tc.onlyRecord(fullfile(out, ".provenance"));
             tc.verifyEqual(string(rec.status), "failed");
             tc.assertNumElements(rec.outputs, 1);
             tc.verifyEqual(string(rec.outputs.path), sections);
 
             % The same table again: the sections CSV comes out as it was.
-            tc.verifyError(@() quietly(@() ecm_export_for_r(mat, out)), ?MException);
+            tc.verifyError(@() quietly(@() ecm_export_for_r(mat, out)), cannotWrite);
             rec = tc.onlyRecord(histdb.Run.fallbackFolder());
             tc.verifyEqual(string(rec.status), "failed");
             tc.verifyEmpty(rec.outputs, "no file has other bytes than before");
@@ -302,6 +406,35 @@ classdef ProvenanceCallSitesTest < matlab.unittest.TestCase
             write_surface_mark(markPath, mark);
         end
 
+        function id = writeErrorAt(tc, folder)
+            %WRITEERRORAT The identifier writetable raises for a file it cannot write because a folder has its name.
+            id = "";
+            try
+                writetable(table(1), folder);
+            catch ME
+                id = string(ME.identifier);
+            end
+            tc.assertNotEqual(id, "", "writetable raised no error to know it by");
+        end
+
+        function changeTheFirst(tc, first, k, roiPath)
+            %CHANGETHEFIRST When the second ROI is next, rewrite the first one's files; FIRST keeps what they were.
+            if k == 1
+                first('path') = roiPath;
+            elseif k == 2
+                roi = string(first('path'));
+                image = replace(roi, "_proj_roi.roi", "_proj.tif");
+                first('was') = [histdb.fingerprint(roi), histdb.fingerprint(image, Hash = false)];
+                moved = tc.Line;
+                moved.y1 = 40;
+                moved.y2 = 40;
+                write_imagej_roi(roi, moved);
+                fid = fopen(image, "a");
+                fwrite(fid, zeros(1, 16, "uint8"));
+                fclose(fid);
+            end
+        end
+
         function rec = onlyRecord(tc, folder)
             d = dir(fullfile(folder, "*.json"));
             tc.assertNumElements(d, 1, "Expected one provenance record in " + folder);
@@ -310,6 +443,24 @@ classdef ProvenanceCallSitesTest < matlab.unittest.TestCase
     end
 end
 
+
+function stopAtTheThird(seen, k, roiPath)
+%STOPATTHETHIRD Keep each ROI's path in SEEN, and stop the batch before the third.
+if k == 3
+    error("test:stop", "stopped by the test");
+end
+seen(k) = roiPath;
+end
+
+function changeWhatWasRead(changed, k, filePath, tracker)
+%CHANGEWHATWASREAD When the second values file is next, rewrite the first and the tracker.
+if k == 1
+    changed('path') = filePath;
+elseif k == 2
+    write_values_csv(changed('path'), (0:9)', (101:110)');
+    writelines("Image Filename,Slide", tracker);
+end
+end
 
 function writeStep(imagePath)
 %WRITESTEP A calibrated 96 x 128 image, 0 up to column 39 and 20000 from column 40.

@@ -21,8 +21,10 @@ is then stopped (exit 3). Under -batch MATLAB refuses its own blocking dialogs (
 uigetfile, ...); that prints the block too, and exits 3.
 
 -WithoutClient sets HISTDB_NO_CLIENT=1 for the run, so the lab database client (the submodule
-external/CarasLabDB-client) is never added to MATLAB's path: the run proves the analyses work with the
-client absent. A run of every suite (no suite names, no -Command) first checks the client integration
+external/CarasLabDB-client) is never added to MATLAB's path: every suite then runs as on a computer
+without the client. The tests that need it, or that turn the variable off, are skipped and listed as
+such: all of HistdbClientTest and HistdbMissingSubmoduleTest, HistdbInvarianceTest but for its state
+"absent", and EcmBrowserExportTest's theClientChangesNothingInASave. A run of every suite (no suite names, no -Command) first checks the client integration
 (python external\CarasLabDB-client\tools\check_integration.py) and exits 1 if it fails.
 
 .PARAMETER Suites
@@ -41,7 +43,8 @@ Run MATLAB on your desktop with -r instead of -batch, so a dialog the tests open
 (implies -Visible).
 
 .PARAMETER WithoutClient
-Run with the lab database client kept off the path (HISTDB_NO_CLIENT=1).
+Run with the lab database client kept off the path (HISTDB_NO_CLIENT=1); the tests that need it are
+skipped.
 
 .PARAMETER DialogSec
 Seconds a dialog may wait before it counts as waiting for a person (default 30).

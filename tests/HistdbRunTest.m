@@ -56,6 +56,18 @@ classdef HistdbRunTest < matlab.unittest.TestCase
             write_values_csv(f, (0:9)', (1:10)');
         end
 
+        function [T, files] = exportedRow(tc, name)
+            %EXPORTEDROW One row of a sections table and what its files were, as the browser exports them.
+            files = [tc.writeFile(name + "/" + name + "_values.csv", "values " + name); ...
+                tc.writeFile(name + "/" + name + "_roi.roi", "roi " + name); ...
+                tc.writeFile(name + "/" + name + "_proj.tif", "image")];
+            T = table({files(1)}, files(2), files(3), ...
+                VariableNames = ["ValuesPaths", "RoiPath", "MeasuredImagePath"]);
+            T.Properties.UserData = struct("InputSnapshot", ...
+                [histdb.fingerprint(files(1:2), Kind = "histology_section_files"), ...
+                histdb.fingerprint(files(3), Hash = false, Kind = "projection_image")]);
+        end
+
         function rec = onlyRecord(tc, folder)
             d = dir(fullfile(folder, ".provenance", "*.json"));
             tc.assertNumElements(d, 1, "Expected one provenance record in " + folder);
@@ -198,23 +210,19 @@ classdef HistdbRunTest < matlab.unittest.TestCase
         end
 
         function theFallbackFolderIsThisPlatformsFolderForApplicationData(tc)
-            home = string(getenv("HOME"));
-            if ispc
-                base = string(getenv("LOCALAPPDATA"));
-            elseif ismac
-                base = "";
-                if home ~= ""; base = string(fullfile(home, "Library", "Application Support")); end
-            else
-                base = string(getenv("XDG_DATA_HOME"));
-                if ~startsWith(base, "/")
-                    base = "";
-                    if home ~= ""; base = string(fullfile(home, ".local", "share")); end
-                end
-            end
-            tc.assumeNotEqual(base, "", "this computer gives no folder for application data");
-            tc.verifyEqual(histdb.Run.fallbackFolder(), ...
-                string(fullfile(base, "histology_analysis", "provenance")), ...
+            % the test's setup has pointed the platform's folder at a temporary one
+            here = histdb.Run.fallbackFolder();
+            tc.verifyTrue(endsWith(here, fullfile("histology_analysis", "provenance")));
+            tc.verifyTrue(startsWith(here, string(tempdir)), "under the folder the platform's variable names");
+            tc.verifyNotEqual(here, histdb.Run.temporaryFolder(), ...
                 "a record with nowhere else to go is kept where it survives a restart");
+
+            other = histdb_test_fallback();
+            there = histdb.Run.fallbackFolder();
+            tc.verifyNotEqual(there, here, "it follows the variable");
+            tc.verifyTrue(endsWith(there, fullfile("histology_analysis", "provenance")));
+            delete(other);
+            tc.verifyEqual(histdb.Run.fallbackFolder(), here);
         end
 
         function theRecordNamesTheUserAndTheComputer(tc)
@@ -738,6 +746,97 @@ classdef HistdbRunTest < matlab.unittest.TestCase
             rec = tc.onlyRecord(tc.Folder);
             tc.verifyEqual(string(rec.inputs.sha256), sha256Text("as exported"));
             tc.verifyTrue(rec.inputs.changed_since_read);
+        end
+
+        function aTablesInputsAreTheFilesItWasExportedFrom(tc)
+            [T, files] = tc.exportedRow("a");
+            delete(files(2));                                    % the ROI is removed after the export
+            tc.writeFile("a/a_roi_surface.json", "marked since");
+            tc.writeFile("a/a_proj.tif", "a longer image");
+
+            [p, kinds] = histdb.tableInputs(T);
+            tc.verifyEqual(p, files);
+            tc.verifyEqual(kinds, ["histology_section_files"; "histology_section_files"; "projection_image"]);
+
+            file = histdb.saveTracked(fullfile(tc.Folder, "t.mat"), "histology", T);
+            tc.verifyTrue(isequaln(load(file).histology, T), "the table saved is the one given");
+            rec = tc.onlyRecord(tc.Folder);
+            tc.verifyEqual(string({rec.inputs.path})', files, "the ROI that has gone is named, the new mark is not");
+            tc.verifyEqual(string({rec.inputs.kind})', kinds);
+            tc.verifyEqual([rec.inputs.changed_since_read], [false true true]);
+            tc.verifyEqual(string({rec.inputs.sha256}), [sha256Text("values a"), sha256Text("roi a"), ""]);
+        end
+
+        function aSnapshotWithoutKindsStillTellsTheImages(tc)
+            [T, files] = tc.exportedRow("a");
+            T.Properties.UserData.InputSnapshot = rmfield(T.Properties.UserData.InputSnapshot, "kind");
+            [p, kinds] = histdb.tableInputs(T);
+            tc.verifyEqual(p, files);
+            tc.verifyEqual(kinds, ["histology_section_files"; "histology_section_files"; "projection_image"]);
+        end
+
+        function aTableCutOrJoinedNamesTheFilesOfItsRows(tc)
+            [A, filesA] = tc.exportedRow("a");
+            [B, filesB] = tc.exportedRow("b");
+            both = [A; B];                                       % keeps the snapshot of the first
+            tc.verifyEqual(sort(histdb.tableInputs(both)), sort([filesA; filesB]));
+
+            both.Properties.UserData = struct("InputSnapshot", ...
+                [A.Properties.UserData.InputSnapshot, B.Properties.UserData.InputSnapshot]);
+            tc.verifyEqual(histdb.tableInputs(both(2, :)), filesB, "not the files of the row taken out");
+        end
+
+        function aSucceededRunSaysWhichOfItsFilesAreNotThere(tc)
+            made = tc.writeFile("out/a.txt", "a");
+            missing = string(fullfile(tc.Folder, "out", "b.txt"));
+            run = histdb.Run("histology_analysis/test_step");
+            run.output(missing, Kind = "test_b");
+            run.output(made, Kind = "test_a");
+            tc.verifyWarning(@() run.finish(), "histdb:Provenance");
+            rec = tc.onlyRecord(fullfile(tc.Folder, "out"));
+            tc.verifyEqual(string(rec.status), "succeeded");
+            tc.assertNumElements(rec.outputs, 1);
+            tc.verifyEqual(string(rec.outputs.path), made);
+            tc.assertNumElements(rec.missing_outputs, 1);
+            tc.verifyEqual(string(rec.missing_outputs.path), missing);
+            tc.verifyEqual(string(rec.missing_outputs.kind), "test_b");
+
+            run = histdb.Run("histology_analysis/test_step");
+            run.output(made);
+            rec = jsondecode(fileread(run.finish()));
+            tc.verifyEmpty(rec.missing_outputs);
+        end
+
+        function aSaveUnderANameWithNoExtensionNamesTheFileWritten(tc)
+            written = string(fullfile(tc.Folder, "t.mat"));
+            file = histdb.saveTracked(fullfile(tc.Folder, "t"), "histology", table(1));
+            tc.verifyEqual(file, written);
+            tc.verifyTrue(isfile(written));
+            rec = tc.onlyRecord(tc.Folder);
+            tc.verifyEqual(string(rec.outputs.path), written);
+            tc.verifyEqual(string(rec.outputs.sha256), sha256File(written));
+
+            [H, projectFile] = ecm_test_fixture(fullfile(tc.Folder, "project"));
+            written = tc.writeFile("full/full.mat", "an earlier file");
+            ecm_attach_project_info(H, projectFile, SaveTo = fullfile(tc.Folder, "full", "full"));
+            rec = tc.onlyRecord(fullfile(tc.Folder, "full"));
+            tc.verifyEqual(string(rec.outputs.path), written);
+            tc.verifyEqual(string(rec.outputs.sha256), sha256File(written));
+            tc.verifyEqual(string(rec.outputs.replaces_sha256), sha256Text("an earlier file"));
+        end
+
+        function aPathInTheHomeFolderIsMadeAbsolute(tc)
+            made = tc.writeFile("h.txt", "abc");
+            old = getenv("HOME");
+            tc.addTeardown(@() setenv("HOME", old));
+            setenv("HOME", char(tc.Folder));
+            F = histdb.fingerprint("~/h.txt");
+            if ispc
+                tc.verifyEqual(string(F.path), string(fullfile(pwd, "~/h.txt")), "a name like any other on Windows");
+            else
+                tc.verifyEqual(string(F.path), made);
+                tc.verifyEqual(F.bytes, 3);
+            end
         end
     end
 end

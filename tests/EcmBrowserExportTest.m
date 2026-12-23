@@ -4,10 +4,15 @@ classdef EcmBrowserExportTest < EcmBrowserTestCase
     %   known profile, prepared without smoothing or surface alignment so that
     %   the grid holds exactly the samples given. Every test runs with
     %   HISTDB_NO_CLIENT=1, as on a computer without the lab database client,
-    %   but the one that is about the client.
+    %   but the one that is about the client, which is skipped when the run
+    %   itself was started with it.
 
     properties (Constant)
         Tol = 1e-9
+    end
+
+    properties
+        NoClientOnEntry (1,1) string = ""
     end
 
     methods (TestMethodSetup)
@@ -15,6 +20,7 @@ classdef EcmBrowserExportTest < EcmBrowserTestCase
             fallback = histdb_test_fallback();   % a save that wrote nothing keeps its record there
             testCase.addTeardown(@() delete(fallback));
             old = string(getenv("HISTDB_NO_CLIENT"));
+            testCase.NoClientOnEntry = old;
             testCase.addTeardown(@() EcmBrowserExportTest.useClient(old));
             EcmBrowserExportTest.useClient("1");
         end
@@ -519,6 +525,8 @@ classdef EcmBrowserExportTest < EcmBrowserTestCase
         end
 
         function theClientChangesNothingInASave(testCase)
+            testCase.assumeNotEqual(testCase.NoClientOnEntry, "1", ...
+                "This run keeps the lab database client off (HISTDB_NO_CLIENT=1).");
             B = testCase.openBrowser(testCase.threeSections());
             without = fullfile(testCase.newFolder(), "means.csv");
             testCase.assertEqual(B.saveData(without, Layout = "groups"), string(without));

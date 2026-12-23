@@ -40,7 +40,8 @@ function histology = ecm_attach_project_info(histology, project, options)
 %   options.ControlCannulaPlate: Plate a control's CannulaDist is measured
 %       from. Default 30.
 %   options.SaveTo: When set, the joined table is saved there as the variable
-%       "histology", and the run's provenance is recorded beside it
+%       "histology" (.mat is added to a name with no extension), and the
+%       run's provenance is recorded beside it
 %       (histdb.Run, "histology_analysis/ecm_attach_project"; a .provenance
 %       folder): the project sheet and InputFiles as inputs, the saved file
 %       as the output, ControlCannulaPlate as the parameter. Recording never
@@ -184,6 +185,10 @@ d(ind) = histology.AtlasPlate(ind) - options.ControlCannulaPlate;
 histology.CannulaDist = d;
 
 if options.SaveTo ~= ""
+    [~, ~, ext] = fileparts(options.SaveTo);
+    if ext == ""
+        options.SaveTo = options.SaveTo + ".mat";   % as save would, so that the record names the file written
+    end
     run = histdb.Run("histology_analysis/ecm_attach_project", ...
         Parameters = struct("ControlCannulaPlate", options.ControlCannulaPlate));
     run.input(options.InputFiles, Kind = "histology_sections");

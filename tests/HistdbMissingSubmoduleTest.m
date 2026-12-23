@@ -5,7 +5,8 @@ classdef HistdbMissingSubmoduleTest < matlab.unittest.TestCase
     %   never touched: +histdb, ECM_Analysis, tools and histology_code_version are copied to a
     %   temporary program folder that has no external/, the client and this
     %   checkout are taken off the MATLAB path for the test (restored after),
-    %   and the door is used as it is (HISTDB_NO_CLIENT is not set).
+    %   and the door is used as it is (HISTDB_NO_CLIENT is not set). Skipped in
+    %   a run that sets it.
 
     properties
         Top string
@@ -15,11 +16,13 @@ classdef HistdbMissingSubmoduleTest < matlab.unittest.TestCase
 
     methods (TestMethodSetup)
         function remember(tc)
-            tc.Top = string(tempname);
-            mkdir(tc.Top);
             tc.SavedPath = string(path);
             tc.OldNoClient = string(getenv("HISTDB_NO_CLIENT"));
+            tc.assumeNotEqual(tc.OldNoClient, "1", ...
+                "This run keeps the lab database client off (HISTDB_NO_CLIENT=1).");
             tc.addTeardown(@() tc.restore());
+            tc.Top = string(tempname);
+            mkdir(tc.Top);
         end
     end
 

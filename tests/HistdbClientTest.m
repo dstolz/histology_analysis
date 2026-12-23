@@ -3,7 +3,7 @@ classdef HistdbClientTest < matlab.unittest.TestCase
     %
     %   Needs the lab database client (the submodule
     %   external/CarasLabDB-client, MATLAB R2024b or later); skipped without
-    %   it. Everything runs against labclient.FakeBackend in a temporary
+    %   it, and in a run that keeps it off (HISTDB_NO_CLIENT=1). Everything runs against labclient.FakeBackend in a temporary
     %   preference store, a fake vault and a temporary client folder, so no
     %   server is needed and nothing of the user's is touched.
 
@@ -16,6 +16,8 @@ classdef HistdbClientTest < matlab.unittest.TestCase
     methods (TestClassSetup)
         function needTheClient(tc)
             old = string(getenv("HISTDB_NO_CLIENT"));
+            tc.assumeNotEqual(old, "1", ...
+                "This run keeps the lab database client off (HISTDB_NO_CLIENT=1).");
             setenv("HISTDB_NO_CLIENT", "");
             tc.addTeardown(@() setenv("HISTDB_NO_CLIENT", char(old)));
             tc.assumeTrue(histdb.available(Refresh = true), ...
@@ -501,7 +503,12 @@ classdef HistdbClientTest < matlab.unittest.TestCase
         end
 
         function theSenderStartsWithoutAWindow(tc)
-            tc.verifyTrue(histdb.start(), "with the client, start is the client's own (a timer; none while a test sends by hand)");
+            % The client makes no timer while a test sends by hand, so what is
+            % looked at is whether it was asked to start one.
+            tc.verifyFalse(startsTheSender(@() histdb.capturing()), "asking whether records are kept starts nothing");
+            tc.verifyTrue(startsTheSender(@() histdb.start()), "start is the client's own");
+            run = tc.oneRun();
+            tc.verifyTrue(startsTheSender(@() run.finish()), "a script that kept a record has no window to send it");
         end
 
         function theImageBrowserShowsTheLampAndTheDatabaseWindow(tc)
@@ -601,6 +608,37 @@ classdef HistdbClientTest < matlab.unittest.TestCase
             tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "done");
         end
 
+        function backfillFindsARecordKeptWithTheBackups(tc)
+            s = labclient.Settings.load();
+            s.Enabled = false;
+            labclient.Settings.save(s);
+            copy = tc.writeFile("SUBJ-1/s1/.roi_backup/a.roi.20260101T000000.bak", "r");
+            run = histdb.Run("histology_analysis/roi_remove");   % a removal: the backups are its only files
+            run.output(copy, Kind = "roi_backup");
+            file = run.finish();
+            tc.verifyEqual(string(fileparts(file)), ...
+                string(fullfile(tc.Top, "SUBJ-1", "s1", ".roi_backup", ".provenance")));
+            s.Enabled = true;
+            labclient.Settings.save(s);
+
+            r = histdb.backfill(tc.Top);
+            tc.verifyEqual([r.found r.queued r.failed], [1 1 0]);
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "done");
+        end
+
+        function aRunWithAMissingOutputIsStillSent(tc)
+            run = tc.oneRun();
+            missing = string(fullfile(tc.Top, "analysis", "never_written.csv"));
+            run.output(missing, Kind = "test_output");
+            tc.verifyWarning(@() run.finish(), "histdb:Provenance");
+            [b, ~] = labclient.Outbox.read(run.RunId);
+            tc.verifyTrue(labclient.Bundles.isSealed(b), "every output it names can be hashed");
+            tc.verifyFalse(any(string({b.record.outputs.path}) == missing));
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "done");
+        end
+
         function backfillSaysTheRecordsAreSentWhileMatlabStaysOpen(tc)
             s = labclient.Settings.load();
             s.Enabled = false;
@@ -643,6 +681,19 @@ classdef HistdbClientTest < matlab.unittest.TestCase
     end
 end
 
+
+function tf = startsTheSender(fcn)
+%STARTSTHESENDER True when calling FCN calls the client's Sync.start, by the profiler's list of what ran.
+profile('clear');
+profile('on');
+off = onCleanup(@() profile('off'));
+fcn();
+ran = profile('info').FunctionTable;
+clear off
+files = string({ran.FileName});
+names = string({ran.FunctionName});
+tf = any(endsWith(files, "Sync.m") & endsWith(names, "start"));
+end
 
 function status = statusOf(file)
 %STATUSOF What histdb.recordAnalysis answered for FILE: "added", "unchanged", ...

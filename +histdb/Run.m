@@ -58,6 +58,10 @@ classdef Run < handle
     %   removed         files the run deleted: path, bytes, mtime and sha256
     %                   before, and the artifact_id and run_id of the earlier
     %                   record of that file ("" each when not known)
+    %   missing_outputs files the run named as outputs and ended well without,
+    %                   although they are not there: path, role, kind. They are
+    %                   warned of, and are no outputs. A failed run leaves such
+    %                   files out
     %   inputs, outputs path, bytes, mtime, sha256, role, kind, format,
     %                   artifact_id. An input has the artifact_id an earlier
     %                   record beside it gave the same file (the same SHA-256,
@@ -413,9 +417,15 @@ classdef Run < handle
         function [rec, outs] = record(obj, status, err)
             outs = obj.Outputs;
             keep = true(1, numel(outs));
+            absent = struct("path", {}, "role", {}, "kind", {});
             troubled = strings(0, 1);
             for k = 1:numel(outs)
                 p = outs(k).path;
+                if status == "succeeded" && ~isfile(p)
+                    keep(k) = false;
+                    absent(end + 1) = struct("path", p, "role", outs(k).role, "kind", outs(k).kind); %#ok<AGROW>
+                    continue
+                end
                 try
                     f = histdb.Run.describe(p, outs(k).role, outs(k).kind, "", true, obj.HashLimit);
                 catch ME
@@ -467,6 +477,10 @@ classdef Run < handle
                 outs(k) = f;
             end
             histdb.Run.tellUnhashed(troubled);
+            if ~isempty(absent)
+                warning("histdb:Provenance", "%d file(s) the run was to write are not there; the provenance " + ...
+                    "record says so. The first: %s", numel(absent), absent(1).path);
+            end
             outs = rmfield(outs(keep), "changed_since_read");   % said of an input only
             code = obj.Code;
             who = whoHere();
@@ -494,7 +508,8 @@ classdef Run < handle
                 "record_file", "", ...
                 "inputs", {num2cell(obj.Inputs)}, ...
                 "outputs", {num2cell(outs)}, ...
-                "removed", {num2cell(obj.Removed)});
+                "removed", {num2cell(obj.Removed)}, ...
+                "missing_outputs", {num2cell(absent)});
             % set here and not in struct(), which makes a list of a cell
             rec.parameters = histdb.Run.encodable(obj.withNotes());
             rec.metadata_source = histdb.Run.encodable(obj.MetadataSource);
