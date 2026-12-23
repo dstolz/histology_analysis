@@ -69,11 +69,15 @@ obj.LoadButton.Enable = "off";
 
 obj.setBusy("Loading %s ...", rootPath);
 
+% What each values file is when it is read, for READPROFILE and EXPORTTABLE to
+% tell whether the samples held here are still the file's.
+valuesFiles = containers.Map("KeyType", "char", "ValueType", "any");
+
 try
     combineArgs = { ...
         "continueOnError", true, ...
         "filenamePattern", obj.FilenamePattern, ...
-        "progressFcn", @(i, n, f) update_progress(dlg, i, n, f), ...
+        "progressFcn", @(i, n, f) note_values_file(dlg, valuesFiles, i, n, f), ...
         "cancelRequestedFcn", @() cancel_requested(obj, dlg, "values")};
 
     % The tracker is read before the values files are walked, so one that
@@ -120,6 +124,8 @@ try
         report_cancelled(obj);
         return
     end
+
+    S.valuesFiles = valuesFiles;
 
     obj.Data = S;
     obj.Catalog = C;
@@ -342,6 +348,15 @@ fields = HistologyImageBrowser.TrackerColumns;
 
 names = fields;
 names(known) = HistologyImageBrowser.CatalogColumnHeadings(spec(known));
+
+end
+
+function note_values_file(dlg, valuesFiles, iFile, nFiles, filePath)
+%NOTE_VALUES_FILE Keep what a values file is just before it is read, and say it is.
+% VALUESFILES is a handle, so what is put in it is there for the caller.
+
+valuesFiles(char(filePath)) = values_file_state(filePath); %#ok<NASGU>
+update_progress(dlg, iFile, nFiles, filePath);
 
 end
 

@@ -45,8 +45,56 @@ classdef BrowserTilesTest < BrowserTestCase
             % Only one tile has a channel 2, so pooling must change nothing.
             before = picture.CData;
             app.setContrast(Scope = "all");
+            testCase.assertEqual(app.ContrastScope, "all");
+            testCase.assertEqual(string(app.SharedContrastLimits.keys()), "2|1", ...
+                "The contrast of channel 2, and of nothing else, was not pooled");
+            picture = findobj(app.tileAxes(other), Tag = "tilePicture");
             testCase.verifyEqual(picture.CData, before, ...
                 "The one-page file was pooled into channel 2's contrast");
+
+            % With a channel 2 in both, pooling does change the pixels.
+            app.chooseFromMenu(app.VariantDropDown, "proj");
+            path = app.rowForStem(mid).ProjPath;
+            bright = imread(path, 1);
+            imwrite(bright, path, "tif", Compression = "none");
+            imwrite(repmat(uint16(65535), size(bright)), path, "tif", ...
+                WriteMode = "append", Compression = "none");
+            app.renderSelection();
+            picture = findobj(app.tileAxes(other), Tag = "tilePicture");
+            testCase.verifyNotEqual(picture.CData, before, ...
+                "The other section's channel 2 was not pooled");
+        end
+
+        function aProjectionExportedAgainIsDrawnAgain(testCase)
+            app = testCase.openBrowser();
+            stem = BrowserTilesTest.pairStem(app);
+            testCase.show(app, stem);
+            app.setContrast(Scope = "all");
+            path = app.rowForStem(stem).ProjPath;
+            picture = findobj(app.tileAxes(stem), Tag = "tilePicture");
+            testCase.assertGreaterThan(max(picture.CData(:, 1:60), [], "all"), 0.5, ...
+                "The left half is dark already, so the test shows nothing");
+
+            % Dimmer than the old picture's white by far: the contrast has to be
+            % of the new pixels as well.
+            pixels = zeros(96, 128, "uint16");
+            pixels(:, 65:end) = 2000;
+            imwrite(pixels, path, "tif", Compression = "none");
+            app.refreshTileImages();
+
+            picture = findobj(app.tileAxes(stem), Tag = "tilePicture");
+            testCase.verifyEqual(picture.CData(:, 1:60), zeros(96, 60), "AbsTol", 1e-9, ...
+                "The tile still shows the old projection");
+            testCase.verifyEqual(picture.CData(:, 70:end), ones(96, 59), "AbsTol", 1e-9, ...
+                "The tile is stretched by the old projection's contrast");
+
+            % Another size: the tile is drawn anew in the new pixels.
+            imwrite(pixels(1:48, 33:96), path, "tif", Compression = "none");
+            app.refreshTileImages();
+            ax = app.tileAxes(stem);
+            picture = findobj(ax, Tag = "tilePicture");
+            testCase.verifySize(picture.CData, [48 64]);
+            testCase.verifyEqual(ax.UserData.ImageSize, [48 64]);
         end
 
         function aColorPictureAnswersForEveryChannel(testCase)
@@ -165,7 +213,15 @@ classdef BrowserTilesTest < BrowserTestCase
 
             at = linspace(centers(1, 1), centers(1, 2), size(img, 2));
             [~, brightest] = max(mean(img, 1));
-            testCase.verifyEqual(at(brightest), 9.5, "AbsTol", 0.5 + 1e-9, ...
+
+            % Taking every other column, for want of imresize, keeps the ninth.
+            expected = 9;
+
+            if exist("imresize", "file") == 2
+                expected = 9.5;
+            end
+
+            testCase.verifyEqual(at(brightest), expected, "AbsTol", 1e-6, ...
                 "The bright columns are drawn away from where they are");
 
             if exist("imresize", "file") == 2
@@ -288,13 +344,71 @@ classdef BrowserTilesTest < BrowserTestCase
             ax = app.tileAxes(stem);
             ax.XLim = [40 70];
             ax.YLim = [30 52];
-            app.onExportView(zoomed);
+            app.ProfileAxes.XLim = [100 700];
+            app.ProfileAxes.YLim = [5 5000];
+            [drawn, figures] = BrowserTilesTest.exportWatched(app, zoomed);
             testCase.assertTrue(isfile(zoomed), "Export View wrote nothing: " + app.StatusLabel.Text);
             testCase.verifyFalse(isequal(imread(zoomed), imread(both)), ...
                 "The export ignored the zoom on screen");
 
-            testCase.verifyEmpty(findall(groot, Type = "figure", Name = "Histology View"), ...
-                "Export View left its figure behind");
+            tile = drawn([drawn.Stem] == stem);
+            testCase.assertNumElements(tile, 1);
+            testCase.verifyEqual({tile.XLim, tile.YLim}, {[40 70], [30 52]}, ...
+                "The exported tile is zoomed elsewhere");
+            plot = drawn([drawn.Tag] == "profilePlot");
+            testCase.assertNumElements(plot, 1);
+            testCase.verifyEqual({plot.XLim, plot.YLim}, {[100 700], [5 5000]}, ...
+                "The exported plot has other limits than the one on screen");
+
+            testCase.assertNumElements(figures, 1, "The view was not drawn in one figure");
+            testCase.verifyFalse(isvalid(figures), "Export View left its figure behind");
+        end
+
+        function eachChannelsPlotIsExportedWithItsOwnLimits(testCase)
+            app = testCase.openBrowser();
+            stem = BrowserTilesTest.pairStem(app);
+            app.ProfileLayoutDropDown.Value = "bottom";
+            app.onLayoutOptionChanged();
+            testCase.show(app, stem);
+            app.ProfileChannelsDropDown.Value = "separate";
+            app.onProfileOptionChanged();
+
+            plots = findobj(app.ProfileLayout, Type = "axes");
+            testCase.assertNumElements(plots, 2, "The channels do not have an axes each");
+            titles = arrayfun(@(ax) string(ax.Title.String), plots);
+            plots(titles == "Ch 1 (WFA)").YLim = [1 1000];
+            plots(titles == "Ch 2 (PV)").YLim = [2 2000];
+
+            target = string(tempname) + ".png";
+            testCase.addTeardown(@() delete(target));
+            drawn = BrowserTilesTest.exportWatched(app, target);
+            testCase.assertTrue(isfile(target), "Export View wrote nothing: " + app.StatusLabel.Text);
+
+            for expected = {{"Ch 1 (WFA)", [1 1000]}, {"Ch 2 (PV)", [2 2000]}}
+                [name, limits] = expected{1}{:};
+                copy = drawn([drawn.Title] == name);
+                testCase.assertNumElements(copy, 1, name + " is not in the export");
+                testCase.verifyEqual(copy.YLim, limits, name + " has another channel's limits");
+            end
+        end
+
+        function aDarkBackgroundIsExported(testCase)
+            app = testCase.openBrowser();
+            app.ProfileLayoutDropDown.Value = "bottom";
+            app.onLayoutOptionChanged();
+            testCase.show(app, BrowserTilesTest.pairStem(app));
+            target = string(tempname) + ".png";
+            testCase.addTeardown(@() delete(target));
+
+            for level = [0.96, 0.05]
+                app.ImageBackground = [level level level];
+                app.onExportView(target);
+                testCase.assertEqual(app.StatusLevel, "success", string(app.StatusLabel.Text));
+                written = imread(target);
+                isDark = double(max(written(1, 1, :))) < 128;
+                testCase.verifyEqual(isDark, level < 0.5, ...
+                    sprintf("The edge of the export is the wrong color for a background of %g", level));
+            end
         end
 
         function theExportIsNamedForWhatItShows(testCase)
@@ -374,6 +488,49 @@ classdef BrowserTilesTest < BrowserTestCase
 
         function tf = isLive(handle)
             tf = ~isempty(handle) && isvalid(handle);
+        end
+
+        function [drawn, figures] = exportWatched(app, target)
+            % Export the view, and say what was in its figure as it was deleted:
+            % the tag, title, section and limits of each axes.
+            name = "BrowserTilesTestExport";
+            setappdata(groot, name, {});
+            restore = onCleanup(@() BrowserTilesTest.stopWatching(name));
+            set(groot, "DefaultFigureDeleteFcn", @(fig, ~) BrowserTilesTest.keepAxes(name, fig));
+
+            app.onExportView(target);
+
+            seen = getappdata(groot, name);
+            assert(isscalar(seen), "%d figures were deleted during the export", numel(seen));
+            drawn = seen{1}.axes;
+            figures = seen{1}.figure;
+        end
+
+        function keepAxes(name, fig)
+            if string(fig.Name) ~= "Histology View"
+                return
+            end
+
+            drawn = struct(Tag = {}, Title = {}, Stem = {}, XLim = {}, YLim = {});
+
+            for ax = reshape(findobj(fig, Type = "axes"), 1, [])
+                stem = "";
+
+                if isstruct(ax.UserData) && isfield(ax.UserData, "Stem")
+                    stem = string(ax.UserData.Stem);
+                end
+
+                drawn(end + 1) = struct(Tag = string(ax.Tag), ...
+                    Title = join(string(ax.Title.String), " "), Stem = stem, ...
+                    XLim = ax.XLim, YLim = ax.YLim); %#ok<AGROW>
+            end
+
+            setappdata(groot, name, [getappdata(groot, name), {struct(axes = drawn, figure = fig)}]);
+        end
+
+        function stopWatching(name)
+            set(groot, "DefaultFigureDeleteFcn", "remove");
+            rmappdata(groot, name);
         end
 
         function text = words(handle)

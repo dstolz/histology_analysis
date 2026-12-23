@@ -10,6 +10,9 @@ function [img, imageSize, reason, centers] = loadDisplayImage(obj, imagePath, pa
 % page the file does not have is one of those: it is never answered with another
 % page, which would be another channel under the wrong name.
 %
+% The cache knows an image by MEASUREKEY, as the measurements do, so one that was
+% exported again is read again and the picture is of the pixels being measured.
+%
 % CENTERS is where the first and last pixel of img sit in the full resolution
 % image, [x1 x2; y1 y2], for drawing it over the pixels it was made from.
 
@@ -24,7 +27,7 @@ imageSize = [0 0];
 reason = "";
 centers = [1 1; 1 1];
 
-key = char(imagePath + "|" + page);
+key = char(HistologyImageBrowser.measureKey(imagePath) + "|" + page);
 
 if isKey(obj.ImageCache, key)
     cached = obj.ImageCache(key);

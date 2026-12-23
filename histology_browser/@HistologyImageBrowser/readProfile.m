@@ -2,9 +2,15 @@ function P = readProfile(obj, row, key)
 %READPROFILE Return the line profile of one of a section's ROIs.
 %
 % The already-loaded COMBINE_VALUES_CSV output is preferred, so the browser
-% shows exactly the data the analysis pipeline sees. Reading the CSV directly
-% is only a fallback for rows that combiner skipped, for example when the
-% filename did not match the tracker.
+% shows exactly the data the analysis pipeline sees. The CSV is read directly
+% for rows that combiner skipped, for example when the filename did not match
+% the tracker, and for a file that was rewritten since the load: the line, the
+% surface mark and the other channels are read as they are now, and the samples
+% have to be of the same line.
+%
+% While an ROI is being edited, the file is the profile of its line only as long
+% as the line and its width are those of the .roi file. One that was moved and
+% could not be measured has no profile.
 %
 % The brain surface mark comes back on the same axis as the samples, so a
 % caller plotting the trace can put a marker on it, or shift the axis so the
@@ -20,9 +26,11 @@ function P = readProfile(obj, row, key)
 %
 % Returns
 %   P: Struct with fields hasData, distance, unit, intensity, surface,
-%      surfaceSource, roiKey, roiLabel, source, and message. The label is what
-%      the ROI is called on screen, which is the key until somebody names it.
-%      The surface is NaN when this ROI has no mark. The unit is what distance
+%      surfaceSource, surfaceMessage, roiKey, roiLabel, source, and message.
+%      The label is what the ROI is called on screen, which is the key until
+%      somebody names it. The surface is NaN when this ROI has no mark, and when
+%      it has one that was not used, which the surface message then says. The
+%      message says why there are no samples. The unit is what distance
 %      and surface are in: the image's own unit, "pixel", or "unknown" when the
 %      samples do not say, and "" when there are no samples.
 
@@ -39,6 +47,7 @@ P = struct( ...
     "intensity", zeros(0, 1), ...
     "surface", NaN, ...
     "surfaceSource", "", ...
+    "surfaceMessage", "", ...
     "roiKey", key, ...
     "roiLabel", obj.roiName(key), ...
     "source", "", ...
@@ -49,39 +58,78 @@ P = struct( ...
 P = read_from_preview(P, obj, row, key);
 
 if P.hasData
-    P = attach_unit(P, obj, row);
+    P = attach_unit(P, obj, row, key);
     P = attach_surface(P, obj, row, key);
     return
 end
 
-valuesPath = obj.roiEntry(row, key).valuesPath;
+entry = obj.roiEntry(row, key);
+P.message = unmeasured_line(obj, row, key, entry.roiPath);
+
+if P.message ~= ""
+    return
+end
+
+valuesPath = entry.valuesPath;
 
 if valuesPath == ""
     P.message = "No values file for ROI " + P.roiLabel + " of this section.";
     return
 end
 
-P = read_from_combined(P, obj.Data, valuesPath);
-
-if P.hasData
-    P = attach_unit(P, obj, row);
-    P = attach_surface(P, obj, row, key);
-    return
+if obj.valuesFileIsAsRead(valuesPath)
+    P = read_from_combined(P, obj.Data, valuesPath);
 end
 
-P = read_from_csv(P, valuesPath);
-P = attach_unit(P, obj, row);
+if ~P.hasData
+    P = read_from_csv(P, valuesPath);
+end
+
+P = attach_unit(P, obj, row, key);
 P = attach_surface(P, obj, row, key);
 
 end
 
-function P = attach_unit(P, obj, row)
+function message = unmeasured_line(obj, row, key, roiPath)
+%UNMEASURED_LINE Why the values file is not the profile of the line on screen, or "".
+% Asked when an open edit has no measured profile. The line is compared as a
+% save compares it: the width whole, and at least one pixel. An edit that moved
+% nothing is still not of its file when Fiji has rewritten the line since.
+
+message = "";
+
+if ~obj.isEditingRoi(row, key)
+    return
+end
+
+G = obj.RoiEditGeom;
+F = read_imagej_roi(roiPath);
+hasLine = F.isValid && F.isLine;
+
+isOnDisk = hasLine && isequal([F.x1, F.y1, F.x2, F.y2], [G.x1, G.y1, G.x2, G.y2]) ...
+    && max(1, round(F.strokeWidth)) == max(1, round(G.strokeWidth));
+
+if isOnDisk
+    return
+end
+
+if obj.RoiEditDirty
+    message = "The moved line of ROI " + obj.roiName(key) + " has not been measured.";
+elseif hasLine
+    message = "The line of ROI " + obj.roiName(key) + " changed on disk since its edit was opened.";
+end
+
+end
+
+function P = attach_unit(P, obj, row, key)
 %ATTACH_UNIT Say which unit the trace's distance axis is in.
 % A values file holds numbers and no unit, so the unit is only known when the
 % spacing of the samples is the pixel size of the image they were measured on.
 % One sample per pixel of an uncalibrated image is a distance in pixels. Any
 % other spacing was written under a calibration the image no longer carries, and
-% is reported as unknown rather than given the unit the image has now.
+% is reported as unknown rather than given the unit the image has now. When the
+% image of the ROI's own rendition is gone, the spacing is held against the one
+% the section's ROIs are placed on: the renditions of a section share a scale.
 %
 % An unsaved profile is held to the same rule: on an uncalibrated image it takes
 % the spacing of the file it will replace, which has no known unit either.
@@ -92,7 +140,11 @@ end
 
 P.unit = "unknown";
 nSamples = numel(P.distance);
-imagePath = obj.measureImagePath(row);
+imagePath = obj.measureImagePath(row, key);
+
+if imagePath == ""
+    imagePath = obj.measureImagePath(row);
+end
 
 if nSamples < 2 || imagePath == ""
     return
@@ -130,6 +182,7 @@ if ~P.hasData
 end
 
 R = obj.roiForRow(row, key);
+P.surfaceMessage = R.surfaceMessage;
 
 if ~R.isValid || ~R.isLine || ~isfinite(R.surface)
     return

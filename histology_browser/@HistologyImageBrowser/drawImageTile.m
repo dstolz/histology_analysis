@@ -80,6 +80,10 @@ hImage.PickableParts = "none";
 % ends up on the axes.
 hImage.Tag = "tilePicture";
 
+% The size of the file it was read from. An image exported again at another size
+% can come back as a picture of the same size.
+hImage.UserData = imageSize;
+
 % IMAGE goes through NEWPLOT, which resets the axes to its
 % defaults, and UserData is one of the properties reset. Stamping only before
 % the picture is drawn therefore left every tile that actually had an image on
@@ -222,7 +226,7 @@ if measurePath == "" || measurePath == imagePath
     return
 end
 
-key = char(measurePath + "|1");
+key = char(HistologyImageBrowser.measureKey(measurePath) + "|1");
 
 if isKey(obj.ImageCache, key)
     cached = obj.ImageCache(key);

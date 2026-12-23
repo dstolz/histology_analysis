@@ -212,6 +212,189 @@ classdef BrowserExportFileTest < BrowserTestCase
                 "The record does not say which file changed after it was read");
         end
 
+        function aLineMeasuredAgainInFijiIsReadWithItsOwnValues(testCase)
+            [root, files] = testCase.makeDataset();
+            app = testCase.openOn(root);
+            testCase.selectStems(app, testCase.Stem);
+            before = app.readProfile(app.selectedRows());
+            testCase.assertEqual(before.source, "combine_values_csv");
+
+            % Fiji writes the line and its values; the dataset is not loaded again.
+            G = struct(x1 = 20, y1 = 30, x2 = 60, y2 = 30, strokeWidth = 5);
+            write_imagej_roi(files.base + "_roi.roi", G);
+            P = measure_line_profile(files.base + ".tif", G);
+            other = measure_line_profile(files.base + ".tif", G, page = 2);
+            write_values_csv(files.base + "_values.csv", P.distance, P.intensity);
+            testCase.assertNotEqual(numel(before.intensity), 41, "The new line has the old one's length");
+
+            T = app.exportTable(app.selectedRows());
+            testCase.verifyEqual([T.RoiY1, T.NSamples], [30 41], "The samples are of the old line");
+            testCase.verifyEqual(T.Profile{1}.Intensity, P.intensity, ...
+                "Channel 1 is not the new values file's", RelTol = 1e-5);
+
+            S = T.ChannelProfiles{1};
+            testCase.verifyEqual(S.Intensity(S.Channel == 2), other.intensity, ...
+                "Channel 2 is not of the line channel 1 is of", RelTol = 1e-9);
+            testCase.verifyEqual(T.ChannelNote, "");
+
+            out = testCase.newFolder();
+            app.onExportProfiles(fullfile(out, "fiji.csv"));
+            input = BrowserExportFileTest.inputNamed(testCase.onlyRecord(out), "_proj_values.csv");
+            now = histdb.fingerprint(files.base + "_values.csv");
+            testCase.verifyEqual(string(input.sha256), now.sha256, "The record names other bytes");
+            testCase.verifyFalse(input.changed_since_read);
+
+            delete(files.base + "_values.csv");
+            gone = app.readProfile(app.selectedRows());
+            testCase.verifyFalse(gone.hasData, "A profile was shown for a file that is gone");
+        end
+
+        function theRecordNamesTheBytesReadAtLoad(testCase)
+            [root, files] = testCase.makeDataset();
+            valuesPath = files.base + "_values.csv";
+            moment = 1000 * floor(java.lang.System.currentTimeMillis() / 1000) - 3600000;
+            BrowserExportFileTest.setTime(valuesPath, moment);
+            BrowserExportFileTest.setTime(files.base + "_roi.roi", moment);    % not newer than its values
+            atLoad = histdb.fingerprint(valuesPath);
+            testCase.assertEqual(strlength(atLoad.sha256), 64);
+
+            app = testCase.openOn(root);
+            testCase.selectStems(app, testCase.Stem);
+            before = app.readProfile(app.selectedRows());
+
+            % Another digit in a file of the same size and time: the browser
+            % still has the samples it read, and only the bytes tell.
+            key = HistologyImageBrowser.measureKey(valuesPath);
+            bytes = BrowserTestCase.readBytes(valuesPath);
+            last = find(bytes >= uint8('0') & bytes <= uint8('9'), 1, "last");
+            bytes(last) = uint8('1') + uint8(bytes(last) == uint8('1'));
+            BrowserExportFileTest.writeBytes(valuesPath, bytes);
+            BrowserExportFileTest.setTime(valuesPath, moment);
+            testCase.assertEqual(HistologyImageBrowser.measureKey(valuesPath), key);
+            testCase.assertNotEqual(histdb.fingerprint(valuesPath).sha256, atLoad.sha256);
+
+            out = testCase.newFolder();
+            app.onExportProfiles(fullfile(out, "loaded.csv"));
+            profiles = BrowserExportFileTest.readText(fullfile(out, "loaded_profiles.csv"));
+            testCase.verifyEqual(double(profiles.Intensity(profiles.Channel == "1")), before.intensity);
+
+            input = BrowserExportFileTest.inputNamed(testCase.onlyRecord(out), "_proj_values.csv");
+            testCase.verifyEqual(string(input.sha256), atLoad.sha256, ...
+                "The record does not name the bytes the numbers came from");
+            testCase.verifyTrue(input.changed_since_read);
+        end
+
+        function aSaveAndItsUndoKeepSamplesAndFileTogether(testCase)
+            [root, files] = testCase.makeDataset();
+            app = testCase.openOn(root);
+            testCase.selectStems(app, testCase.Stem);
+            valuesPath = app.roiEntry(app.selectedRows(), "A").valuesPath;
+            original = BrowserTestCase.readBytes(valuesPath);
+            [isAsRead, atLoad] = app.valuesFileIsAsRead(valuesPath);
+            testCase.assertTrue(isAsRead);
+
+            write_values_csv(files.base + "_values.csv", (0:9)', (1:10)');
+            testCase.verifyFalse(app.valuesFileIsAsRead(valuesPath), "A rewritten file passed as the loaded one");
+            app.rememberValuesFile(valuesPath);
+            testCase.verifyTrue(app.valuesFileIsAsRead(valuesPath));
+
+            BrowserExportFileTest.writeBytes(valuesPath, original);
+            app.rememberValuesFile(valuesPath, Restored = true);
+            [isAsRead, now] = app.valuesFileIsAsRead(valuesPath);
+            testCase.verifyTrue(isAsRead, "The file put back was not taken for the loaded one");
+            testCase.verifyEqual(now.sha256, atLoad.sha256);
+
+            % What is put back is not what was loaded: its samples are not known.
+            write_values_csv(files.base + "_values.csv", (0:9)', (1:10)');
+            app.rememberValuesFile(valuesPath);
+            write_values_csv(files.base + "_values.csv", (0:4)', (1:5)');
+            app.rememberValuesFile(valuesPath, Restored = true);
+            testCase.verifyFalse(app.valuesFileIsAsRead(valuesPath));
+            testCase.verifyEqual(app.readProfile(app.selectedRows()).intensity, (1:5)');
+        end
+
+        function theSectionsRemarksAreInBothFiles(testCase)
+            app = testCase.openOn(testCase.makeDataset());
+            isRow = app.View.Stem == testCase.Stem;
+            app.View.AtlasPlate(isRow) = NaN;
+            app.View.AtlasPlateText(isRow) = "28-29";
+            app.View.TrackerMatch(isRow) = "prefix";
+            app.View.TrackerShare(isRow) = 3;
+            app.View.PairingNote(isRow) = "ROI B: left out";
+            testCase.selectStems(app, testCase.Stem);
+            out = testCase.newFolder();
+            app.onExportProfiles(fullfile(out, "remarks.csv"));
+            columns = fileread(fullfile(out, "remarks_columns.csv"));
+
+            for file = ["rois", "profiles"]
+                T = BrowserExportFileTest.readText(fullfile(out, "remarks_" + file + ".csv"));
+                testCase.verifyEqual(unique(T.AtlasPlate), "NaN", file);
+                testCase.verifyEqual(unique(T.AtlasPlateText), "28-29", file);
+                testCase.verifyEqual(unique(T.TrackerMatch), "prefix", file);
+                testCase.verifyEqual(unique(T.TrackerShare), "3", file);
+                testCase.verifyEqual(unique(T.PairingNote), "ROI B: left out", file);
+                testCase.verifyEqual(unique(T.SurfaceNote), "", file);
+
+                for name = ["AtlasPlateText", "TrackerMatch", "TrackerShare", "PairingNote", "SurfaceNote"]
+                    testCase.verifyNotEmpty(regexp(columns, file + "," + name + ",,""?\w", "once"), ...
+                        name + " of the " + file + " file has no meaning");
+                end
+            end
+        end
+
+        function aFailedMovePutsTheEarlierFilesBack(testCase)
+            folder = testCase.newFolder();
+            targets = fullfile(folder, ["x_rois.csv"; "x_profiles.csv"; "x_columns.csv"]);
+            finished = targets + ".new";
+
+            % The third new file cannot be put in place; then the third earlier
+            % one cannot be moved aside.
+            for blocked = [finished(3), targets(3)]
+                for iFile = 1:3
+                    BrowserExportFileTest.writeBytes(targets(iFile), [uint8('earlier'), uint8(iFile)]);
+                    BrowserExportFileTest.writeBytes(finished(iFile), uint8(iFile));
+                end
+
+                before = BrowserExportFileTest.contents(targets);
+                testCase.verifyError(@() replace_export_files(targets, finished, moveFcn = ...
+                    @(varargin) BrowserExportFileTest.moveUnless(blocked, varargin{:})), ...
+                    "replace_export_files:CannotReplace");
+                testCase.verifyEqual(BrowserExportFileTest.contents(targets), before, ...
+                    "The earlier export is not as it was");
+                testCase.verifyEqual(numel(dir(fullfile(folder, "*.earlier"))), 0, "A file was left aside");
+            end
+
+            for iFile = 1:3
+                BrowserExportFileTest.writeBytes(finished(iFile), uint8(iFile));
+            end
+
+            replace_export_files(targets, finished);
+            testCase.verifyEqual(arrayfun(@(f) double(BrowserTestCase.readBytes(f)), targets), [1; 2; 3]);
+            left = dir(folder);
+            testCase.verifyEqual(sum(~[left.isdir]), 3, "The earlier files were left behind");
+        end
+
+        function anExportThatFailsSaysTheEarlierOneIsThere(testCase)
+            app = testCase.openOn(testCase.makeDataset());
+            testCase.selectStems(app, testCase.Stem);
+            out = testCase.newFolder();
+            app.onExportProfiles(fullfile(out, "x.csv"));
+            files = fullfile(out, ["x_rois.csv"; "x_profiles.csv"]);
+            before = BrowserExportFileTest.contents(files);
+
+            % A folder in the third file's place, and another selection.
+            delete(fullfile(out, "x_columns.csv"));
+            mkdir(fullfile(out, "x_columns.csv"));
+            testCase.selectStems(app, testCase.OtherStem);
+            app.onExportProfiles(fullfile(out, "x.csv"));
+
+            testCase.verifyEqual(string(app.StatusLevel), "error");
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'The earlier export of that name is as it was');
+            testCase.verifyEqual(BrowserExportFileTest.contents(files), before, ...
+                "The earlier files were replaced");
+            testCase.verifyEqual(numel(dir(fullfile(out, "*.csv"))), 3, "Temporary files were left behind");
+        end
+
         function theMenusReachTheActions(testCase)
             [root, files] = testCase.makeDataset();
             testCase.addMarkedRoi(files, "B");
@@ -392,6 +575,42 @@ classdef BrowserExportFileTest < BrowserTestCase
             lines = readlines(file, EmptyLineRule = "skip");
             cells = split(lines(:), ",");
             T = array2table(cells(2:end, :), VariableNames = cells(1, :));
+        end
+
+        function input = inputNamed(rec, ending)
+            %INPUTNAMED The one input of a record whose path ends like this.
+            isIt = endsWith(string({rec.inputs.path}), ending);
+            assert(sum(isIt) == 1, "%d inputs end in %s", sum(isIt), ending);
+            input = rec.inputs(isIt);
+        end
+
+        function setTime(file, milliseconds)
+            %SETTIME Give a file a modification time, in ms since 1970.
+            handle = java.io.File(char(file));
+            assert(handle.setLastModified(milliseconds), "The time of %s could not be set", file);
+        end
+
+        function bytes = contents(files)
+            %CONTENTS The exact bytes of each file, one cell each.
+            bytes = arrayfun(@(f) BrowserTestCase.readBytes(f), files, UniformOutput = false);
+        end
+
+        function writeBytes(file, bytes)
+            %WRITEBYTES Make a file of exactly these bytes.
+            fid = fopen(file, "w");
+            assert(fid >= 0, "Could not open %s", file);
+            closeFile = onCleanup(@() fclose(fid));
+            fwrite(fid, bytes, "uint8");
+        end
+
+        function [ok, message] = moveUnless(blocked, source, destination, mode)
+            %MOVEUNLESS Move a file as MOVEFILE does, but for one that will not go.
+            ok = false;
+            message = 'blocked by the test';
+
+            if string(source) ~= blocked
+                [ok, message] = movefile(source, destination, mode);
+            end
         end
 
         function names = fileNames(paths)

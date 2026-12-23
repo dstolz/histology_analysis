@@ -24,7 +24,8 @@ function onExportWorkspace(obj, variableName, scope)
 % Every row names the files of its own ROI: RoiPath and ValuesPath, "" for one
 % that does not exist. ValuesPaths is every values file of the section.
 % MeasuredImagePath is the image that the coordinates, the calibration and the
-% profiles belong to; ImagePath is the rendition on screen, named by Variant,
+% profiles belong to, of the rendition the ROI's files are named for, and ""
+% when that image is not there; ImagePath is the rendition on screen, named by Variant,
 % and may be another image of another size.
 %
 % The brain surface mark comes out beside the geometry, as an offset along the
@@ -32,7 +33,9 @@ function onExportWorkspace(obj, variableName, scope)
 % across sections is done on, and reading it back out of the sidecars at the
 % command line would mean reimplementing here what ROIFORROW already resolves.
 % SurfaceDistance is the same mark on the profile's own distance axis, so a
-% trace can be aligned on it without converting.
+% trace can be aligned on it without converting. A mark that is there and was not
+% used, because it belongs to an earlier line or cannot be read, leaves these
+% empty, and SurfaceNote says why.
 %
 % ROI coordinates are exported in pixels, as they are stored and as the overlay
 % draws them, with the calibration beside them rather than applied to them.

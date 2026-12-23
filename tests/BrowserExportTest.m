@@ -123,8 +123,164 @@ classdef BrowserExportTest < BrowserTestCase
             testCase.verifySubstring(char(app.StatusLabel.Text), '1 ROI(s) have a line newer');
         end
 
+        function anRoiOfTheMidPlaneIsNotOfTheProjection(testCase)
+            [root, files] = testCase.makeDataset();
+            mid = BrowserExportTest.renameToMid(files);
+            testCase.assertTrue(isfile(mid + ".tif") && isfile(files.base + ".tif"), ...
+                "The section does not have both renditions");
+
+            app = testCase.openOn(root);
+            T = testCase.exportStems(app, testCase.Stem);
+
+            testCase.assertEqual(height(T), 1);
+            testCase.verifyEqual(BrowserExportTest.fileNames(T.ValuesPath), testCase.Stem + "_mid_values.csv");
+            testCase.verifyEqual(BrowserExportTest.fileNames(T.MeasuredImagePath), ...
+                testCase.Stem + "_mid.tif", "The profile was said to be of another image");
+            testCase.verifyEqual(T.NChannels, 1, "A channel of the projection was put beside it");
+            testCase.verifySubstring(char(T.ChannelNote), '_mid.tif, not of the projection');
+            testCase.verifySubstring(char(T.PairingNote), 'mid rendition');
+            testCase.verifyEqual(T.PixelSize, testCase.PixelSize, "AbsTol", 0.01);
+            testCase.verifyEqual(string(app.StatusLevel), "warning");
+            testCase.verifySubstring(char(app.StatusLabel.Text), '1 ROI(s) have channel 1 only');
+
+            BrowserExportTest.setPlot(app, "overlay", "none", "each");
+            testCase.verifySubstring(char(BrowserExportTest.plotNotes(app)), 'not of the projection');
+
+            % Without its image, no other one is named.
+            delete(mid + ".tif");
+            row = app.selectedRows();
+            testCase.verifyEqual(app.measureImagePath(row, "A"), "");
+            testCase.verifyEqual(app.measureImagePath(row), string(row.ProjPath), ...
+                "The section is no longer placed on its projection");
+        end
+
+        function withoutAProjectionTheFilesNameTheImage(testCase)
+            [root, files] = testCase.makeDataset();
+            mid = BrowserExportTest.renameToMid(files);
+
+            % The mid plane takes the projection's two pages, and a composite of
+            % half the size is what the Images dropdown shows.
+            movefile(files.base + ".tif", mid + ".tif", "f");
+            first = imread(mid + ".tif", 1);
+            half = uint8(double(first(1:2:end, 1:2:end)) / 257);
+            composite = replace(files.base, "_proj", "_composite") + ".png";
+            imwrite(cat(3, half, half, half), composite);
+
+            app = testCase.openOn(root);
+            app.VariantDropDown.Value = "composite";
+            T = testCase.exportStems(app, testCase.Stem);
+            row = app.selectedRows();
+
+            testCase.assertEqual(string(row.ProjPath), "");
+            testCase.assertEqual(BrowserExportTest.fileNames(T.ImagePath), testCase.Stem + "_composite.png");
+            testCase.verifyEqual(BrowserExportTest.fileNames(T.MeasuredImagePath), testCase.Stem + "_mid.tif", ...
+                "The measured image followed the one on screen");
+            units = string(T.Profile{1}.Properties.VariableUnits);
+            testCase.verifyEqual(units(1), "um");
+            testCase.verifyEqual(T.PixelSize, testCase.PixelSize, "AbsTol", 0.01);
+            testCase.verifyEqual(T.NChannels, 2);
+            testCase.verifyEqual(T.ChannelNote, "");
+
+            % The line lies over the composite where it lies in the mid plane.
+            ax = app.tileAxes(testCase.Stem);
+            testCase.verifyEqual(ax.UserData.ImageSize, [96 128], "The tile is in the composite's pixels");
+
+            % With no ROI files there is nothing else to go by.
+            row.RoiKeys = {strings(0, 1)};
+            row.RoiPaths = {strings(0, 1)};
+            row.RoiValues = {strings(0, 1)};
+            testCase.verifyEqual(app.measureImagePath(row), string(row.CompositePath));
+            testCase.verifyEqual(app.measureImagePath(row, "A"), string(row.CompositePath));
+        end
+
+        function aMovedLineThatIsNotMeasuredHasNoProfile(testCase)
+            testCase.requireRoiEditing();
+            app = testCase.openOn(testCase.makeDataset());
+            testCase.selectStem(app, testCase.Stem);
+            row = app.selectedRows();
+            onFile = app.readProfile(row);
+            testCase.assertTrue(onFile.hasData);
+
+            app.EditRoiButton.Value = true;
+            app.onToggleEditRoi();
+            G = app.RoiEditGeom;
+
+            % A mark alone leaves the file's profile the line's own.
+            app.RoiEditGeom.surface = 10;
+            app.RoiEditGeom.surfaceSource = "manual";
+            app.RoiEditDirty = true;
+            marked = app.readProfile(row);
+            testCase.verifyEqual(marked.intensity, onFile.intensity, "A mark took the profile away");
+            testCase.verifyTrue(isfinite(marked.surface));
+
+            % A line of no length cannot be measured.
+            app.RoiEditGeom.x2 = G.x1;
+            app.RoiEditGeom.y2 = G.y1;
+            app.updateRoiPreview();
+            app.renderProfilePlot();
+            P = app.readProfile(row);
+            testCase.verifyFalse(P.hasData, "The old line's profile was given for the moved one");
+            testCase.verifySubstring(char(P.message), 'has not been measured');
+            testCase.verifyEmpty(findobj(app.ProfileAxes, Type = "line"), "The old trace is still plotted");
+
+            % Nor can one whose image could not be read, whatever its length.
+            app.RoiEditGeom = G;
+            app.RoiEditGeom.y1 = G.y1 + 5;
+            app.RoiPreview = struct();
+            T = app.exportTable(row);
+            testCase.verifyEqual(T.RoiState, "dirty");
+            testCase.verifyEqual(T.RoiY1, G.y1 + 5);
+            testCase.verifyEqual([T.NSamples, T.NChannels], [0 0], "The old line's samples were exported");
+            testCase.verifyEqual(height(T.ChannelProfiles{1}), 0);
+            testCase.verifyFalse(app.detectSurface(Announce = false), ...
+                "A surface was found in the old line's profile");
+
+            % A band of another width is another measurement too.
+            app.RoiEditGeom = G;
+            app.RoiEditGeom.strokeWidth = G.strokeWidth + 4;
+            testCase.verifyFalse(app.readProfile(row).hasData);
+        end
+
+        function aMarkOfAnEarlierLineIsSaidToNeedRedoing(testCase)
+            [root, files] = testCase.makeDataset();
+            B = BrowserExportTest.addRoi(files, "B", 40);
+            B.surface = 10;
+            write_surface_mark(surface_mark_path(files.base + "_B_roi.roi"), B);
+
+            % The line is moved, and measured again, as Fiji does it.
+            B.y1 = 50;
+            B.y2 = 50;
+            write_imagej_roi(files.base + "_B_roi.roi", B);
+            P = measure_line_profile(files.base + ".tif", B);
+            write_values_csv(files.base + "_B_values.csv", P.distance, P.intensity);
+
+            app = testCase.openOn(root);
+            T = testCase.exportStems(app, testCase.Stem);
+            testCase.assertEqual(T.ROIKey, ["A"; "B"]);
+            testCase.verifyEqual(T.SurfaceNote, ...
+                [""; "The brain surface mark beside this ROI belongs to an earlier line."]);
+            testCase.verifyEqual(T.SurfaceDistance, [NaN; NaN]);
+            testCase.verifyEqual(string(app.StatusLevel), "warning");
+            testCase.verifySubstring(char(app.StatusLabel.Text), ...
+                '1 ROI(s) have a surface mark that was not used and needs redoing');
+
+            BrowserExportTest.setPlot(app, "first", "none", "each");
+            app.ProfileDistanceDropDown.Value = "surface";
+            app.onProfileOptionChanged();
+            words = char(BrowserExportTest.plotNotes(app));
+            testCase.verifySubstring(words, 'Surface mark not used, needs redoing');
+            testCase.verifySubstring(words, '1 line(s) not surface-marked', ...
+                "The line with a mark was counted as unmarked");
+        end
+
         function rawImageIsNoted(testCase)
-            root = testCase.makeDataset();
+            [root, files] = testCase.makeDataset();
+
+            % Files without a rendition in their names are of the raw image.
+            for suffix = ["_roi.roi", "_values.csv"]
+                movefile(files.base + suffix, erase(files.base, "_proj") + suffix);
+            end
+
             app = testCase.openOn(root);
             testCase.selectStem(app, testCase.Stem);
             row = app.selectedRows();
@@ -303,6 +459,15 @@ classdef BrowserExportTest < BrowserTestCase
     end
 
     methods (Static, Access = private)
+        function mid = renameToMid(files)
+            %RENAMETOMID Make the section's ROI one of its mid plane. Returns what those files start with.
+            mid = replace(files.base, "_proj", "_mid");
+
+            for suffix = ["_roi.roi", "_values.csv"]
+                movefile(files.base + suffix, mid + suffix);
+            end
+        end
+
         function G = addRoi(files, key, lineLength)
             %ADDROI Give the section one more level line, and the profile under it.
             G = struct(x1 = 20, y1 = 30, x2 = 20 + lineLength, y2 = 30, strokeWidth = 5);

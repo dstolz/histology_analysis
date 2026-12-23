@@ -11,8 +11,8 @@ function limits = pageContrastLimits(obj, page, raw, settings)
 % with no fixed range of its own is measured the way the scope says.
 %
 % The pooled points are worked out once for the tiles on screen and kept until
-% something they depend on changes, so a twelve tile view pools twelve images
-% once rather than once per tile. The drawn tiles come from DRAWNSTEMS, the
+% something they depend on changes, an image exported again included, so a twelve
+% tile view pools twelve images once rather than once per tile. The drawn tiles come from DRAWNSTEMS, the
 % same list RENDERSELECTION and ONOPENINFIGURE draw, so a figure opened from
 % the view is stretched by the same points as the view.
 %
@@ -69,30 +69,25 @@ function shared = shared_limits(obj, settings)
 
 settings.Mode = "percentile";
 
+[imagePaths, imageKeys] = drawn_images(obj);
+
 cacheKey = obj.channelRenderKey() + "|" + sprintf("%.10g,", settings.Percentiles) ...
-    + "|" + settings.Rgb;
+    + "|" + settings.Rgb + "|" + join([imageKeys, ""], "|");
 
 if ~isempty(obj.SharedContrastLimits) && obj.SharedContrastKey == cacheKey
     shared = obj.SharedContrastLimits;
     return
 end
 
-stems = obj.drawnStems();
 pooled = containers.Map(KeyType = "char", ValueType = "any");
 
 % Each tile contributes the same number of samples, so a large section does not
 % outvote a small one, and the pool stays about the size CONTRASTLIMITS would
 % subsample a single page to anyway.
-budget = ceil(200000 / max(numel(stems), 1));
+budget = ceil(200000 / max(numel(imagePaths), 1));
 
-for iStem = 1:numel(stems)
-    row = obj.rowForStem(stems(iStem));
-
-    if height(row) ~= 1
-        continue
-    end
-
-    imagePath = obj.resolveImagePath(row);
+for iImage = 1:numel(imagePaths)
+    imagePath = imagePaths(iImage);
 
     if imagePath == ""
         continue
@@ -126,6 +121,29 @@ end
 
 obj.SharedContrastLimits = shared;
 obj.SharedContrastKey = cacheKey;
+
+end
+
+function [imagePaths, imageKeys] = drawn_images(obj)
+%DRAWN_IMAGES The image in each drawn tile, "" for a tile without, and its MEASUREKEY.
+
+stems = obj.drawnStems();
+imagePaths = strings(1, numel(stems));
+imageKeys = strings(1, numel(stems));
+
+for iStem = 1:numel(stems)
+    row = obj.rowForStem(stems(iStem));
+
+    if height(row) ~= 1
+        continue
+    end
+
+    imagePaths(iStem) = obj.resolveImagePath(row);
+
+    if imagePaths(iStem) ~= ""
+        imageKeys(iStem) = HistologyImageBrowser.measureKey(imagePaths(iStem));
+    end
+end
 
 end
 

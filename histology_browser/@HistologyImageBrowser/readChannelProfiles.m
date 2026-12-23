@@ -8,6 +8,10 @@ function [channels, note] = readChannelProfiles(obj, row, key, P)
 % MEASURE_LINE_PROFILE does for channel 1 when a line is saved. Nothing is
 % written to disk.
 %
+% An ROI whose files are of another rendition of a section that has a projection,
+% the mid plane for example, has channel 1 alone: its profile is not one of the
+% projection, so the projection's other channels do not belong beside it.
+%
 % The other channels are put on channel 1's own distance axis, by the fraction
 % of the line each sample sits at. All of them cross the same line, so that is
 % exact, and it holds whichever calibration the values file was written with.
@@ -77,10 +81,19 @@ function [others, note] = measure_others(obj, row, key, nSamples)
 others = {};
 note = "";
 
-imagePath = obj.measureImagePath(row);
+imagePath = obj.measureImagePath(row, key);
 
 if imagePath == ""
-    note = "no image to measure";
+    note = "no image to measure: the one this ROI's files are named for is not there";
+    return
+end
+
+projPath = string(row.ProjPath);
+
+if projPath ~= "" && imagePath ~= projPath && isfile(projPath)
+    [~, name, ext] = fileparts(imagePath);
+    note = "the profile is of " + name + ext + ", not of the projection, so the other channels " ...
+        + "are not measured";
     return
 end
 

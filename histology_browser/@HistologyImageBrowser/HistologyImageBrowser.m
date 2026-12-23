@@ -866,7 +866,7 @@ classdef HistologyImageBrowser < handle
 
         onSurfaceEditChanged(obj, position, isFinal)  % Take a dragged surface position.
 
-        imagePath = measureImagePath(obj, row)  % Image a profile is measured from.
+        imagePath = measureImagePath(obj, row, key)  % Image a section or an ROI is measured on.
 
         refreshRoiOverlay(obj)          % Redraw just the edited tile's overlay.
 

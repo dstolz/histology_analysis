@@ -17,8 +17,9 @@ function onExportProfiles(obj, target, scope)
 % back, up to 17. NaN is written as NaN, true and false as 1 and 0, and text in
 % UTF-8.
 %
-% The files are written under temporary names and moved into place once all of
-% them are whole, so a write that fails leaves an earlier export as it was. The
+% The files are written under temporary names and take the place of an earlier
+% export's once all of them are whole, all three or none (REPLACE_EXPORT_FILES),
+% so an export that fails leaves the earlier one as it was. The
 % export keeps its provenance beside them (histdb.Run,
 % "histology_analysis/browser_export_csv"), naming the files the rows were read
 % from as they were when they were read.
@@ -91,8 +92,14 @@ try
         struct("Scope", scope, "NRois", height(rois), "NSamples", height(profiles), ...
         "UnsavedRois", T.Stem(isUnsaved) + " " + T.ROIKey(isUnsaved)));
 catch ME
-    obj.setError("Export to file failed: %s", ME.message);
-    uialert(obj.Fig, ME.message, "Export Failed");
+    message = string(ME.message);
+
+    if replacing && string(ME.identifier) ~= "replace_export_files:NotRestored"
+        message = message + " The earlier export of that name is as it was.";
+    end
+
+    obj.setError("Export to file failed: %s", message);
+    uialert(obj.Fig, message, "Export Failed");
     return
 end
 
@@ -243,13 +250,7 @@ for iFile = 1:numel(files)
     write_csv(partial(iFile), tables{iFile});
 end
 
-for iFile = 1:numel(files)
-    [moved, reason] = movefile(partial(iFile), files(iFile), "f");
-
-    if ~moved
-        error("HistologyImageBrowser:cannotWrite", "Cannot write %s: %s", files(iFile), reason);
-    end
-end
+replace_export_files(files, partial);
 
 end
 

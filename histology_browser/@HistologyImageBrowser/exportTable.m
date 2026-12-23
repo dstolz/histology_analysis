@@ -25,8 +25,8 @@ function [T, counts] = exportTable(obj, rows)
 % Returns
 %   T: The table. ONEXPORTWORKSPACE describes its columns.
 %   counts: What the rows are, for the finishing message: how many of each kind,
-%       SUMMARY, the same in words, and CAUTION, a sentence for each reason
-%       ChannelNote holds, "" when there is none.
+%       SUMMARY, the same in words, and CAUTION, a sentence for each kind of
+%       remark ChannelNote and SurfaceNote hold, "" when there is none.
 %
 % See also ONEXPORTWORKSPACE, ONEXPORTPROFILES, HISTDB.SAVETRACKED.
 
@@ -41,19 +41,23 @@ tokens = ["Stem", "SubjectID", "SampleID", "SectionID", "Hemisphere", ...
 % Everything the tracker contributes. It is provenance for the numbers sitting
 % in the same row -- which plate, which slide, how hard it was lit -- so it
 % travels with them instead of having to be joined on again downstream.
-tracker = ["Status", "InTracker", "AtlasPlate", "Content", "Slide", ...
-    "SliceID", "ImageDate", "LaserPower", "ProcessingID", "Notes"];
+% With it goes how the tracker's row was found, and what the catalog could not
+% pair of the section's files.
+tracker = ["Status", "InTracker", "AtlasPlate", "AtlasPlateText", "Content", "Slide", ...
+    "SliceID", "ImageDate", "LaserPower", "ProcessingID", "Notes", ...
+    "TrackerMatch", "TrackerShare", "PairingNote"];
 
 [nSections, rows, keys, hasRoi] = expand_by_roi(obj, rows);
 
 % Resolved once, so the image a row names is the one its calibration is of.
-measuredPaths = measured_images(obj, rows);
+measuredPaths = measured_images(obj, rows, keys);
 C = calibrations(measuredPaths);
 
 % Taken before the files are read, so one that changes meanwhile is seen as
-% changed rather than recorded as what was read.
+% changed rather than recorded as what was read. The values files were read at
+% load, and are recorded as they were then.
 files = source_files(obj, rows, keys, measuredPaths);
-snapshot = input_snapshot(files);
+snapshot = input_snapshot(obj, files);
 
 T = [ ...
     pick_columns(rows, tokens), ...
@@ -74,7 +78,8 @@ counts = struct( ...
     "nUnmeasured", sum(hasRoi & ~hasProfile), ...
     "nBare", sum(~hasRoi & ~hasProfile), ...
     "nChannelOneOnly", sum(hasNote & T.NChannels == 1), ...
-    "nDoubtfulLine", sum(hasNote & T.NChannels > 1));
+    "nDoubtfulLine", sum(hasNote & T.NChannels > 1), ...
+    "nUnusedMark", sum(T.SurfaceNote ~= ""));
 
 counts.summary = describe_counts(counts);
 counts.caution = describe_notes(counts);
@@ -104,7 +109,7 @@ end
 end
 
 function text = describe_notes(counts)
-%DESCRIBE_NOTES Say how many rows have a ChannelNote, and why.
+%DESCRIBE_NOTES Say how many rows have a ChannelNote or a SurfaceNote, and why.
 % A row with channel 1 alone looks the same as one of a single-channel image, so
 % the ones that are missing something are counted out loud.
 
@@ -120,10 +125,18 @@ if counts.nDoubtfulLine > 0
         counts.nDoubtfulLine);
 end
 
+if counts.nUnusedMark > 0
+    text = text + sprintf(" %d ROI(s) have a surface mark that was not used and needs redoing; " ...
+        + "see SurfaceNote.", counts.nUnusedMark);
 end
 
-function F = input_snapshot(files)
-%INPUT_SNAPSHOT What the files named in the table are now, for its provenance.
+end
+
+function F = input_snapshot(obj, files)
+%INPUT_SNAPSHOT What the files named in the table were when they were read.
+% That is now, but for a values file whose samples come from the combined data:
+% those were read at load, and the file is described as it was found then.
+%
 % An image is known by its size and time alone: hashing every projection would
 % make the export wait for the whole of each to be read. A snapshot that cannot
 % be taken costs the provenance record its detail and never the export.
@@ -135,9 +148,42 @@ try
     isImage = kinds == "projection_image";
     F = [histdb.fingerprint(paths(~isImage)), ...
         histdb.fingerprint(paths(isImage), Hash = false)];
+    F = as_loaded(obj, F, files);
 catch ME
     warning("histdb:Provenance", ...
         "The files the export was read from could not be fingerprinted: %s", ME.message);
+end
+
+end
+
+function F = as_loaded(obj, F, files)
+%AS_LOADED Give the values files read at load the description made of them then.
+% READPROFILE takes the samples from the combined data under the same condition.
+
+if ~isfield(obj.Data, "combined") || ~istable(obj.Data.combined) ...
+        || ~ismember("SourceFilePath", string(obj.Data.combined.Properties.VariableNames))
+    return
+end
+
+valuesPaths = unique([files.ValuesPath; vertcat(files.ValuesPaths{:})]);
+valuesPaths = valuesPaths(ismember(valuesPaths, string(obj.Data.combined.SourceFilePath)));
+
+for iFile = 1:numel(valuesPaths)
+    [isAsRead, then] = obj.valuesFileIsAsRead(valuesPaths(iFile));
+
+    if ~isAsRead || ~isscalar(then)
+        continue
+    end
+
+    index = find(string({F.path}) == then.path, 1);
+
+    if isempty(index)
+        continue
+    end
+
+    for name = ["bytes", "mtime", "sha256", "not_hashed"]
+        F(index).(name) = then.(name);
+    end
 end
 
 end
@@ -210,7 +256,7 @@ function F = source_files(obj, rows, keys, measuredPaths)
 % RESOLVEIMAGEPATH settled on, the picture on screen, and Variant says which one
 % that is, which is not the one chosen in the Display panel for a section that
 % lacks it. MeasuredImagePath is the image the exported coordinates, calibration
-% and profiles belong to.
+% and profiles belong to, "" when that image is not there.
 %
 % RoiPath and ValuesPath are the row's own ROI's, not the section's: the catalog
 % names one .roi file per section, which is of its first ROI alone.
@@ -259,14 +305,14 @@ end
 
 end
 
-function paths = measured_images(obj, rows)
-%MEASURED_IMAGES The image each row's line is drawn on and measured from.
+function paths = measured_images(obj, rows, keys)
+%MEASURED_IMAGES The image each row's own line and profile belong to.
 
 n = height(rows);
 paths = strings(n, 1);
 
 for iRow = 1:n
-    paths(iRow) = obj.measureImagePath(rows(iRow, :));
+    paths(iRow) = obj.measureImagePath(rows(iRow, :), keys(iRow));
 end
 
 end
@@ -308,11 +354,13 @@ pixelSize = nan(n, 1);
 % Where the brain surface was marked on each line: how far along it in pixels,
 % the image point that lands on, and whether the mark was detected or placed by
 % hand. This is what an alignment downstream is done on, so it travels with the
-% geometry rather than having to be read back out of the sidecars.
+% geometry rather than having to be read back out of the sidecars. A mark that is
+% there and was not used leaves these empty, and the note says why.
 surfaceOffset = nan(n, 1);
 surfaceX = nan(n, 1);
 surfaceY = nan(n, 1);
 surfaceSource = strings(n, 1);
+surfaceNote = strings(n, 1);
 
 for iRow = 1:n
     R = obj.roiForRow(rows(iRow, :), keys(iRow));
@@ -334,6 +382,7 @@ for iRow = 1:n
 
     surfaceOffset(iRow) = R.surface;
     surfaceSource(iRow) = R.surfaceSource;
+    surfaceNote(iRow) = R.surfaceMessage;
 
     point = HistologyImageBrowser.surfacePoint(R);
 
@@ -349,10 +398,10 @@ calibrated = [C.isCalibrated]';
 pixelSize(calibrated) = [C(calibrated).pixelSize]';
 
 G = table(state, x1, y1, x2, y2, strokeWidth, lineLength, ...
-    surfaceOffset, surfaceX, surfaceY, surfaceSource, pixelSize, [C.unit]', ...
+    surfaceOffset, surfaceX, surfaceY, surfaceSource, surfaceNote, pixelSize, [C.unit]', ...
     VariableNames = ["RoiState", "RoiX1", "RoiY1", "RoiX2", "RoiY2", ...
     "RoiWidth", "RoiLength", "SurfaceOffset", "SurfaceX", "SurfaceY", ...
-    "SurfaceSource", "PixelSize", "PixelUnit"]);
+    "SurfaceSource", "SurfaceNote", "PixelSize", "PixelUnit"]);
 
 end
 

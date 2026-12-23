@@ -61,9 +61,9 @@ for iTile = 1:numel(tiles)
     page = HistologyImageBrowser.tilePage(ax);
 
     if isnan(page)
-        [img, ~, reason] = obj.tilePixels(imagePath);
+        [img, imageSize, reason] = obj.tilePixels(imagePath);
     else
-        [img, ~, reason] = obj.tilePixels(imagePath, page);
+        [img, imageSize, reason] = obj.tilePixels(imagePath, page);
     end
 
     if channelMoved && isnan(page)
@@ -80,8 +80,9 @@ for iTile = 1:numel(tiles)
     end
 
     % The merge has three planes and a channel one, in the same frame, so only
-    % the height and width have to match.
-    if isempty(img) || ~hasPicture || ~isequal(size(img, 1:2), size(picture.CData, 1:2))
+    % the height and width have to match, here and in the file.
+    if isempty(img) || ~hasPicture || ~isequal(size(img, 1:2), size(picture.CData, 1:2)) ...
+            || ~isequal(imageSize, picture.UserData)
         views = obj.zoomedViews();
         obj.renderSelection();
         obj.restoreViews(views);

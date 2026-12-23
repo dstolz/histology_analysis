@@ -422,6 +422,11 @@ function lines = notes(missingLabels, remarks, N)
 
 lines = strings(0, 1);
 
+% One trace per line. A mark that is there and was not used is not a missing one.
+ofLine = N.profiles([N.profiles.channel] == 1);
+needsRedoing = [ofLine.surfaceMessage] ~= "";
+isUnmarked = isnan([ofLine.surface]) & ~needsRedoing;
+
 if ~isempty(missingLabels)
     lines(end + 1, 1) = label_note("No profile", missingLabels);
 end
@@ -445,9 +450,19 @@ end
 
 % Only under the alignment that needed a mark. Under every other distance
 % mapping an unmarked section is not missing anything.
-if N.distance == "surface" && N.nUnmarked > 0
+if N.distance == "surface" && any(isUnmarked)
     lines(end + 1, 1) = sprintf("%d line(s) not surface-marked, shown from the line start", ...
-        sum(isnan([N.profiles.surface]) & [N.profiles.channel] == 1));
+        sum(isUnmarked));
+end
+
+if any(needsRedoing)
+    heading = "Surface mark not used, needs redoing";
+
+    if N.distance == "surface"
+        heading = heading + " (shown from the line start)";
+    end
+
+    lines(end + 1, 1) = label_note(heading, [ofLine(needsRedoing).label]);
 end
 
 % These keep their own values, so the intensity axis does not hold for them.
@@ -503,7 +518,7 @@ function [traces, missingLabels, remarks] = read_traces(obj, rows, nDrawn, every
 % append lands in an array that already has the shape it is growing.
 traces = struct(distance = {}, intensity = {}, surface = {}, ...
     colorIndex = {}, strokeIndex = {}, label = {}, channel = {}, channelName = {}, ...
-    unit = {});
+    unit = {}, surfaceMessage = {});
 missingLabels = strings(0, 1);
 remarks = struct(label = {}, text = {});
 nMeasured = obj.ChannelProfileCache.Count;
@@ -550,7 +565,7 @@ for iRow = 1:nDrawn
         % what NORMALIZEPROFILES pools the traces of several sections by.
         if isscalar(channels)
             names = HistologyImageBrowser.channelNames(row.Stain, ...
-                channel_count(obj.measureImagePath(row)));
+                channel_count(naming_image(obj, row, keys(iKey))));
             channels.name = names(1);
         end
 
@@ -570,7 +585,8 @@ for iRow = 1:nDrawn
                 label = label, ...
                 channel = channel.page, ...
                 channelName = channel.name, ...
-                unit = P.unit); %#ok<AGROW>
+                unit = P.unit, ...
+                surfaceMessage = P.surfaceMessage); %#ok<AGROW>
         end
     end
 end
@@ -580,6 +596,18 @@ nMeasured = obj.ChannelProfileCache.Count - nMeasured;
 
 if nMeasured > 0 && obj.StatusLevel == "busy"
     obj.setStatus("Measured every channel under %d line(s).", nMeasured);
+end
+
+end
+
+function imagePath = naming_image(obj, row, key)
+%NAMING_IMAGE The image whose channels say what channel 1 of an ROI is called.
+% The projection, which has every channel of the section, else the ROI's own.
+
+imagePath = obj.measureImagePath(row);
+
+if imagePath ~= string(row.ProjPath)
+    imagePath = obj.measureImagePath(row, key);
 end
 
 end
