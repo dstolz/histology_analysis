@@ -1,0 +1,62 @@
+# Run the MATLAB test suites (tools/run_histology_tests.m) on every pull request and on main.
+# GitHub-hosted runners need no MATLAB licence for a public repository. The suites open the
+# browsers, so Linux gets a virtual display; Windows runners have a desktop.
+# Locally the same suites run through tools\Run-Tests.ps1.
+
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  matlab:
+    name: MATLAB ${{ matrix.release }}, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        release: [R2025a]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Check the lab database integration
+        run: python external/CarasLabDB-client/tools/check_integration.py .
+
+      - name: Start a virtual display (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          Xvfb :99 -screen 0 1920x1080x24 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+
+      - uses: matlab-actions/setup-matlab@v2
+        with:
+          release: ${{ matrix.release }}
+          products: Image_Processing_Toolbox Statistics_and_Machine_Learning_Toolbox
+          cache: true
+
+      - name: Run the test suites
+        uses: matlab-actions/run-command@v2
+        with:
+          command: addpath(fullfile(pwd, 'tools')); run_histology_tests(ResultsCSV=fullfile(pwd, 'test-results', 'results.csv'))
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.os }}
+          path: test-results/
+          if-no-files-found: ignore
