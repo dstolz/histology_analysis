@@ -422,9 +422,14 @@ if ~isempty(missingLabels)
 end
 
 % The lines a remark holds for are named together, after the remark.
-for remark = unique([remarks.text], "stable")
-    lines(end + 1, 1) = label_note(remark, ...
-        [remarks([remarks.text] == remark).label]); %#ok<AGROW>
+if ~isempty(remarks)
+    said = [remarks.text];
+    texts = unique(said, "stable");
+
+    for iText = 1:numel(texts)
+        lines(end + 1, 1) = label_note(texts(iText), ...
+            [remarks(said == texts(iText)).label]); %#ok<AGROW>
+    end
 end
 
 units = unique([N.profiles.unit], "stable");

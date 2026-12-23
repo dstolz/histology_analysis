@@ -2486,7 +2486,7 @@ classdef ECMBrowser < handle
 
             if obj.Shortfall.LoneMeans > 0
                 note = note + sprintf(" | %d mean(s) with no error band: fewer than 2 %s", ...
-                    obj.Shortfall.LoneMeans, obj.columnNoun());
+                    obj.Shortfall.LoneMeans, obj.columnNoun(2));
             end
 
             if obj.Shortfall.BootError ~= ""
@@ -2502,18 +2502,7 @@ classdef ECMBrowser < handle
 
             if obj.Shortfall.ShortSections > 0
                 note = sprintf(" | %d of the %s cover less than %g%% of the depth window", ...
-                    obj.Shortfall.ShortSections, obj.columnNoun(), 100 * obj.MinCoverage);
-            end
-
-        end
-
-        function noun = columnNoun(obj)
-            %COLUMNNOUN What one column of the plot is.
-
-            if obj.View.Comparison == ""
-                noun = "sections";
-            else
-                noun = "comparisons";
+                    obj.Shortfall.ShortSections, obj.columnNoun(2), 100 * obj.MinCoverage);
             end
 
         end
