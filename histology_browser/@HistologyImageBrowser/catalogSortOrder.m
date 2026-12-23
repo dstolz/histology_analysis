@@ -14,6 +14,10 @@ function idx = catalogSortOrder(display, heading, direction)
 % which puts them elsewhere is not recognized, and so is applied but not
 % remembered.
 %
+% The columns in NaturalSortColumns are ordered by the size of the numbers in
+% them, so 2B comes before 10A. The widget itself orders them as text, which
+% ONCATALOGDISPLAYCHANGED allows for.
+%
 % Parameters
 %   display: Table built by CATALOGDISPLAYTABLE.
 %   heading: Variable of that table to sort on.
@@ -40,13 +44,13 @@ end
 
 key = display.(heading);
 
-if isstring(key)
-    key(key == "") = missing;
+spec = find(HistologyImageBrowser.CatalogColumnHeadings == heading, 1);
+
+if isstring(key) && ~isempty(spec) && ismember( ...
+        HistologyImageBrowser.CatalogColumnFields(spec), HistologyImageBrowser.NaturalSortColumns)
+    key = natural_sort_key(key);
 end
 
-% Sorted through a one-variable table rather than through SORT so the ordering
-% is documented as stable and MissingPlacement is available for every type the
-% catalog holds.
-[~, idx] = sortrows(table(key), 1, direction, MissingPlacement = "last");
+idx = column_sort_order(key, direction);
 
 end

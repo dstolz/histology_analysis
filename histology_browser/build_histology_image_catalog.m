@@ -50,6 +50,10 @@ function C = build_histology_image_catalog(rootPath, options)
 %      no annotations and no TrackerUid, and a warning names it.
 %      AtlasPlateText is the plate as typed; AtlasPlate is NaN when that is
 %      not a plain number.
+%      NSurfaceMarks is how many of the section's ROIs have a brain surface
+%      mark file beside their .roi (see SURFACE_MARK_PATH). The files are
+%      counted by name and not read, so one that is damaged, or was made for
+%      an earlier line, counts too.
 %      The columns are the same whatever the pattern: tokens it names beyond
 %      the known components are parsed but not added as columns, because the
 %      browser's filters, sort order, and table view all name their columns,
@@ -79,7 +83,7 @@ else
     stems = unique(F.Stem);
 end
 
-rows = build_rows(F, stems, options.filenamePattern);
+rows = build_rows(F, stems, options.filenamePattern, find_surface_marks(rootPath));
 rows = attach_metadata(rows, options.metadataTable, options.imageFilenameColumn, ...
     options.includeMissing, options.filenamePattern);
 
@@ -149,6 +153,33 @@ F = F(F.Variant ~= "crop", :);
 
 end
 
+function markPaths = find_surface_marks(rootPath)
+%FIND_SURFACE_MARKS List the brain surface mark files under the root.
+% Kept out of the scan above, because a mark belongs to a .roi file rather than
+% to a section and its name is not one the parser reads.
+
+listing = dir(fullfile(rootPath, "**", "*_surface.json"));
+markPaths = strings(numel(listing), 1);
+
+for iFile = 1:numel(listing)
+    markPaths(iFile) = fullfile(string(listing(iFile).folder), string(listing(iFile).name));
+end
+
+end
+
+function nMarks = count_surface_marks(roiPaths, markPaths)
+%COUNT_SURFACE_MARKS Count the ROIs that have a mark file beside their .roi.
+
+nMarks = 0;
+
+for iRoi = 1:numel(roiPaths)
+    if roiPaths(iRoi) ~= "" && ismember(surface_mark_path(roiPaths(iRoi)), markPaths)
+        nMarks = nMarks + 1;
+    end
+end
+
+end
+
 function kind = classify_kind(name)
 %CLASSIFY_KIND Sort a discovered file into image, roi, or values.
 
@@ -165,7 +196,7 @@ end
 
 end
 
-function rows = build_rows(F, stems, filenamePattern)
+function rows = build_rows(F, stems, filenamePattern, markPaths)
 %BUILD_ROWS Collapse discovered files into one row per stem.
 
 rows = empty_row_struct();
@@ -223,6 +254,7 @@ for iStem = 1:numel(stems)
     rows(iStem).RoiPaths = {R.roiPaths};
     rows(iStem).RoiValues = {R.valuesPaths};
     rows(iStem).NRois = numel(R.keys);
+    rows(iStem).NSurfaceMarks = count_surface_marks(R.roiPaths, markPaths);
 
     hasValues = R.valuesPaths ~= "";
     rows(iStem).ValuesPaths = {reshape(R.valuesPaths(hasValues), [], 1)};
@@ -247,7 +279,7 @@ row = struct( ...
     "ProjPath", "", "MidPath", "", "CompositePath", "", "RawPath", "", ...
     "Variants", "", "NVariants", 0, "RoiPath", "", ...
     "RoiKeys", {strings(0, 1)}, "RoiPaths", {strings(0, 1)}, ...
-    "RoiValues", {strings(0, 1)}, "NRois", 0, ...
+    "RoiValues", {strings(0, 1)}, "NRois", 0, "NSurfaceMarks", 0, ...
     "ValuesPaths", {strings(0, 1)}, "ROILabels", {strings(0, 1)}, ...
     "NProfiles", 0, "ROI", "", "PairingNote", "", "Folder", "", "Status", "no image", ...
     "InTracker", false, "AtlasPlate", NaN, "Content", "", "Slide", "", ...

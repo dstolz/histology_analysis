@@ -25,7 +25,7 @@ if height(obj.View) == 0
 
     % Said after the redraw, which reports on the (now empty) selection.
     if height(obj.Catalog) > 0
-        obj.setWarning("No sections match the current filters.");
+        obj.setWarning(no_match_message());
     end
 
     return
@@ -61,5 +61,9 @@ if nTotal == 0
 end
 
 text = sprintf("Showing %d of %d sections.", nShown, nTotal);
+
+if nShown < nTotal
+    text = text + sprintf(" The filters hide %d.", nTotal - nShown);
+end
 
 end

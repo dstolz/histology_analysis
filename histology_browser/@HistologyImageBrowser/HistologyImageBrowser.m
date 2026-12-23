@@ -73,6 +73,7 @@ classdef HistologyImageBrowser < handle
         StainList matlab.ui.control.ListBox
         PlateList matlab.ui.control.ListBox
         ProfileOnlyCheck matlab.ui.control.CheckBox
+        ShowDropDown matlab.ui.control.DropDown
         SortDropDown matlab.ui.control.DropDown
         ResetFiltersButton matlab.ui.control.Button
         OpenRootButton matlab.ui.control.Button
@@ -611,19 +612,29 @@ classdef HistologyImageBrowser < handle
             "Protocol", "Series", "ZPlane", "DateCode", "ImageNumber", "ROI", ...
             "NVariants", "NameParsed", "InTracker", "Measured", "Content", ...
             "Slide", "SliceID", "ImageDate", "LaserPower", "Notes", ...
-            "ProcessingID", "Folder"]
+            "ProcessingID", "Folder", "NSurfaceMarks", "PairingNote", ...
+            "TrackerMatch"]
         CatalogColumnHeadings = ["Subject", "Section", "Hemi", "Stain", ...
             "Plate", "Prof", "Images", "Status", "Stem", "Sample", ...
             "Protocol", "Series", "ZPlane", "Date", "ImageNum", "ROI", ...
             "NImages", "Parsed", "Tracked", "Meas", "Content", ...
             "Slide", "Slice", "Acquired", "Laser", "Notes", ...
-            "Processing", "Folder"]
+            "Processing", "Folder", "Surf", "Pairing", ...
+            "TrackerRow"]
         CatalogColumnWidths = ["70", "60", "45", "70", ...
             "45", "40", "auto", "auto", "220", "70", ...
             "70", "55", "55", "70", "60", "90", ...
             "45", "50", "55", "40", "90", ...
             "50", "55", "80", "55", "auto", ...
-            "80", "240"]
+            "80", "240", "40", "auto", ...
+            "auto"]
+
+        % Columns whose text is ordered by the size of the numbers in it, so
+        % that 2B comes before 10A, by a header sort and a preset alike.
+        NaturalSortColumns = ["SubjectID", "SectionID", "Slide", "ImageNumber"]
+
+        % Entry of a filter list that stands for the sections with no value.
+        NoValueLabel = "(none)"
 
         % The arrangement an app nobody has configured opens with: the eight
         % columns the table showed before it could be rearranged, plus ROI.
@@ -678,6 +689,9 @@ classdef HistologyImageBrowser < handle
             obj.useNamedSources(options);
 
             obj.refreshDatasetMenu();
+
+            % Says how to start, until something is loaded.
+            obj.renderProfilePlot();
 
             if rootPath ~= ""
                 obj.onLoadData();
@@ -1443,6 +1457,7 @@ classdef HistologyImageBrowser < handle
             obj.StainList.Value = {};
             obj.PlateList.Value = {};
             obj.ProfileOnlyCheck.Value = false;
+            obj.ShowDropDown.Value = "all";
             obj.SortDropDown.Value = "section";
 
             % A header sort is an ordering the user asked for just as the

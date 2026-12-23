@@ -412,6 +412,13 @@ if ambiguous
     level = "warning";
 end
 
+[notes, needsLook] = describe_notes(C);
+text = text + notes;
+
+if needsLook
+    level = "warning";
+end
+
 nUnparsed = sum(~C.NameParsed);
 
 if nUnparsed > 0
@@ -458,6 +465,27 @@ end
 
 if isfield(counts, "nEmpty") && counts.nEmpty > 0
     text = text + sprintf(" %d values file(s) hold no samples.", counts.nEmpty);
+end
+
+end
+
+function [text, needsLook] = describe_notes(C)
+%DESCRIBE_NOTES Count the sections the catalog has notes on, and name the column to read them in.
+% Files left out of a section, and tracker rows that could not be told apart,
+% need a look. A row matched by the start of its name may be meant that way.
+
+text = "";
+[pairing, tracker] = catalog_notes(C);
+needsLook = any(pairing) || any(C.TrackerMatch == "ambiguous");
+
+if any(pairing)
+    text = text + sprintf(" %d section(s) have pairing notes; add the Pairing column to see them.", ...
+        sum(pairing));
+end
+
+if any(tracker)
+    text = text + sprintf(" %d section(s) have tracker notes; add the TrackerRow column to see them.", ...
+        sum(tracker));
 end
 
 end

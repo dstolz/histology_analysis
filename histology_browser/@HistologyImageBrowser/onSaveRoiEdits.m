@@ -185,6 +185,7 @@ end
 run.finish();
 
 apply_saved_paths(obj, row, paths);
+obj.refreshSurfaceCount(string(row.Stem));
 update_combined_profile(obj, paths.valuesPath, P);
 
 obj.RoiEditDirty = false;
