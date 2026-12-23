@@ -5,10 +5,20 @@ function onFigureKeyPress(obj, evt)
 % holds the table; this function does the matching and RUNSHORTCUT does the
 % work.
 %
+% No shortcut runs while a line or a point is being placed on a tile, because
+% any of them could change which ROI the placement ends up in. Escape is left
+% alone as well: DRAWLINE and DRAWPOINT take it themselves to cancel the
+% placement, and leaving the edit at the same time would close the session they
+% are about to return to.
+%
 % Parameters
 %   evt: The WindowKeyPress event, whose Key and Modifier settle the match.
 %
 % See also KEYBINDINGS, RUNSHORTCUT, ONSHOWSHORTCUTS.
+
+if obj.RoiPlacing
+    return
+end
 
 key = lower(string(evt.Key));
 modifier = sort(lower(string(evt.Modifier(:)')));
@@ -35,6 +45,10 @@ for iBind = 1:numel(bindings)
     end
 
     obj.runShortcut(B.Action);
+
+    if B.Action == "focusSearch"
+        obj.noteTextEntry(obj.SearchField);
+    end
 
     return
 end

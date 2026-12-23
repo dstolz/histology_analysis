@@ -2,6 +2,7 @@ function onSelectionChanged(obj)
 %ONSELECTIONCHANGED Record the selected rows, refresh channels, and redraw.
 
 selection = obj.CatalogTable.Selection;
+previous = obj.Selection;
 
 % Taken as indices into obj.View, which is safe with column sorting on because
 % ONCATALOGDISPLAYCHANGED reorders obj.View to whatever the user sorted the
@@ -15,6 +16,17 @@ if isempty(selection)
     obj.Selection = [];
 else
     obj.Selection = unique(selection(:));
+end
+
+% An ROI edit belongs to one section, so moving off it ends the edit. The
+% prompt comes before anything else reacts to the move, so when the user stays
+% with the edit, or its save failed, the selection goes back to the edited
+% section and the tiles already on screen are still the right ones.
+if obj.RoiEditStem ~= "" && ~obj.isEditedStemSelected() && ~obj.exitRoiEdit(true)
+    if select_edited_again(obj, previous)
+        obj.updateRoiEditControls();
+        return
+    end
 end
 
 % The green "saved" mark is a confirmation of the write just made, not a
@@ -34,17 +46,6 @@ end
 % ACTIVEROISTEM would ignore it either way; this is so it cannot come back.
 if obj.RoiTargetStem ~= "" && ~any(obj.drawnStems() == obj.RoiTargetStem)
     obj.RoiTargetStem = "";
-end
-
-% An ROI edit belongs to one section, so moving off it ends the edit. The
-% prompt comes before the redraw, so nothing is lost silently.
-if obj.RoiEditStem ~= "" && ~obj.isEditedStemSelected()
-    % The selection has already moved by this point, so a cancelled prompt
-    % cannot put it back; the edit is dropped rather than left attached to a
-    % section that is no longer on screen.
-    if ~obj.exitRoiEdit(true)
-        obj.exitRoiEdit(false);
-    end
 end
 
 refresh_channel_choices(obj);
@@ -73,6 +74,37 @@ obj.renderSelection();
 obj.updateRoiEditControls();
 
 warn_if_edit_off_screen(obj);
+
+end
+
+function unchanged = select_edited_again(obj, previous)
+%SELECT_EDITED_AGAIN Put the selection back on the section still being edited.
+% The rows selected before are used when the edited section is among them, which
+% it is unless the view has been replaced since. Otherwise that section is
+% selected alone, and when the view does not hold it the selection is left where
+% it went: the edit stays open either way, and Save still finds its section.
+%
+% Returns
+%   unchanged: True when the selection is the one the tiles were drawn from.
+
+unchanged = false;
+
+edited = find(string(obj.View.Stem) == obj.RoiEditStem, 1);
+
+if isempty(edited)
+    return
+end
+
+previous = previous(previous >= 1 & previous <= height(obj.View));
+unchanged = any(previous == edited);
+
+if ~unchanged
+    previous = edited;
+end
+
+% Row selections must be given as a row vector.
+obj.CatalogTable.Selection = previous(:)';
+obj.Selection = previous(:);
 
 end
 

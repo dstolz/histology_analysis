@@ -13,12 +13,59 @@ function applyFilters(obj)
 % the column sort was made, rather than by giving the dropdown a callback of
 % its own: BUILDFILTERPANEL owns that control and points it straight at this
 % function, so this is the only place both orderings pass through.
+%
+% An ROI edit whose section the filters would hide is settled first, while the
+% view still holds that section. When the user stays with the edit, or its save
+% failed, the filters go back to what they were and the view is left alone. An
+% edit whose section stays in the view is not touched.
 
 if height(obj.Catalog) == 0
     obj.View = obj.Catalog;
     obj.refreshCatalogTable();
     return
 end
+
+keep = passing_rows(obj);
+
+if obj.RoiEditStem ~= "" && ~any(string(obj.Catalog.Stem(keep)) == obj.RoiEditStem)
+    if ~obj.exitRoiEdit(true)
+        restore_filters(obj);
+        obj.setWarning("Filters not applied: they would hide %s, whose ROI %s has unsaved changes.", ...
+            obj.RoiEditStem, obj.roiName(obj.RoiEditKey));
+
+        return
+    end
+
+    % A save can give the section its first profile, which the filters read.
+    keep = passing_rows(obj);
+end
+
+preset = string(obj.SortDropDown.Value);
+
+if preset ~= obj.CatalogSortPreset
+    obj.CatalogSortColumn = "";
+    obj.CatalogSortPreset = preset;
+end
+
+V = sort_view(obj.Catalog(keep, :), preset);
+
+% Carried by stem, because the row numbers are about to mean something else.
+selected = obj.selectedRows();
+selectedStems = strings(0, 1);
+
+if height(selected) > 0
+    selectedStems = string(selected.Stem);
+end
+
+obj.View = sort_by_column(obj, V);
+obj.AppliedFilters = cellfun(@(control) control.Value, filter_controls(obj), ...
+    UniformOutput = false);
+obj.refreshCatalogTable(selectedStems);
+
+end
+
+function keep = passing_rows(obj)
+%PASSING_ROWS True for each catalog row that passes every active filter.
 
 C = obj.Catalog;
 keep = true(height(C), 1);
@@ -34,17 +81,30 @@ end
 
 keep = keep & match_search(obj.SearchField.Value, C);
 
-preset = string(obj.SortDropDown.Value);
-
-if preset ~= obj.CatalogSortPreset
-    obj.CatalogSortColumn = "";
-    obj.CatalogSortPreset = preset;
 end
 
-V = sort_view(C(keep, :), preset);
+function controls = filter_controls(obj)
+%FILTER_CONTROLS The controls this function reads, in AppliedFilters' order.
 
-obj.View = sort_by_column(obj, V);
-obj.refreshCatalogTable();
+controls = {obj.SearchField, obj.SubjectList, obj.HemisphereList, ...
+    obj.StainList, obj.PlateList, obj.ProfileOnlyCheck, obj.SortDropDown};
+
+end
+
+function restore_filters(obj)
+%RESTORE_FILTERS Put the controls back to the values the view was made with.
+% Writing a Value from code does not run the control's callback, so this does
+% not filter again.
+
+if isempty(obj.AppliedFilters)
+    return
+end
+
+controls = filter_controls(obj);
+
+for iControl = 1:numel(controls)
+    controls{iControl}.Value = obj.AppliedFilters{iControl};
+end
 
 end
 

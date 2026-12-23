@@ -218,6 +218,11 @@ classdef HistologyImageBrowser < handle
         % callback of its own.
         CatalogSortPreset string = ""
 
+        % Values of the filter controls the view was last made with, in the
+        % order APPLYFILTERS lists the controls. It puts them back when a
+        % filter would hide a section whose ROI edit the user keeps.
+        AppliedFilters cell = {}
+
         % True while WRITECATALOGTABLE is assigning the table's Data. The
         % assignment is what ONCATALOGDISPLAYCHANGED reacts to, so without this
         % the handler could answer its own write.
@@ -718,7 +723,7 @@ classdef HistologyImageBrowser < handle
 
         applyFilters(obj)               % Filter the catalog and refresh the table.
 
-        refreshCatalogTable(obj)        % Push the filtered view into the table.
+        refreshCatalogTable(obj, stems) % Push the filtered view into the table.
 
         writeCatalogTable(obj)          % Put the view into the table widget, row for row.
 
@@ -895,6 +900,24 @@ classdef HistologyImageBrowser < handle
             % so the geometry is read while the window is still on screen. A
             % failure to write them must not leave a window that will not
             % close, so the save is allowed to fail quietly.
+            %
+            % An unsaved ROI edit is asked about first, and the window stays
+            % when the user stays with it or its save failed. MATLAB started
+            % with -batch has nobody to ask, so there it closes, and so does a
+            % window whose question could not be asked at all.
+
+            canAsk = ~isempty(obj.ConfirmFcn) || ~batchStartupOptionUsed();
+
+            try
+                stays = canAsk && obj.RoiEditStem ~= "" && obj.RoiEditDirty ...
+                    && ~obj.exitRoiEdit(true);
+            catch
+                stays = false;
+            end
+
+            if stays
+                return
+            end
 
             try
                 obj.savePreferences();
@@ -1068,13 +1091,31 @@ classdef HistologyImageBrowser < handle
 
             obj.refreshTrackerLink();
 
-            if obj.RootPath == ""
-                obj.Fig.Name = "Histology Image Browser";
-            else
-                obj.Fig.Name = "Histology Image Browser  -  " + obj.RootPath;
-            end
+            obj.refreshWindowTitle();
 
             obj.refreshOpenRootButton();
+        end
+
+        function refreshWindowTitle(obj)
+            % Name the root folder in the window title, after a "* " while an
+            % ROI edit has unsaved changes. Every change of the title after
+            % the window is built comes through here.
+
+            if isempty(obj.Fig) || ~isvalid(obj.Fig)
+                return
+            end
+
+            title = "Histology Image Browser";
+
+            if obj.RootPath ~= ""
+                title = title + "  -  " + obj.RootPath;
+            end
+
+            if obj.RoiEditStem ~= "" && obj.RoiEditDirty
+                title = "* " + title;
+            end
+
+            obj.Fig.Name = title;
         end
 
         function refreshOpenRootButton(obj)
@@ -1987,6 +2028,17 @@ classdef HistologyImageBrowser < handle
             obj.syncToolbar();
         end
 
+        function noteTextEntry(obj, field)
+            % Record that the caret was put in FIELD without a click, so
+            % KEYTARGETISTEXTENTRY answers for it as it does after one. The
+            % next click anywhere moves CurrentObject on by itself.
+
+            try
+                obj.Fig.CurrentObject = field;
+            catch
+            end
+        end
+
         function tf = keyTargetIsTextEntry(obj)
             % True when the last thing clicked was somewhere text is typed.
             %
@@ -2687,7 +2739,19 @@ classdef HistologyImageBrowser < handle
 
         function row = editedRow(obj)
             % Return the row being edited, or an empty table when idle.
+            % The catalog answers when the view no longer holds the section, so
+            % an open edit can always be saved.
             row = obj.rowForStem(obj.RoiEditStem);
+
+            if height(row) == 1 || obj.RoiEditStem == "" || height(obj.Catalog) == 0
+                return
+            end
+
+            index = find(string(obj.Catalog.Stem) == obj.RoiEditStem, 1);
+
+            if ~isempty(index)
+                row = obj.Catalog(index, :);
+            end
         end
 
         function row = rowForStem(obj, stem)

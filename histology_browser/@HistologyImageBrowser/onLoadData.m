@@ -1,6 +1,19 @@
 function onLoadData(obj)
 %ONLOADDATA Run COMBINE_VALUES_CSV and build the image catalog from its output.
 
+% An open ROI edit is settled before anything else, while the catalog it
+% belongs to is still loaded. Its tile is redrawn because the load can still
+% stop short of replacing it.
+if obj.RoiEditStem ~= ""
+    editedStem = obj.RoiEditStem;
+
+    if ~obj.exitRoiEdit(true)
+        return
+    end
+
+    obj.refreshRoiEdit(editedStem);
+end
+
 rootPath = strtrim(obj.RootPath);
 metadataPath = strtrim(obj.MetadataPath);
 
