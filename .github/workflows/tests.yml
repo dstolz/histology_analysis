@@ -13,9 +13,11 @@ on:
 permissions:
   contents: read
 
+# A run in progress is left to finish, so every pushed commit that starts a run
+# gets a result on both systems; of the runs waiting behind it only the newest is kept.
 concurrency:
   group: tests-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   matlab:
