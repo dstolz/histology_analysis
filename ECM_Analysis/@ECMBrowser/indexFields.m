@@ -38,8 +38,13 @@ function indexFields(obj)
         end
     end
 
-    if ismember("PixelUnit", varNames)
-        obj.Unit = obj.Files.PixelUnit(1);
+    % One unit for the depth axis only where every section agrees on it.
+    units = obj.depthUnits();
+
+    if isscalar(units)
+        obj.Unit = units;
+    elseif numel(units) > 1
+        obj.Unit = obj.MixedUnits;
     end
 
     % Offered alphabetically rather than in the table's own column
@@ -47,5 +52,46 @@ function indexFields(obj)
     % happens to sit in the sheet.
     obj.GroupFields = sort(obj.GroupFields);
     obj.FilterFields = sort(obj.FilterFields);
+
+    obj.SectionKey = section_key(obj);
+
+    % The field that tells the ROIs of one section apart, where any
+    % section has more than one of them.
+    nSections = numel(unique(obj.SectionKey));
+
+    for field = ["ROILabel", "ROIKey"]
+        if ismember(field, obj.GroupFields)
+            inRoi = unique(obj.SectionKey + char(31) + obj.Text.(field));
+
+            if numel(inRoi) > nSections
+                obj.RoiField = field;
+                break
+            end
+        end
+    end
+
+end
+
+function key = section_key(obj)
+%SECTION_KEY The section each row was measured in: the file it was read as.
+% The variable ecm_prepare_analysis_data told the profiles apart by, or the
+% first of the usual ones. A row that names none is a section of its own.
+
+varNames = string(obj.Files.Properties.VariableNames);
+fields = ["Stem", "ImagePath", "file_id"];
+
+if isfield(obj.Data, "vars") && isfield(obj.Data.vars, "file")
+    fields = [string(obj.Data.vars.file), fields];
+end
+
+fields = fields(ismember(fields, varNames));
+key = strings(height(obj.Files), 1);
+
+if ~isempty(fields)
+    key = obj.fileText(fields(1));
+end
+
+blank = key == "";
+key(blank) = "row " + string(find(blank));
 
 end

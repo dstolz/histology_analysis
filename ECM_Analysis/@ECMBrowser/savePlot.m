@@ -80,6 +80,6 @@ function file = savePlot(obj, filename)
 
     file = filename;
     record_export(obj, "histology_analysis/ecm_browser_plot", filename, "figure");
-    obj.setStatus("Saved " + filename + note);
+    obj.setNotice("Saved " + filename + note);
 
 end

@@ -30,7 +30,12 @@ function file = saveData(obj, filename, options)
 
     file = "";
 
-    if ~obj.canExport()
+    % The profiles are samples of the depth window whatever is shown; the
+    % section table is what the plot is made of.
+    samples = options.Layout ~= "sections" || ...
+        string(obj.ShowDropDown.Value) ~= "peak summary";
+
+    if ~obj.canExport(NeedsDepth = samples)
         return
     end
 
@@ -54,6 +59,6 @@ function file = saveData(obj, filename, options)
 
     file = filename;
     record_export(obj, "histology_analysis/ecm_browser_data", filename, "derived");
-    obj.setStatus(sprintf("Saved %d row(s) to %s", height(T), filename));
+    obj.setNotice(sprintf("Saved %d row(s) to %s", height(T), filename));
 
 end

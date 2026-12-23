@@ -35,7 +35,7 @@ function copyPlot(obj, options)
         return
     end
 
-    obj.setStatus("Plot copied to the clipboard as " + ...
-        options.ContentType + note + ".");
+    obj.setNotice("Plot copied to the clipboard as " + ...
+        options.ContentType + note);
 
 end

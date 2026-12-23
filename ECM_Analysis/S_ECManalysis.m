@@ -49,6 +49,7 @@ B = launch_ecm_browser(A);
 %% All Conditions by Atlas Plate
 % The ECM Browser view of 2026-10-01 11:00, as commands.
 % Everything not named here is what a browser opens on.
+B.resetView();
 B.ShowDropDown.Value = "group mean";
 B.GroupDropDown.Value = "Treatment";
 B.setTiling("AtlasPlate");
@@ -72,6 +73,7 @@ B.refresh();
 %% Compare Atlas Plate vs Cannula distance
 % The ECM Browser view of 2026-10-01 10:59, as commands.
 % Everything not named here is what a browser opens on.
+B.resetView();
 B.ShowDropDown.Value = "group mean";
 B.GroupDropDown.Value = "Treatment";
 B.setTiling(["AtlasPlate" "CannulaDist"]);
@@ -94,6 +96,7 @@ B.refresh();
 %% Compare Treatment to Vehicle by Atlas Plate distance to Cannula site
 % The ECM Browser view of 2026-09-25 15:12, as commands.
 % Everything not named here is what a browser opens on.
+B.resetView();
 B.setComparison("log2 ratio", "Treatment", ...
     reference = "Vehicle", within = "Treatment");
 B.GroupDropDown.Value = "SubjectID";
@@ -116,6 +119,7 @@ B.refresh();
 %%
 % The ECM Browser view of 2026-09-07 14:53, as commands.
 % Everything not named here is what a browser opens on.
+B.resetView();
 B.setComparison("difference", "Treatment", ...
     reference = "Vehicle", within = "AtlasPlate");
 B.GroupDropDown.Value = "SubjectID";
@@ -141,6 +145,7 @@ B.refresh();
 %% GM6001 - Vehicle within sections
 % The ECM Browser view of 2026-09-04 15:53, as commands.
 % Everything not named here is what a browser opens on.
+B.resetView();
 B.setComparison("difference", "Treatment", ...
     reference = "Vehicle", within = ["SubjectID" "AtlasPlate"]);
 B.GroupDropDown.Value = "SubjectID";
@@ -162,6 +167,7 @@ B.refresh();
 %% Compare Treated vs Controls by Atlas Plate
 % The ECM Browser view of 2026-09-08 12:06, as commands.
 % Everything not named here is what a browser opens on.
+B.resetView();
 B.ShowDropDown.Value = "group mean";
 B.GroupDropDown.Value = "Treatment";
 B.setTiling(["AtlasPlate" "Condition"]);

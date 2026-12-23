@@ -1,11 +1,12 @@
-function labelLayout(obj, t, groupField, tileFields, nTiles, edgeLabels)
+function labelLayout(obj, t, groupField, tileFields, nTiles, edgeLabels, note)
     %LABELLAYOUT Name the axes once for the whole layout.
     % Two or more Tile by fields split the grid on one field down its
     % rows and one across its columns, and that split is what the
     % layout's own axis labels are for -- a reader already has it once
     % on the edges of the grid, not once again in a subtitle. Fewer
     % than two fields leaves nothing to split an axis on, so the axes
-    % fall back to naming the quantity every tile plots instead.
+    % fall back to naming the quantity every tile plots instead. NOTE is
+    % the count of what is drawn, for a title with no split to name.
 
     if string(obj.ShowDropDown.Value) == "metric summary"
         % The x axis is the split itself rather than a quantity: the
@@ -60,11 +61,19 @@ function labelLayout(obj, t, groupField, tileFields, nTiles, edgeLabels)
             [rowsBy, colsBy] = deal(lead, last);
         end
 
-        if obj.AxisQuantityCheckBox.Value
-            if depthLabel ~= ""
-                colsBy = colsBy + "  (" + depthLabel + ")";
-            end
+        if obj.AxisQuantityCheckBox.Value && depthLabel ~= ""
+            colsBy = colsBy + "  (" + depthLabel + ")";
+        end
 
+        % A plain intensity may be left off as understood. A metric, a
+        % rescaled intensity, or a comparison is not: nothing else on the
+        % figure says what its numbers are.
+        rescaled = string(obj.NormalizeDropDown.Value) ~= "none" || ...
+            obj.preparedText() ~= "";
+
+        if obj.AxisQuantityCheckBox.Value || rescaled || ...
+                obj.View.Comparison ~= "" || ...
+                string(obj.ShowDropDown.Value) == "metric summary"
             rowsBy = rowsBy + "  (" + valueLabel + ")";
             rowsBy = with_formula(rowsBy, formula);
         end
@@ -96,14 +105,45 @@ function labelLayout(obj, t, groupField, tileFields, nTiles, edgeLabels)
         named(end+1) = "line style by " + aesthetic(2);
     end
 
-    if isempty(named)
+    if isempty(named) && isempty(obj.Filters) && obj.View.Comparison == ""
         title(t, "all sections")
+    elseif isempty(named)
+        title(t, note, Interpreter = "none")
     else
         title(t, strjoin(named, ", "), Interpreter = "none")
     end
 
+    % Under it, what the tiles are, what the band spans, and which sections
+    % were picked: three things a figure away from the browser cannot be
+    % read without.
+    under = strings(0, 1);
+
     if ~edgeLabels && nTiles > 1 && ~isempty(tileFields)
-        subtitle(t, "tiled by " + strjoin(tileFields, " x "), Interpreter = "none")
+        under(end+1, 1) = "tiled by " + strjoin(tileFields, " x ");
+    end
+
+    band = obj.bandText();
+
+    if band ~= ""
+        under(end+1, 1) = band;
+    end
+
+    if numel(under) > 1
+        under = strjoin(under, ", ");
+    end
+
+    if ~isempty(obj.Filters)
+        filter = "filter: " + obj.filterText();
+
+        if strlength(filter) > obj.MaxSubtitleChars
+            filter = extractBefore(filter, obj.MaxSubtitleChars - 2) + "...";
+        end
+
+        under(end+1, 1) = filter;
+    end
+
+    if ~isempty(under)
+        subtitle(t, cellstr(under), Interpreter = "none")
     end
 
 end

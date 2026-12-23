@@ -10,9 +10,10 @@ function code = viewCommands(obj, options)
     % SETTILING, SETFILTER, and a control set directly where there is no
     % method for it -- one line each, ready to paste.
     %
-    % Only what has been changed is written out. A browser opens on the
-    % rest, so a line saying so would be a line to read and check for
-    % nothing; what is always written is the color and the tiling, which
+    % The first of them, RESETVIEW, puts the browser back to the view it
+    % opened on, so that nothing set before they are run is left standing.
+    % After it only what has been changed is written out: a line saying
+    % the rest would be a line to read and check for nothing. What is always written is the color and the tiling, which
     % a browser picks from the dataset rather than from a fixed default
     % and which are the two choices a figure is really made of.
     %
@@ -31,13 +32,13 @@ function code = viewCommands(obj, options)
     s = obj.captureSettings();
     v = options.Variable;
 
-    depth = obj.Data.grid.depth;
-    fullWindow = [floor(min(depth)) ceil(max(depth))];
+    openWindow = [obj.Opening.DepthMin obj.Opening.DepthMax];
 
     stamp = string(datetime("now", Format = "uuuu-MM-dd HH:mm"));
 
     code = "% The ECM Browser view of " + stamp + ", as commands.";
     code(end+1) = "% Everything not named here is what a browser opens on.";
+    code(end+1) = v + ".resetView();";
 
     if s.Signal ~= "smoothed"
         code(end+1) = v + ".SignalDropDown.Value = " + obj.textLiteral(s.Signal) + ";";
@@ -78,7 +79,9 @@ function code = viewCommands(obj, options)
     % to rather than only when it differs from the default: it is the
     % whole of what the points on screen are, and a reader of the command
     % should not have to know what a browser opens on to know that.
-    if s.Show == "metric summary"
+    % It is written out as well where it has been changed and is not on
+    % screen, because the section table is saved with it either way.
+    if s.Show == "metric summary" || s.Metric ~= obj.Opening.Metric
         code(end+1) = v + ".MetricDropDown.Value = " + obj.textLiteral(s.Metric) + ";";
     end
 
@@ -135,7 +138,7 @@ function code = viewCommands(obj, options)
             obj.textLiteral(lower(extractBetween(s.FilterMatch, "(", ")"))) + ");";
     end
 
-    if ~isequal([s.DepthMin s.DepthMax], fullWindow)
+    if ~isequal([s.DepthMin s.DepthMax], openWindow)
         code(end+1) = v + ".DepthMinField.Value = " + obj.numberLiteral(s.DepthMin) + ";";
         code(end+1) = v + ".DepthMaxField.Value = " + obj.numberLiteral(s.DepthMax) + ";";
     end

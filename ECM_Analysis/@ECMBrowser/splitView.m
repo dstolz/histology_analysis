@@ -16,8 +16,9 @@ function split = splitView(obj, groupField, aesthetic, idx)
 
     [groups, groupOf] = obj.splitBy(groupField, idx);
 
-    colors = lines(max(numel(groups), 7));
-    colors = colors(1:numel(groups), :);
+    % By each group's place among all of the field's values rather than
+    % among the ones in view, so that a filter never recolors a group.
+    colors = obj.paletteColors(obj.levelPosition(groupField, groups));
     obj.rememberDefaults(groupField, groups, "Color", colors);
 
     [markers, markerOf] = obj.splitBy(aesthetic(1), idx);
@@ -33,6 +34,8 @@ function split = splitView(obj, groupField, aesthetic, idx)
     [~, iLine] = ismember(lineOf, lineLevels);
     subOf = (iMarker - 1) * numel(lineLevels) + iLine;
 
+    [~, groupIndex] = ismember(groupOf, groups);
+
     subsOf = cell(1, numel(groups));
 
     for k = 1:numel(groups)
@@ -43,6 +46,7 @@ function split = splitView(obj, groupField, aesthetic, idx)
         Field = groupField, ...
         Groups = groups, ...
         GroupOf = groupOf, ...
+        GroupIndex = groupIndex, ...
         Colors = colors, ...
         MarkerField = aesthetic(1), ...
         Markers = markers, ...
@@ -54,5 +58,10 @@ function split = splitView(obj, groupField, aesthetic, idx)
         LineStyles = lineStyles, ...
         SubOf = subOf, ...
         SubsOf = {subsOf});
+
+    % Which tile each column falls in and whether it draws anything are
+    % DRAW's to fill in; the counts in the legends are taken over them.
+    split.TileOf = ones(size(subOf));
+    split.HasData = true(size(subOf));
 
 end
