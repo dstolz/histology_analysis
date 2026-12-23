@@ -17,6 +17,9 @@ function onCompareFieldChanged(obj, redraw)
         obj.CompareRefDropDown.Items = cellstr(obj.NoField);
     else
         levels = obj.levelsOf(field);
+
+        % A missing value is not something to measure against.
+        levels = levels(levels ~= obj.MissingText);
         showing = string(obj.CompareRefDropDown.Value);
 
         % The two references that are not a value of the field lead

@@ -1,6 +1,9 @@
 function [idx, Y, x] = currentView(obj)
     %CURRENTVIEW The sections and depths the controls have selected.
 
+    % What DRAWGROUP could not draw in full is counted afresh each time.
+    obj.Shortfall = obj.NoShortfall;
+
     x = obj.Data.grid.depth;
 
     if string(obj.SignalDropDown.Value) == "raw"

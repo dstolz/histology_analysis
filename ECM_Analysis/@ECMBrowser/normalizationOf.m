@@ -23,6 +23,9 @@ function n = normalizationOf(obj, depth, reference, inView)
     inRef = depth >= obj.RefMinField.Value & depth <= obj.RefMaxField.Value;
 
     if ~any(inRef)
+        center(inView) = NaN;
+        scale(inView) = NaN;
+
         n = struct("center", center, "scale", scale, "degenerate", nnz(inView));
         return
     end
@@ -45,13 +48,16 @@ function n = normalizationOf(obj, depth, reference, inView)
     % A pool the transform cannot be taken from -- one that never
     % reached the reference window, one that is flat inside it, or one
     % whose divisor is not positive because the profiles were already
-    % centered on zero upstream -- is left in its own units rather than
-    % blown up by a scale near zero, and its sections are counted so
-    % that the status line can say it happened.
+    % centered on zero upstream -- has no place on the scale the others
+    % are drawn on. Its sections are given no center and no scale, which
+    % turns every value they hold into NaN and so leaves them out of the
+    % means, bands, comparisons, peaks, and exports, rather than
+    % averaging their own units in with the rescaled ones. They are
+    % counted so that the status line can say it happened.
     usable = isfinite(center) & isfinite(scale) & scale > 0;
 
-    center(~usable) = 0;
-    scale(~usable) = 1;
+    center(~usable) = NaN;
+    scale(~usable) = NaN;
 
     n = struct("center", center, "scale", scale, ...
         "degenerate", sum(~usable & ~isnan(poolId)));

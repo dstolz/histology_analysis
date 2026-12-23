@@ -74,6 +74,13 @@ function T = viewTable(obj, layout)
             % it wherever the Show control happens to be left.
             T.(matlab.lang.makeValidName("Metric_" + v.metricName)) = v.metric;
 
+            % And how much of the depth window that metric was taken over,
+            % under a name no column of the section table already has.
+            [~, coverage] = section_metrics(v.depth, v.values, v.metricName);
+            covered = matlab.lang.makeUniqueStrings("Coverage", ...
+                string(T.Properties.VariableNames));
+            T.(covered) = coverage;
+
             named = matlab.lang.makeUniqueStrings( ...
                 ["Section", string(T.Properties.VariableNames)], 1);
             T = addvars(T, v.sectionNames(:), Before = 1, ...

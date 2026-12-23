@@ -28,7 +28,8 @@ classdef ECMBrowser < handle
 %               range, a fraction of the peak, unit area, or a comparison
 %               against a baseline band. Taken from the smoothed trace
 %               whichever trace is drawn, and applied to the peak summary as
-%               well as to the profiles.
+%               well as to the profiles. A section it cannot be taken from is
+%               left out, and counted in the status line.
 %   Scope       How much of the figure shares one scale. Per section rescales
 %               every profile on its own, which lines up their shapes and
 %               throws away every difference in level between them; the wider
@@ -48,8 +49,13 @@ classdef ECMBrowser < handle
 %               subject, plate, or whatever else the sections are matched on,
 %               and draws the comparison in place of the sections it came
 %               from. A difference, a ratio, a log2 ratio, a percent change,
-%               or a normalized difference (a - b) / (a + b), which is bounded
-%               and is what a laterality index usually means.
+%               or a normalized difference (a - b) / (a + b), which is what
+%               a laterality index usually means. A ratio, a log2 ratio, and
+%               a percent change are left blank at the depths where the
+%               reference is not positive, and a normalized difference where
+%               either side is negative, which keeps it between -1 and 1; a
+%               z-score or a subtracted baseline puts many depths there. The
+%               status line counts them.
 %   Compare by  The field whose values are being measured against each other
 %               -- Hemisphere, say.
 %   Reference   Which of that field's values is b, the one everything else is
@@ -72,7 +78,8 @@ classdef ECMBrowser < handle
 %               Where a match holds more than one section on a side, the two
 %               sides are averaged first and the comparison taken between the
 %               averages, so one section against one and three against two
-%               are handled the same way. A match missing the reference value
+%               are handled the same way. A section with no value in one of
+%               these fields matches nothing. A match missing the reference value
 %               yields nothing and its sections are counted in the status
 %               line. Comparisons are taken after the normalization, so a
 %               scope that rescales the two sides separately -- per group,
@@ -103,9 +110,11 @@ classdef ECMBrowser < handle
 %               drawn as a bar rather than as a band.
 %   Error band  What the band around a group mean spans, and what the bar
 %               through a metric summary's group spans: the spread of its
-%               sections, a normal interval for their mean, or a bootstrap
+%               sections, a 95% t interval for their mean, or a bootstrap
 %               one that resamples the sections instead of assuming a shape
-%               for them and may sit unevenly around the mean.
+%               for them and may sit unevenly around the mean. The resampling
+%               starts from the same seed every time, so a view drawn or
+%               saved twice has the same band twice.
 %   Color by   Field whose values become the groups. Legend entries are per
 %               group, not per section, so a plot of 85 sections still has a
 %               legend that fits. Under a comparison the compared field holds
@@ -347,6 +356,12 @@ classdef ECMBrowser < handle
         % looking at. Set once per draw by CURRENTVIEW, beside the transform.
         View struct = struct()
 
+        % What the draw under way could not show in full: the means with a
+        % single section behind them and so no error band, why a bootstrap
+        % failed, and the sections whose metric was taken over part of the
+        % window. Counted by DRAWGROUP and told by the status line.
+        Shortfall struct = struct()
+
         % The color and line style chosen for each group, keyed by field and
         % value, and the palette color each group would otherwise take. Both
         % are handle objects and so are built in the constructor rather than
@@ -388,6 +403,12 @@ classdef ECMBrowser < handle
         NoField = "(none)"
         AllSections = "(all sections)"
         Mixed = "(mixed)"
+
+        % What a value the section table does not hold reads as. It can be
+        % filtered, tiled, and colored by like any other, but it is never
+        % matched on or compared.
+        MissingText = "n/a"
+
         MaxGroupLevels = 25
         MaxFilterLevels = 100
         MaxTiles = 64
@@ -479,11 +500,20 @@ classdef ECMBrowser < handle
         % What the shading around a group mean measures: the spread of the
         % sections, two intervals for where their mean lies, or nothing.
         % The last of them resamples the sections rather than reading an
-        % interval off a normal curve, so it does not assume one, and is
-        % taken at BOOTREPS resamples -- enough for a 95% interval to be
-        % steady between draws without a wait between them.
+        % interval off a t distribution, so it does not assume a normal
+        % spread, and is taken at BOOTREPS resamples drawn from BOOTSEED --
+        % the same resamples on every draw, so that the band in a saved
+        % figure is the one that was on screen.
         ErrorBands = ["sem", "std", "ci95", "bootstrap 95%", "none"]
         BootReps = 2000
+        BootSeed = 20261223
+
+        % The fraction of the depth window a section has to cover for its
+        % metric to go unremarked in the status line.
+        MinCoverage = 0.95
+
+        % SHORTFALL with nothing in it.
+        NoShortfall = struct("LoneMeans", 0, "BootError", "", "ShortSections", 0)
 
         % Where the key goes, from the legend in every axes to no legend at
         % all. The two in between are one legend for the whole layout, placed
@@ -1612,7 +1642,7 @@ classdef ECMBrowser < handle
                 case "std"
                     e = sd;
                 case "ci95"
-                    e = 1.96 * (sd ./ sqrt(n));
+                    e = t_critical(n - 1) .* (sd ./ sqrt(n));
                 case "bootstrap 95%"
                     [lo, hi] = obj.bootBand(M);
                     return
@@ -1622,6 +1652,31 @@ classdef ECMBrowser < handle
 
             lo = m - e;
             hi = m + e;
+
+        end
+
+        function countLone(obj, n)
+            %COUNTLONE Count a mean that has one section and so no error band.
+            % N is the most sections behind it at any one point.
+
+            if n == 1 && string(obj.ErrorDropDown.Value) ~= "none"
+                obj.Shortfall.LoneMeans = obj.Shortfall.LoneMeans + 1;
+            end
+
+        end
+
+        function countShort(obj, coverage, rows)
+            %COUNTSHORT Count the sections measured over only part of the window.
+            % A section the normalization left out covers nothing, and is
+            % counted by NORMNOTE already.
+
+            short = coverage < obj.MinCoverage;
+
+            if ~obj.comparing()
+                short = short & reshape(isfinite(obj.Norm.scale(rows)), [], 1);
+            end
+
+            obj.Shortfall.ShortSections = obj.Shortfall.ShortSections + nnz(short);
 
         end
 
@@ -1713,9 +1768,9 @@ classdef ECMBrowser < handle
 
         function inRange = peakWindow(obj, depth)
             %PEAKWINDOW The depths A.peaks was searched over.
-            % An analysis that did not record one, or one whose window this
-            % grid never reached, is searched over the whole depth axis rather
-            % than not at all.
+            % Either end can be infinite, and the default is every depth from
+            % the surface down. An analysis that did not record a range is
+            % searched over the whole depth axis rather than not at all.
 
             inRange = true(size(depth));
 
@@ -1725,15 +1780,11 @@ classdef ECMBrowser < handle
 
             range = obj.Data.options.peakRange;
 
-            if numel(range) ~= 2 || ~all(isfinite(range))
+            if numel(range) ~= 2 || any(isnan(range))
                 return
             end
 
-            window = depth >= range(1) & depth <= range(2);
-
-            if any(window)
-                inRange = window;
-            end
+            inRange = depth >= range(1) & depth <= range(2);
 
         end
 
@@ -2028,12 +2079,65 @@ classdef ECMBrowser < handle
         end
 
         function note = normNote(obj)
-            %NORMNOTE Say how many sections the rescaling could not be taken from.
+            %NORMNOTE Say what is missing from the numbers drawn.
+            % How many sections the rescaling could not be taken from and so
+            % left out, and after it which means have no error band and which
+            % metrics were taken over part of the window.
+
+            note = "";
+            nOut = obj.Norm.degenerate;
+
+            if nOut > 0
+                count = string(nOut);
+
+                if nOut == obj.View.Sources
+                    count = "all " + count;
+                end
+
+                note = " | " + count + " section(s) left out: " + ...
+                    string(obj.NormalizeDropDown.Value) + ...
+                    " could not be taken from the reference window";
+            end
+
+            note = note + obj.bandNote() + obj.coverageNote();
+
+        end
+
+        function note = bandNote(obj)
+            %BANDNOTE Say why a mean was drawn without the error band asked for.
 
             note = "";
 
-            if obj.Norm.degenerate > 0
-                note = sprintf(" | %d section(s) drawn unnormalized", obj.Norm.degenerate);
+            if obj.Shortfall.LoneMeans > 0
+                note = note + sprintf(" | %d mean(s) with no error band: fewer than 2 %s", ...
+                    obj.Shortfall.LoneMeans, obj.columnNoun());
+            end
+
+            if obj.Shortfall.BootError ~= ""
+                note = note + " | no bootstrap band: " + obj.Shortfall.BootError;
+            end
+
+        end
+
+        function note = coverageNote(obj)
+            %COVERAGENOTE Say how many metrics were taken over part of the window.
+
+            note = "";
+
+            if obj.Shortfall.ShortSections > 0
+                note = sprintf(" | %d of the %s cover less than %g%% of the depth window", ...
+                    obj.Shortfall.ShortSections, obj.columnNoun(), 100 * obj.MinCoverage);
+            end
+
+        end
+
+        function noun = columnNoun(obj)
+            %COLUMNNOUN What one column of the plot is.
+
+            if obj.View.Comparison == ""
+                noun = "sections";
+            else
+                noun = "comparisons";
             end
 
         end
@@ -2074,6 +2178,20 @@ classdef ECMBrowser < handle
             if obj.View.Undefined > 0
                 note = note + sprintf(" | %d comparison(s) undefined throughout", ...
                     obj.View.Undefined);
+            end
+
+            if obj.View.Masked > 0
+                switch string(obj.CompareDropDown.Value)
+                    case "log2 ratio"
+                        why = "one of the sides is not positive";
+                    case "normalized difference"
+                        why = "one of the sides is negative, or both are zero";
+                    otherwise
+                        why = "the reference is not positive";
+                end
+
+                note = note + sprintf(" | %d of %d compared depths left blank: %s", ...
+                    obj.View.Masked, obj.View.Measured, why);
             end
 
         end
@@ -2732,7 +2850,7 @@ classdef ECMBrowser < handle
             seen = unique(values(~ismissing(values)));
 
             if isempty(seen)
-                text = "n/a";
+                text = obj.MissingText;
             elseif numel(seen) <= obj.MaxTipValues
                 text = strjoin(seen, ", ");
             else

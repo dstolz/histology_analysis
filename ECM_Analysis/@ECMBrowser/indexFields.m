@@ -14,7 +14,7 @@ function indexFields(obj)
         end
 
         txt = string(col);
-        txt(ismissing(txt)) = "n/a";
+        txt(ismissing(txt)) = obj.MissingText;
 
         nLevels = numel(unique(txt));
 

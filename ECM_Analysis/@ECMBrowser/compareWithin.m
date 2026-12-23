@@ -16,12 +16,18 @@ function [idx, D] = compareWithin(obj, depth, Y, rows)
     % dropped rather than drawn flat, and the sections that landed in
     % no comparison at all are counted, so the status line can say
     % what became of everything that is not on screen.
+    %
+    % A section with no value in one of the Pair within fields is in no
+    % match: a plate nobody recorded is not the same plate as another
+    % nobody recorded. A section the normalization left out has nothing
+    % to be averaged into a side, and is counted by NORMNOTE instead.
 
     op = string(obj.CompareDropDown.Value);
     field = string(obj.CompareFieldDropDown.Value);
     within = obj.matchFields();
 
     levels = obj.levelsOf(field);
+    levels = levels(levels ~= obj.MissingText);
     reference = string(obj.CompareRefDropDown.Value);
 
     if ~ismember(reference, [obj.RestOfMatch; obj.EachPair; levels])
@@ -32,6 +38,13 @@ function [idx, D] = compareWithin(obj, depth, Y, rows)
     match = obj.matchKeys(rows, within);
     keys = unique(match);
 
+    scaled = reshape(isfinite(obj.Norm.scale(rows)), [], 1);
+    placed = scaled;
+
+    for pairField = obj.pairFields()
+        placed = placed & obj.Text.(pairField)(rows) ~= obj.MissingText;
+    end
+
     fields = string(fieldnames(obj.Text));
 
     columns = cell(1, 0);       % one profile per comparison
@@ -41,20 +54,29 @@ function [idx, D] = compareWithin(obj, depth, Y, rows)
     sides = zeros(0, 2);        % how many sections went into each side
     nUndefined = 0;
 
+    % How many of the depths on screen both sides of a drawn comparison
+    % measured, and at how many of those the operation has no answer.
+    inDepth = depth >= obj.DepthMinField.Value & depth <= obj.DepthMaxField.Value;
+    nMeasured = 0;
+    nMasked = 0;
+
     for iKey = 1:numel(keys)
-        pairs = obj.pairsInMatch(rows, level, match == keys(iKey), ...
+        pairs = obj.pairsInMatch(rows, level, placed & match == keys(iKey), ...
             levels, reference);
 
         for iPair = 1:numel(pairs)
             a = mean(Y(:, pairs(iPair).A), 2, "omitnan");
             b = mean(Y(:, pairs(iPair).B), 2, "omitnan");
 
-            d = compare_values(op, a, b);
+            [d, masked] = compare_values(op, a, b);
 
             if ~any(isfinite(d))
                 nUndefined = nUndefined + 1;
                 continue
             end
+
+            nMeasured = nMeasured + nnz(inDepth & isfinite(a) & isfinite(b));
+            nMasked = nMasked + nnz(inDepth & masked);
 
             columns{end+1} = d; %#ok<AGROW>
             sources{end+1} = unique([pairs(iPair).A(:); pairs(iPair).B(:)]); %#ok<AGROW>
@@ -112,7 +134,9 @@ function [idx, D] = compareWithin(obj, depth, Y, rows)
         "PeakY", peakY, ...
         "Comparison", op + " by " + field, ...
         "Sources", numel(rows), ...
-        "Unpaired", numel(rows) - numel(reached), ...
-        "Undefined", nUndefined);
+        "Unpaired", nnz(scaled) - numel(reached), ...
+        "Undefined", nUndefined, ...
+        "Measured", nMeasured, ...
+        "Masked", nMasked);
 
 end
