@@ -8,7 +8,8 @@
 //   4. Prompts to draw a line ROI or skip the current file.
 //   5. Adds the line ROI to ROI Manager, selects it, and runs ROI Manager Multi Plot.
 //   6. Saves the plotted profile values as <original_name>_values.csv.
-//   7. Saves the line ROI as <original_name>_roi.roi.
+//   7. Saves the line ROI as <original_name>_roi.roi, or as <original_name>_<label>_roi.roi
+//      when the values suffix names a region (_ACx_values or _ACxvalues gives _ACx_roi.roi).
 //   8. Closes all image/plot windows and proceeds to the next TIFF.
 
 // Entry point
@@ -27,6 +28,18 @@ call("ij.Prefs.set", lastDirPrefKey, parentDir);
 pattern = getString("Search for files ending with:", "*_proj.tif");
 lineWidthMicrons = getNumber("Line tool/profile width in µm:", 994);
 valuesSuffix = getString("Values file suffix:", "_values");
+
+// The region named by the values suffix also names the .roi file, so a second region's
+// line never replaces the first one's, and the histology browser pairs the two files by it.
+roiLabel = replace(valuesSuffix, "^_+|_*values$", "");
+if (!endsWith(valuesSuffix, "values"))
+    exit("The values file suffix must end in 'values', for example _values or _ACx_values.");
+if (roiLabel != "" && !startsWith(valuesSuffix, "_"))
+    exit("A values file suffix that names a region must start with '_', for example _ACx_values.");
+roiSuffix = "_roi";
+if (roiLabel != "")
+    roiSuffix = "_" + roiLabel + "_roi";
+
 skipIfValuesExists = getBoolean("Skip files when the values CSV already exists?\n\n"
     + "Click Yes to skip files with existing values CSV output.\n"
     + "Click No to process all files.");
@@ -41,7 +54,7 @@ print("Search glob: " + pattern);
 print("Line width: " + lineWidthMicrons + " µm");
 print("Values suffix: " + valuesSuffix + ".csv");
 print("Skip existing values CSV: " + skipIfValuesExists);
-print("ROI suffix: _roi.roi");
+print("ROI suffix: " + roiSuffix + ".roi");
 print("# files found: " + fileList.length);
 print("---------------------------------------------");
 
@@ -50,7 +63,7 @@ roiManager("reset");
 
 for (i = 0; i < fileList.length; i++) {
     print("[" + (i + 1) + "/" + fileList.length + "] " + fileList[i]);
-    processFile(fileList[i], lineWidthMicrons, valuesSuffix, skipIfValuesExists);
+    processFile(fileList[i], lineWidthMicrons, valuesSuffix, roiSuffix, skipIfValuesExists);
 }
 
 roiManager("reset");
@@ -59,11 +72,11 @@ print("=== Batch line-profile extraction complete ===");
 showMessage("Batch line-profile extraction complete.");
 
 
-function processFile(path, lineWidthMicrons, valuesSuffix, skipIfValuesExists) {
+function processFile(path, lineWidthMicrons, valuesSuffix, roiSuffix, skipIfValuesExists) {
     dir = File.getDirectory(path);
     base = File.getNameWithoutExtension(path);
     valuesOut = dir + base + valuesSuffix + ".csv";
-    roiOut = dir + base + "_roi.roi";
+    roiOut = dir + base + roiSuffix + ".roi";
 
     if (skipIfValuesExists && File.exists(valuesOut)) {
         print("> Values CSV already exists; skipping: " + valuesOut);
@@ -133,7 +146,7 @@ function processFile(path, lineWidthMicrons, valuesSuffix, skipIfValuesExists) {
 
     roiManager("Add");
     roiManager("Select", 0);
-    roiManager("Rename", base + "_roi");
+    roiManager("Rename", base + roiSuffix);
     roiManager("Select", 0);
 
     // Plot from ROI Manager as requested.

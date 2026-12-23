@@ -24,12 +24,12 @@ function N = normalizeProfiles(profiles, options)
 % own statistics, which puts sections of very different brightness on one scale
 % and, in doing so, throws away how they differed; "all" scales every trace by
 % one set of statistics pooled over the whole plot, which keeps that difference
-% and is what a comparison between sections needs. Traces that say which channel
-% they are of are pooled channel by channel: channels are different stains of
-% unrelated brightness, and one set of statistics for all of them would flatten
-% the dimmer one without comparing anything. Distance is normalized per
-% trace either way, because a line's own start and its own length are the only
-% things "from line start" and "percent of line" can mean.
+% and is what a comparison between sections needs. Traces are pooled stain by
+% stain where CHANNELNAMES could name them after one, and channel by channel
+% otherwise: stains are of unrelated brightness, and one set of statistics for
+% all of them would flatten the dimmer one without comparing anything. Distance
+% is normalized per trace either way, because a line's own start and its own
+% length are the only things "from line start" and "percent of line" can mean.
 %
 % Degenerate cases are left alone rather than forced. A trace that is flat has
 % no range to divide by, and one measured at a single point has no length; both
@@ -38,12 +38,19 @@ function N = normalizeProfiles(profiles, options)
 % trace under "Min-max (0-1)" lands on zero -- true, and visible -- instead of
 % disappearing.
 %
+% "% of max" and "fold of mean" only mean something over a positive divisor: a
+% negative one would turn the trace upside down. A trace without one keeps its
+% own values and is counted, because the axis label does not hold for it.
+% Samples that are not finite are left out of every statistic, so one of them
+% costs the plot that sample and not the trace.
+%
 % Parameters
 %   profiles: Struct array with fields distance and intensity, one entry per
 %       trace, and optionally surface -- the depth of the brain surface on that
 %       trace's distance axis, NaN or absent when it has no mark. May be empty,
 %       in which case only the labels come back. An optional channel field
-%       numbers the channel each trace is of.
+%       numbers the channel each trace is of, and an optional channelName is
+%       what CHANNELNAMES calls it.
 %   options.Normalization: Code from PROFILENORMCODES. "none" by default.
 %   options.Distance: Code from PROFILEDISTANCECODES. "none" by default.
 %   options.Scope: Code from PROFILESCOPECODES. "each" by default.
@@ -58,6 +65,9 @@ function N = normalizeProfiles(profiles, options)
 %        unrecognized one has fallen back to the setting that changes nothing.
 %      - nUnmarked: How many traces "from brain surface" had to fall back on,
 %        for the caller to say so. Zero under every other distance mapping.
+%      - nUnscaled: How many traces "% of max" or "fold of mean" left at their
+%        own values for want of a positive divisor. Zero under every other
+%        normalization.
 %
 % See also RENDERPROFILEPLOT, READPROFILE.
 
@@ -82,6 +92,7 @@ scope = fall_back(options.Scope, ...
 N = struct( ...
     "profiles", profiles, ...
     "nUnmarked", 0, ...
+    "nUnscaled", 0, ...
     "xLabel", axis_label(distance, HistologyImageBrowser.ProfileDistanceCodes, ...
         HistologyImageBrowser.ProfileDistanceLabels), ...
     "yLabel", axis_label(normalization, HistologyImageBrowser.ProfileNormCodes, ...
@@ -95,7 +106,7 @@ if isempty(profiles)
 end
 
 [N.profiles, N.nUnmarked] = scale_distance(N.profiles, distance);
-N.profiles = scale_intensity(N.profiles, normalization, scope);
+[N.profiles, N.nUnscaled] = scale_intensity(N.profiles, normalization, scope);
 
 end
 
@@ -169,10 +180,12 @@ end
 
 end
 
-function profiles = scale_intensity(profiles, code, scope)
+function [profiles, nUnscaled] = scale_intensity(profiles, code, scope)
 %SCALE_INTENSITY Put every trace's intensity axis through the chosen mapping.
 % The statistics come from one trace or from all of them, which is the only
 % thing scope decides; the arithmetic below is the same either way.
+
+nUnscaled = 0;
 
 if code == "none"
     return
@@ -181,9 +194,9 @@ end
 % Pooled once, here, rather than inside the loop. Needing statistics the whole
 % plot contributed to is the only reason this cannot be a per-trace map.
 if scope == "all"
-    channels = trace_channels(profiles);
-    pools = unique(channels);
-    shared = arrayfun(@(c) intensity_stats(pooled_intensity(profiles(channels == c))), pools);
+    poolOf = trace_pools(profiles);
+    pools = unique(poolOf);
+    shared = arrayfun(@(p) intensity_stats(pooled_intensity(profiles(poolOf == p))), pools);
 else
     shared = struct([]);
 end
@@ -198,21 +211,37 @@ for iProfile = 1:numel(profiles)
     if isempty(shared)
         stats = intensity_stats(y);
     else
-        stats = shared(pools == channels(iProfile));
+        stats = shared(pools == poolOf(iProfile));
     end
 
-    profiles(iProfile).intensity = apply_intensity(y, code, stats);
+    [profiles(iProfile).intensity, isScaled] = apply_intensity(y, code, stats);
+    nUnscaled = nUnscaled + ~isScaled;
 end
 
 end
 
-function channels = trace_channels(profiles)
-%TRACE_CHANNELS The channel each trace is of, all one when they do not say.
+function pools = trace_pools(profiles)
+%TRACE_POOLS The pool each trace's statistics are shared with, as a name.
+% The stain where the trace is called something like "Ch 1 (WFA)", whichever
+% channel it was imaged on, else the channel number. All one when the traces
+% say neither.
 
-channels = ones(numel(profiles), 1);
+pools = repmat("channel 1", numel(profiles), 1);
 
 if isfield(profiles, "channel")
-    channels = reshape([profiles.channel], [], 1);
+    pools = "channel " + reshape([profiles.channel], [], 1);
+end
+
+if ~isfield(profiles, "channelName")
+    return
+end
+
+for iProfile = 1:numel(profiles)
+    stain = regexp(char(profiles(iProfile).channelName), '^Ch \d+ \((.+)\)$', "tokens", "once");
+
+    if ~isempty(stain)
+        pools(iProfile) = "stain " + string(stain{1});
+    end
 end
 
 end
@@ -234,8 +263,14 @@ end
 
 function stats = intensity_stats(y)
 %INTENSITY_STATS Summarize the samples a normalization is measured over.
+% Only finite ones count. With none at all every statistic is NaN.
 
 y = double(y(:));
+y = y(isfinite(y));
+
+if isempty(y)
+    y = NaN;
+end
 
 stats = struct( ...
     "min", min(y), ...
@@ -245,12 +280,16 @@ stats = struct( ...
 
 end
 
-function y = apply_intensity(y, code, stats)
+function [y, isScaled] = apply_intensity(y, code, stats)
 %APPLY_INTENSITY Rescale one trace by statistics already taken.
 % Every divisor is checked before it is used, and a divisor of zero leaves the
 % offset applied and the scale alone. That is what keeps a flat trace on the
 % plot: dividing its zero range would put the whole trace at NaN, which draws
-% as nothing and reads as a section whose file failed to load.
+% as nothing and reads as a section whose file failed to load. ISSCALED is
+% false for a trace whose maximum or mean is not positive, which is returned as
+% it came.
+
+isScaled = true;
 
 switch code
     case "baseline"
@@ -261,10 +300,18 @@ switch code
         y = divide(y, stats.max - stats.min);
 
     case "max"
-        y = 100 * divide(y, stats.max);
+        isScaled = stats.max > 0;
+
+        if isScaled
+            y = 100 * divide(y, stats.max);
+        end
 
     case "mean"
-        y = divide(y, stats.mean);
+        isScaled = stats.mean > 0;
+
+        if isScaled
+            y = divide(y, stats.mean);
+        end
 
     case "zscore"
         y = y - stats.mean;

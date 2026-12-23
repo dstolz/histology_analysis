@@ -57,6 +57,8 @@ function C = crop_roi_image(imagePath, roi, options)
 %   options.fillValue: Written where a rotated crop reaches past the image
 %       edge. The count of such pixels is returned in C.nOutside.
 %   options.suffix: Appended to the original's name. "_roiCropped" by default.
+%       "" is only allowed with another output folder: the original is never
+%       replaced, whatever overwrite says.
 %   options.outputFolder: Where the crop is written. "" means the original's
 %       folder.
 %   options.overwrite: Replace an existing file of the same name. false by
@@ -111,7 +113,7 @@ end
 
 outputPath = fullfile(outFolder, name + options.suffix + ext);
 
-if outputPath == imagePath
+if is_same_file(outputPath, imagePath)
     error("crop_roi_image:wouldOverwriteSource", ...
         "The crop would replace the original image. Give a suffix or an output folder.")
 end
@@ -165,11 +167,22 @@ for iPage = 1:nPages
     end
 end
 
+% Written under a temporary name and moved into place once it is whole, so a
+% write that fails leaves an earlier crop as it was.
+partialPath = string(tempname(char(outFolder))) + ext;
+dropPartial = onCleanup(@() delete_if_there(partialPath));
+
 try
     if strcmp(format, "tiff")
-        write_tiff(outputPath, pages, info);
+        write_tiff(partialPath, pages, info);
     else
-        imwrite(pages{1}, outputPath);
+        imwrite(pages{1}, partialPath);
+    end
+
+    [moved, reason] = movefile(partialPath, outputPath, "f");
+
+    if ~moved
+        error("crop_roi_image:cannotWrite", "Cannot write %s: %s", outputPath, reason)
     end
 catch ME
     run.fail(ME);
@@ -193,6 +206,75 @@ C = struct( ...
 
 if options.rotate
     C.rowStep = G.step;
+end
+
+end
+
+function tf = is_same_file(pathA, pathB)
+%IS_SAME_FILE True when two paths lead to one file, however they are spelled.
+% The folders are resolved before they are compared. A mapped drive and the
+% share behind it still resolve to two names, so a file of the same name, size,
+% and time is taken for the same one as well: refusing a crop costs a suffix,
+% and writing over the original costs the original.
+
+[folderA, nameA, extA] = fileparts(pathA);
+[folderB, nameB, extB] = fileparts(pathB);
+
+if ispc || ismac
+    sameText = @strcmpi;
+else
+    sameText = @strcmp;
+end
+
+tf = false;
+
+if ~sameText(nameA + extA, nameB + extB)
+    return
+end
+
+if sameText(resolved_folder(folderA), resolved_folder(folderB))
+    tf = true;
+    return
+end
+
+a = dir(pathA);
+b = dir(pathB);
+
+tf = isscalar(a) && isscalar(b) && a.bytes == b.bytes && a.datenum == b.datenum;
+
+end
+
+function folder = resolved_folder(folder)
+%RESOLVED_FOLDER The one full name of a folder, with links and dots resolved.
+
+if folder == ""
+    folder = string(pwd);
+end
+
+[found, attributes] = fileattrib(char(folder));
+
+if found
+    folder = string(attributes(1).Name);
+end
+
+if usejava("jvm")
+    try
+        file = java.io.File(char(folder));
+        folder = string(char(file.getCanonicalPath()));
+    catch
+        % The name above stands.
+    end
+end
+
+folder = regexprep(folder, "[\\/]+$", "");
+
+end
+
+function delete_if_there(filePath)
+%DELETE_IF_THERE Remove a file a failed write may have left behind.
+
+if isfile(filePath)
+    delete(filePath);
 end
 
 end
