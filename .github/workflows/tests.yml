@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# The Bio-Formats release the .czi tools are tested against (bfmatlab.zip from
+# downloads.openmicroscopy.org). It is not part of the repository.
+env:
+  BIOFORMATS_VERSION: "8.4.0"
+
 # A run in progress is left to finish, so every pushed commit that starts a run
 # gets a result on both systems; of the runs waiting behind it only the newest is kept.
 concurrency:
@@ -50,6 +55,31 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+
+      # make_czi_projections and showing a raw .czi read through Bio-Formats, and their tests
+      # are skipped without it, which fails here. ensure_bioformats finds it at BFMATLAB_PATH.
+      - name: Restore Bio-Formats
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/bioformats-${{ env.BIOFORMATS_VERSION }}
+          key: bioformats-${{ runner.os }}-${{ env.BIOFORMATS_VERSION }}
+
+      - name: Get Bio-Formats
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP "bioformats-$env:BIOFORMATS_VERSION"
+          $toolbox = Join-Path $folder 'bfmatlab'
+          if (-not (Test-Path (Join-Path $toolbox 'bfGetReader.m'))) {
+            $zip = Join-Path $env:RUNNER_TEMP 'bfmatlab.zip'
+            $url = "https://downloads.openmicroscopy.org/bio-formats/$env:BIOFORMATS_VERSION/artifacts/bfmatlab.zip"
+            Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 15
+            Expand-Archive -Path $zip -DestinationPath $folder -Force
+            Remove-Item $zip
+          }
+          if (-not (Test-Path (Join-Path $toolbox 'bfGetReader.m'))) {
+            throw "Bio-Formats $env:BIOFORMATS_VERSION did not unpack to $toolbox."
+          }
+          "BFMATLAB_PATH=$toolbox" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - uses: matlab-actions/setup-matlab@v2
         with:
