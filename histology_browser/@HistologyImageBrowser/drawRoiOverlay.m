@@ -24,22 +24,36 @@ function drawRoiOverlay(obj, ax, row, tileColor)
 % the one being edited, because the whole reason to mark a surface is to line
 % sections up against each other, and a grid of tiles is where that is judged.
 %
+% The shading is of the channel the tile shows. A merge or a composite shows
+% several at once, so there it is channel 1, the one in the values file, and the
+% tile says so.
+%
+% Nothing is drawn on a tile that is not in the pixels of the image the ROIs are
+% measured on; DRAWIMAGETILE has said why on the tile.
+%
 % See also ROISTATESTYLE, REFRESHTILEOVERLAY, REFRESHROIOVERLAY,
 % BUILDDISPLAYPANEL, ATTACHCONTEXTMENU.
 
 % Every overlay object is tagged so a drag can replace just these graphics
 % without redrawing, and so rereading, the image underneath them.
+if ~HistologyImageBrowser.tileStamp(ax, "Measured", true)
+    return
+end
+
 keys = obj.roiKeysForRow(row);
 
 if isempty(keys)
     return
 end
 
+[page, isColor] = shown_channel(obj, ax);
+shadings = strings(1, numel(keys));
+
 badges = strings(0, 1);
 badgeStyles = {};
 
 for iKey = 1:numel(keys)
-    style = draw_one_roi(obj, ax, row, tileColor, keys(iKey));
+    [style, shadings(iKey)] = draw_one_roi(obj, ax, row, tileColor, keys(iKey), page);
 
     if isempty(style) || style.Badge == ""
         continue
@@ -50,16 +64,108 @@ for iKey = 1:numel(keys)
 end
 
 label_states(ax, badges, badgeStyles);
+note_shading(obj, ax, row, shadings, page, isColor);
 
 end
 
-function style = draw_one_roi(obj, ax, row, tileColor, key)
+function [page, isColor] = shown_channel(obj, ax)
+%SHOWN_CHANNEL Channel a tile's ROIs are shaded by, and whether it is in color.
+% A picture in color shows every channel, or a file's own three, so no one of
+% them is the channel of the tile and the first stands in.
+
+picture = findobj(ax, Type = "image", Tag = "tilePicture");
+isColor = isscalar(picture) && size(picture.CData, 3) == 3;
+page = 1;
+
+if isColor
+    return
+end
+
+fixedPage = HistologyImageBrowser.tilePage(ax);
+chosen = obj.ChannelDropDown.Value;
+
+if ~isnan(fixedPage)
+    page = fixedPage;
+elseif isnumeric(chosen)
+    page = double(chosen);
+end
+
+end
+
+function note_shading(obj, ax, row, shadings, page, isColor)
+%NOTE_SHADING Say which channel the shading is of where the picture does not.
+% Also where the channel on screen has no profile to shade with, because an
+% unshaded band would otherwise read as the switch having failed.
+
+if isColor && any(shadings == "drawn")
+    nPages = HistologyImageBrowser.countPages(obj.measureImagePath(row));
+    names = HistologyImageBrowser.channelNames(row.Stain, nPages);
+    note = "ROI shaded by " + names(1);
+elseif any(shadings == "missing")
+    note = "ROI not shaded: no profile of " + obj.channelLabel(page);
+else
+    return
+end
+
+text(ax, 0.98, 0.02, note, ...
+    Units = "normalized", ...
+    HorizontalAlignment = "right", ...
+    VerticalAlignment = "bottom", ...
+    Interpreter = "none", ...
+    FontSize = 8, ...
+    Color = [0.95 0.95 0.95], ...
+    BackgroundColor = [0.09 0.09 0.09], ...
+    Margin = 2, ...
+    Tag = "roiOverlay", ...
+    UserData = "roiShadingNote");
+
+end
+
+function [P, isMissing] = shading_profile(obj, row, key, page)
+%SHADING_PROFILE Profile of one channel under one ROI, to shade its band with.
+% ISMISSING is true when the ROI has a profile but not in this channel.
+
+P = obj.readProfile(row, key);
+isMissing = false;
+
+if ~P.hasData || page == 1
+    return
+end
+
+% Measuring says it is busy, and not every caller has something to say after
+% it, so what the status bar said before is put back.
+level = obj.StatusLevel;
+message = string(obj.StatusLabel.Text);
+
+channels = obj.readChannelProfiles(row, key, P);
+
+if obj.StatusLevel == "busy" && level ~= "busy"
+    obj.pushStatus(level, message);
+end
+
+channel = channels([channels.page] == page);
+
+if isempty(channel)
+    P.hasData = false;
+    isMissing = true;
+    return
+end
+
+P.distance = channel.distance;
+P.intensity = channel.intensity;
+
+end
+
+function [style, shading] = draw_one_roi(obj, ax, row, tileColor, key, page)
 %DRAW_ONE_ROI Draw one ROI's band, shading, line, and caption.
 % Returns the style it was drawn in, or [] when nothing was drawn, so the
 % caller can collect the badges and stack them rather than let two ROIs in
-% different states write over each other in the same corner of the tile.
+% different states write over each other in the same corner of the tile. SHADING
+% says what became of the intensity shading: "drawn", "missing" when channel PAGE
+% has no profile under this line, or "".
 
 style = [];
+shading = "";
 
 R = obj.roiForRow(row, key);
 
@@ -104,10 +210,13 @@ geometry = line_geometry(R);
 style = HistologyImageBrowser.roiStateStyle(R.state, tileColor);
 
 if wantsShading
-    P = obj.readProfile(row, key);
+    [P, isMissing] = shading_profile(obj, row, key, page);
 
     if P.hasData
         draw_intensity_strip(ax, geometry, P);
+        shading = "drawn";
+    elseif isMissing
+        shading = "missing";
     end
 end
 

@@ -1,4 +1,4 @@
-function [img, imageSize, reason] = loadDisplayImage(obj, imagePath, page)
+function [img, imageSize, reason, centers] = loadDisplayImage(obj, imagePath, page)
 %LOADDISPLAYIMAGE Read one image page, downsampled for display, with caching.
 %
 % Returns the image as double in [0 1] before contrast stretching, plus the
@@ -6,7 +6,12 @@ function [img, imageSize, reason] = loadDisplayImage(obj, imagePath, page)
 % draw ROI coordinates in full resolution units regardless of downsampling.
 %
 % Returns an empty img when the file cannot be read, and REASON saying why so
-% the tile can name the problem instead of only reporting that one exists.
+% the tile can name the problem instead of only reporting that one exists. A
+% page the file does not have is one of those: it is never answered with another
+% page, which would be another channel under the wrong name.
+%
+% CENTERS is where the first and last pixel of img sit in the full resolution
+% image, [x1 x2; y1 y2], for drawing it over the pixels it was made from.
 
 arguments
     obj
@@ -17,6 +22,7 @@ end
 img = [];
 imageSize = [0 0];
 reason = "";
+centers = [1 1; 1 1];
 
 key = char(imagePath + "|" + page);
 
@@ -24,6 +30,7 @@ if isKey(obj.ImageCache, key)
     cached = obj.ImageCache(key);
     img = cached.img;
     imageSize = cached.imageSize;
+    centers = cached.centers;
     return
 end
 
@@ -39,10 +46,10 @@ if isempty(raw)
     return
 end
 
-img = downsample_for_display(raw, obj.MaxDisplayEdge);
+[img, centers] = downsample_for_display(raw, obj.MaxDisplayEdge);
 img = double(img);
 
-obj.ImageCache(key) = struct("img", img, "imageSize", imageSize);
+obj.ImageCache(key) = struct("img", img, "imageSize", imageSize, "centers", centers);
 obj.CacheOrder(end + 1) = string(key);
 
 evict_stale_entries(obj);
@@ -54,6 +61,7 @@ function [raw, imageSize] = read_image_page(imagePath, page)
 
 [~, ~, ext] = fileparts(imagePath);
 ext = lower(string(ext));
+page = max(round(page), 1);
 
 if ext == ".czi"
     raw = read_with_bioformats(imagePath, page);
@@ -63,13 +71,37 @@ end
 
 if ismember(ext, [".tif", ".tiff"])
     info = imfinfo(imagePath);
-    page = min(max(round(page), 1), numel(info));
+    require_page(page, numel(info));
     raw = imread(imagePath, page);
 else
     raw = imread(imagePath);
+
+    % A picture already in color holds its channels in one page, so it answers
+    % whichever is asked for. A gray one is channel 1 and nothing else.
+    if size(raw, 3) == 1
+        require_page(page, 1);
+    end
 end
 
 imageSize = [size(raw, 1), size(raw, 2)];
+
+end
+
+function require_page(page, nPages)
+%REQUIRE_PAGE Raise an error, in the words a tile shows, for a page past the end.
+
+if page <= nPages
+    return
+end
+
+if nPages == 1
+    held = "1 channel";
+else
+    held = nPages + " channels";
+end
+
+error("HistologyImageBrowser:NoSuchChannel", ...
+    "this file has %s; channel %d was asked for", held, page);
 
 end
 
@@ -84,8 +116,8 @@ ensure_bioformats();
 reader = bfGetReader(char(imagePath));
 closeReader = onCleanup(@() reader.close());
 
-channel = min(max(round(page), 1), reader.getSizeC());
-plane = reader.getIndex(0, channel - 1, 0) + 1;
+require_page(page, double(reader.getSizeC()));
+plane = reader.getIndex(0, page - 1, 0) + 1;
 
 raw = bfGetPlane(reader, plane);
 
@@ -131,9 +163,13 @@ error("HistologyImageBrowser:BioFormatsMissing", ...
 
 end
 
-function img = downsample_for_display(raw, maxEdge)
+function [img, centers] = downsample_for_display(raw, maxEdge)
 %DOWNSAMPLE_FOR_DISPLAY Shrink large images so many tiles stay responsive.
+% A shrunken pixel covers several of the original ones and sits at the middle of
+% them, so the first is not centered on 1 nor the last on the image's width.
 
+fullSize = [size(raw, 1), size(raw, 2)];
+centers = [1 fullSize(2); 1 fullSize(1)];
 scale = maxEdge / max(size(raw, 1), size(raw, 2));
 
 if scale >= 1
@@ -142,13 +178,19 @@ if scale >= 1
 end
 
 if exist("imresize", "file") == 2
-    img = imresize(raw, scale);
+    % Given the size rather than the scale, so each side is shrunk by exactly
+    % the ratio of the two sizes, which is what the centers are worked out from.
+    img = imresize(raw, max(1, ceil(scale * fullSize - 1e-6)));
+
+    step = [fullSize(2) / size(img, 2); fullSize(1) / size(img, 1)];
+    centers = [(step + 1) / 2, [fullSize(2); fullSize(1)] - (step - 1) / 2];
     return
 end
 
 % Without Image Processing Toolbox, fall back to strided subsampling.
 step = max(1, floor(1 / scale));
 img = raw(1:step:end, 1:step:end, :);
+centers = [1, 1 + (size(img, 2) - 1) * step; 1, 1 + (size(img, 1) - 1) * step];
 
 end
 

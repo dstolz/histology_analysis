@@ -22,6 +22,12 @@ if ~obj.isEditingRow(row)
     return
 end
 
+% The tile is in the pixels of some other image than the one the line is
+% measured on, so a handle on it would put the line somewhere else.
+if ~HistologyImageBrowser.tileStamp(ax, "Measured", true)
+    return
+end
+
 if exist("images.roi.Point", "class") ~= 8
     return
 end

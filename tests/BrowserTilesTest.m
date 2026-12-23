@@ -1,0 +1,403 @@
+classdef BrowserTilesTest < BrowserTestCase
+    %BROWSERTILESTEST What the image tiles show, say, and export.
+    %   A tile never shows one channel or rendition under another's name, an ROI
+    %   lies over the pixels it is measured on whatever rendition is on screen,
+    %   the draggable handles stay in the browser, and Export View writes the
+    %   view as it stands.
+    %
+    %   The fixture's images are 128 px wide and 96 px high. One section has a
+    %   mid plane of a single page and a composite beside its two-page projection.
+    %
+    %   See also BROWSERTESTCASE, MAKE_TEST_DATASET.
+
+    methods (Test)
+        function aMissingChannelIsNotShownAsAnother(testCase)
+            app = testCase.openBrowser();
+            [mid, other] = BrowserTilesTest.midAndOther(app);
+            testCase.show(app, [mid, other]);
+            app.chooseFromMenu(app.VariantDropDown, "mid");
+
+            % The tile that has channel 2 is zoomed, to see it stay so.
+            tile = app.tileAxes(other);
+            tile.XLim = [20 60];
+            tile.YLim = [10 40];
+            app.chooseFromMenu(app.ChannelDropDown, 2);
+
+            tile = app.tileAxes(mid);
+            message = findobj(tile, Tag = "tileMessage");
+            testCase.verifyEmpty(findobj(tile, Tag = "tilePicture"), ...
+                "A one-page file still showed a picture for channel 2");
+            testCase.assertNumElements(message, 1, "The blank tile says nothing");
+            testCase.verifySubstring(char(BrowserTilesTest.words(message)), ...
+                'this file has 1 channel; channel 2 was asked for');
+
+            tile = app.tileAxes(other);
+            title = findobj(tile, Tag = "tileTitle");
+            picture = findobj(tile, Tag = "tilePicture");
+            testCase.assertNumElements(picture, 1, "The two-channel section lost its picture");
+            testCase.verifyEqual({tile.XLim, tile.YLim}, {[20 60], [10 40]}, ...
+                "The other tile lost its zoom");
+            testCase.verifySubstring(char(title.UserData), 'projection (no mid plane)', ...
+                "The tile does not say it fell back to the projection");
+            testCase.verifyTrue(endsWith(title.UserData, "Ch 2 (PV)"), ...
+                "The tile does not name its channel");
+
+            % Only one tile has a channel 2, so pooling must change nothing.
+            before = picture.CData;
+            app.setContrast(Scope = "all");
+            testCase.verifyEqual(picture.CData, before, ...
+                "The one-page file was pooled into channel 2's contrast");
+        end
+
+        function aColorPictureAnswersForEveryChannel(testCase)
+            app = testCase.openBrowser();
+            row = app.View(find(app.View.CompositePath ~= "", 1), :);
+
+            testCase.verifyEqual(size(app.loadDisplayImage(row.CompositePath, 2)), [96 128 3], ...
+                "A composite PNG was refused for channel 2");
+
+            gray = string(tempname) + ".png";
+            testCase.addTeardown(@() delete(gray));
+            imwrite(uint8(magic(8)), gray);
+            [img, ~, reason] = app.loadDisplayImage(gray, 2);
+            testCase.verifyEmpty(img, "A gray PNG was shown as channel 2");
+            testCase.verifyEqual(reason, "this file has 1 channel; channel 2 was asked for");
+        end
+
+        function theTitleFollowsTheChannel(testCase)
+            app = testCase.openBrowser();
+            stem = BrowserTilesTest.pairStem(app);
+            testCase.show(app, stem);
+
+            title = findobj(app.tileAxes(stem), Tag = "tileTitle");
+            testCase.verifyTrue(endsWith(title.UserData, " | Ch 1 (WFA)"), title.UserData);
+
+            app.onStepChannel(1);
+            testCase.assertTrue(isvalid(title), "Stepping a channel rebuilt the tile");
+            testCase.verifyTrue(endsWith(title.UserData, " | Ch 2 (PV)"), title.UserData);
+            testCase.verifyEqual(BrowserTilesTest.words(title), title.UserData, ...
+                "The title on screen is not the one recorded");
+        end
+
+        function aHalfSizeCompositeKeepsTheBandInPlace(testCase)
+            app = testCase.openBrowser();
+            row = BrowserTilesTest.compositeRow(app);
+            rgb = imread(row.CompositePath);
+            imwrite(rgb(1:2:end, 1:2:end, :), row.CompositePath);
+
+            testCase.show(app, row.Stem);
+            ax = app.tileAxes(row.Stem);
+            band = BrowserTilesTest.bandOutline(ax);
+            testCase.assertNotEmpty(band, "The projection tile has no band");
+            ax.XLim = [20 60];
+            ax.YLim = [10 40];
+
+            app.chooseFromMenu(app.VariantDropDown, "composite");
+            ax = app.tileAxes(row.Stem);
+            picture = findobj(ax, Tag = "tilePicture");
+
+            testCase.assertSize(picture.CData, [48 64 3], "The half-size composite is not on screen");
+            testCase.verifyEqual(BrowserTilesTest.bandOutline(ax), band, ...
+                "The band moved with the size of the rendition");
+            testCase.verifyEqual({ax.XLim, ax.YLim}, {[20 60], [10 40]}, ...
+                "The zoom did not carry over to the composite");
+            testCase.verifyEqual(ax.UserData.ImageSize, [96 128], ...
+                "The tile is not in the projection's pixels");
+
+            % Each of its pixels covers two of the projection's, 1 and 2 first.
+            testCase.verifyEqual(double(picture.XData([1 end])), [1.5 127.5], "AbsTol", 1e-9);
+            testCase.verifyEqual(double(picture.YData([1 end])), [1.5 95.5], "AbsTol", 1e-9);
+        end
+
+        function anotherShapeHasNoOverlay(testCase)
+            app = testCase.openBrowser();
+            row = BrowserTilesTest.squareComposite(app);
+            testCase.show(app, row.Stem);
+            app.chooseFromMenu(app.VariantDropDown, "composite");
+
+            ax = app.tileAxes(row.Stem);
+            note = findobj(ax, Tag = "tileMismatch");
+            testCase.verifyNotEmpty(findobj(ax, Tag = "tilePicture"), "The picture was withheld");
+            testCase.verifyEmpty(findobj(ax, Tag = "roiOverlay"), ...
+                "An ROI was drawn over an image of another shape");
+            testCase.assertNumElements(note, 1, "The tile does not say why it has no ROI");
+            testCase.verifySubstring(char(BrowserTilesTest.words(note)), '96 x 96 px');
+            testCase.verifySubstring(char(BrowserTilesTest.words(note)), '128 x 96 px');
+
+            % An overlay switch redraws overlays by a path of its own.
+            app.ShowBandCheck.Value = ~app.ShowBandCheck.Value;
+            app.onDisplayOptionChanged();
+            testCase.verifyEmpty(findobj(ax, Tag = "roiOverlay"), ...
+                "Switching the band drew an ROI over an image of another shape");
+        end
+
+        function anotherShapeHasNoHandles(testCase)
+            testCase.requireRoiEditing();
+            app = testCase.openBrowser();
+            row = BrowserTilesTest.squareComposite(app);
+            testCase.show(app, row.Stem);
+            BrowserTilesTest.startEdit(app);
+            testCase.assertTrue(BrowserTilesTest.isLive(app.RoiEditor), "The edit did not open");
+
+            app.chooseFromMenu(app.VariantDropDown, "composite");
+            testCase.verifyFalse(BrowserTilesTest.isLive(app.RoiEditor), ...
+                "The line can be dragged on an image of another shape");
+
+            app.chooseFromMenu(app.VariantDropDown, "proj");
+            testCase.verifyTrue(BrowserTilesTest.isLive(app.RoiEditor), ...
+                "The handles did not come back with the projection");
+        end
+
+        function aShrunkenPictureSitsOverItsPixels(testCase)
+            app = testCase.openBrowser();
+            wide = string(tempname) + ".tif";
+            testCase.addTeardown(@() delete(wide));
+
+            % Twice the display limit, so two columns become one. Columns 9 and
+            % 10 are bright: the fifth shrunken column, centered on 9.5.
+            pixels = zeros(40, 2800, "uint16");
+            pixels(:, 9:10) = 60000;
+            imwrite(pixels, wide);
+
+            [img, imageSize, ~, centers] = app.loadDisplayImage(wide, 1);
+            testCase.assertEqual(imageSize, [40 2800]);
+            testCase.assertSize(img, [20 1400]);
+
+            at = linspace(centers(1, 1), centers(1, 2), size(img, 2));
+            [~, brightest] = max(mean(img, 1));
+            testCase.verifyEqual(at(brightest), 9.5, "AbsTol", 0.5 + 1e-9, ...
+                "The bright columns are drawn away from where they are");
+
+            if exist("imresize", "file") == 2
+                testCase.verifyEqual(centers, [1.5 2799.5; 1.5 39.5], "AbsTol", 1e-9);
+            end
+        end
+
+        function eachChannelIsShadedByItsOwnProfile(testCase)
+            app = testCase.openBrowser();
+            stem = BrowserTilesTest.pairStem(app);
+            testCase.show(app, stem);
+            app.ColorByIntensityCheck.Value = true;
+            app.chooseFromMenu(app.ChannelDropDown, "split");
+
+            tiles = app.sectionTiles(stem);
+            testCase.assertNumElements(tiles, 2);
+            row = app.rowForStem(stem);
+            colors = cell(1, 2);
+            scale = turbo(256);
+
+            for page = 1:2
+                colors{page} = BrowserTilesTest.shading(tiles(page));
+                M = measure_line_profile(app.measureImagePath(row), app.roiForRow(row), page = page);
+                between = (M.intensity(1:end-1) + M.intensity(2:end)) / 2;
+                testCase.assertSize(colors{page}, [numel(between) 3], "The strip has another length");
+
+                [~, low] = min(between);
+                [~, high] = max(between);
+                testCase.verifyEqual(colors{page}(low, :), scale(1, :), "AbsTol", 1e-6, ...
+                    sprintf("Tile %d is not darkest where channel %d is", page, page));
+                testCase.verifyEqual(colors{page}(high, :), scale(end, :), "AbsTol", 1e-6, ...
+                    sprintf("Tile %d is not brightest where channel %d is", page, page));
+            end
+
+            testCase.verifyNotEqual(colors{1}, colors{2}, "Both channels are shaded alike");
+            testCase.verifyNotEqual(app.StatusLevel, "busy", "The status bar was left busy");
+
+            % A merge shows both, so it says whose profile the shading is.
+            app.chooseFromMenu(app.ChannelDropDown, "merge");
+            captions = findobj(app.tileAxes(stem), Type = "text", Tag = "roiOverlay");
+            captions = arrayfun(@(h) BrowserTilesTest.words(h), captions);
+            testCase.verifyTrue(any(captions == "ROI shaded by Ch 1 (WFA)"), ...
+                "The merge does not say its shading is channel 1");
+        end
+
+        function openInFigureLeavesTheHandles(testCase)
+            testCase.requireRoiEditing();
+            app = testCase.openBrowser();
+            testCase.show(app, BrowserTilesTest.pairStem(app));
+            BrowserTilesTest.startEdit(app);
+            editor = app.RoiEditor;
+            testCase.assertTrue(BrowserTilesTest.isLive(editor), "The edit did not open");
+
+            fig = app.onOpenInFigure();
+            testCase.addTeardown(@() delete(fig));
+
+            testCase.verifyTrue(BrowserTilesTest.isLive(editor) && isequal(app.RoiEditor, editor), ...
+                "Open in Figure replaced the browser's handles");
+            testCase.verifyTrue(isequal(ancestor(app.RoiEditor, "figure"), app.Fig), ...
+                "The handles are in the other figure");
+            testCase.verifyEmpty(findall(fig, Tag = "roiEditor"), "The figure has handles");
+
+            G = app.RoiEditGeom;
+            lines = findobj(fig, Type = "line", Tag = "roiOverlay");
+            drawn = arrayfun(@(h) isequal(h.XData, [G.x1 G.x2]) && isequal(h.YData, [G.y1 G.y2]), lines);
+            testCase.verifyTrue(any(drawn), "The figure does not show the line being edited");
+        end
+
+        function aRedrawKeepsTheSurfaceHandle(testCase)
+            testCase.requireRoiEditing();
+            app = testCase.openBrowser();
+
+            % A second section, whose tile is drawn after the edited one.
+            stems = app.View.Stem(app.View.NProfiles > 0);
+            testCase.show(app, stems(1:2));
+            BrowserTilesTest.startEdit(app);
+
+            app.RoiEditGeom.surface = 10;
+            app.RoiEditGeom.surfaceSource = "manual";
+            app.refreshRoiEdit();
+            testCase.assertTrue(BrowserTilesTest.isLive(app.SurfaceEditor), "The mark has no handle");
+            before = app.SurfaceEditor;
+
+            maps = string(app.ColormapDropDown.Items);
+            app.ColormapDropDown.Value = maps(find(maps ~= string(app.ColormapDropDown.Value), 1));
+            app.onColormapChanged();
+
+            testCase.assertFalse(isvalid(before), "The colormap did not redraw the tiles");
+            testCase.verifyTrue(BrowserTilesTest.isLive(app.RoiEditor), "The line lost its handles");
+            testCase.assertTrue(BrowserTilesTest.isLive(app.SurfaceEditor), "The mark lost its handle");
+
+            G = app.RoiEditGeom;
+            along = hypot(app.SurfaceEditor.Position(1) - G.x1, app.SurfaceEditor.Position(2) - G.y1);
+            testCase.verifyEqual(along, 10, "AbsTol", 1e-6, "The mark came back somewhere else");
+        end
+
+        function exportViewWritesTheTilesAndThePlot(testCase)
+            app = testCase.openBrowser();
+            stem = BrowserTilesTest.pairStem(app);
+            app.Fig.Position(3:4) = [1500 880];
+            app.ProfileLayoutDropDown.Value = "bottom";
+            app.onLayoutOptionChanged();
+            testCase.show(app, stem);
+            drawnow
+
+            folder = string(tempname);
+            mkdir(folder);
+            testCase.addTeardown(@() BrowserTestCase.dropFolder(folder));
+            alone = fullfile(folder, "alone.png");
+            both = fullfile(folder, "both.png");
+            zoomed = fullfile(folder, "zoomed.png");
+
+            exportgraphics(app.ImageLayout, alone, Resolution = 300);
+            app.onExportView(both);
+            testCase.assertTrue(isfile(both), "Export View wrote nothing: " + app.StatusLabel.Text);
+            testCase.verifyEqual(app.StatusLevel, "success");
+            testCase.verifyGreaterThan(imfinfo(both).Height, imfinfo(alone).Height, ...
+                "The export is no taller than the tiles without the plot");
+
+            ax = app.tileAxes(stem);
+            ax.XLim = [40 70];
+            ax.YLim = [30 52];
+            app.onExportView(zoomed);
+            testCase.assertTrue(isfile(zoomed), "Export View wrote nothing: " + app.StatusLabel.Text);
+            testCase.verifyFalse(isequal(imread(zoomed), imread(both)), ...
+                "The export ignored the zoom on screen");
+
+            testCase.verifyEmpty(findall(groot, Type = "figure", Name = "Histology View"), ...
+                "Export View left its figure behind");
+        end
+
+        function theExportIsNamedForWhatItShows(testCase)
+            app = testCase.openBrowser();
+            stems = app.View.Stem(app.View.Stain == "WFA-PV" & app.View.NProfiles > 0);
+
+            testCase.show(app, stems(1));
+            testCase.verifyEqual(app.exportFileName(), stems(1) + "_ch1.png");
+            app.chooseFromMenu(app.ChannelDropDown, "merge");
+            testCase.verifyEqual(app.exportFileName(), stems(1) + "_merge.png");
+
+            app.chooseFromMenu(app.ChannelDropDown, 2);
+            testCase.show(app, stems(1:2));
+            testCase.verifyEqual(app.exportFileName(), "2_sections_ch2.png");
+        end
+
+        function aChannelWithoutAFixedRangeIsNamed(testCase)
+            app = testCase.openBrowser();
+            testCase.show(app, BrowserTilesTest.pairStem(app));
+            app.setContrast(Mode = "fixed", Range = [100 2000], Channel = "ch1");
+            testCase.verifyEqual(app.describeContrast(), "fixed range 100 to 2000");
+
+            app.chooseFromMenu(app.ChannelDropDown, 2);
+            expected = 'channel 2 has no fixed range and is auto-stretched';
+            testCase.verifySubstring(char(app.describeContrast()), expected);
+            testCase.verifySubstring(char(app.describeContrast()), 'channel 1 100 to 2000');
+            testCase.verifySubstring(char(string(app.ContrastButton.Tooltip)), expected);
+            testCase.verifyTrue(startsWith(app.contrastStainNote(), "Channel 2 has no fixed range"), ...
+                "The Adjust Contrast window does not say so");
+            testCase.verifyFalse(isfield(app.ContrastRanges, "ch2"), "A range was invented");
+        end
+    end
+
+    methods (Access = private)
+        function show(testCase, app, stems)
+            % Select these sections, each with a tile.
+            app.MaxTilesField.Value = 4;
+            [found, index] = ismember(string(stems), string(app.View.Stem));
+            testCase.assertTrue(all(found), "A section is not in the view");
+            app.CatalogTable.Selection = sort(index(:))';
+            app.onSelectionChanged();
+        end
+    end
+
+    methods (Static, Access = private)
+        function [mid, other] = midAndOther(app)
+            % A section with a one-page mid plane, and one with two-page
+            % projection alone.
+            V = app.View;
+            pair = V.Stain == "WFA-PV" & V.NProfiles > 0;
+            mid = V.Stem(find(pair & V.MidPath ~= "", 1));
+            other = V.Stem(find(pair & V.MidPath == "", 1));
+        end
+
+        function stem = pairStem(app)
+            % A measured section of two channels, WFA and PV.
+            V = app.View;
+            stem = V.Stem(find(V.Stain == "WFA-PV" & V.NProfiles > 0, 1));
+        end
+
+        function row = compositeRow(app)
+            % A measured section with a composite.
+            row = app.View(find(app.View.CompositePath ~= "" & app.View.NProfiles > 0, 1), :);
+        end
+
+        function row = squareComposite(app)
+            % The same, its composite cut to a square before anything reads it.
+            row = BrowserTilesTest.compositeRow(app);
+            rgb = imread(row.CompositePath);
+            imwrite(rgb(:, 1:96, :), row.CompositePath);
+        end
+
+        function startEdit(app)
+            app.EditRoiButton.Value = true;
+            app.onToggleEditRoi();
+        end
+
+        function tf = isLive(handle)
+            tf = ~isempty(handle) && isvalid(handle);
+        end
+
+        function text = words(handle)
+            % A text object's lines as one string.
+            text = join(reshape(string(handle.String), 1, []), " ");
+        end
+
+        function outline = bandOutline(ax)
+            % Corners of the sampling band, the one closed five-point line.
+            outline = [];
+            lines = findobj(ax, Type = "line", Tag = "roiOverlay");
+
+            for iLine = 1:numel(lines)
+                if numel(lines(iLine).XData) == 5
+                    outline = [lines(iLine).XData; lines(iLine).YData];
+                end
+            end
+        end
+
+        function colors = shading(ax)
+            % Face colors of the intensity strip along the band.
+            strip = findobj(ax, Type = "patch", Tag = "roiOverlay", FaceColor = "flat");
+            assert(isscalar(strip), "The tile has %d intensity strips", numel(strip));
+            colors = double(strip.FaceVertexCData);
+        end
+    end
+end

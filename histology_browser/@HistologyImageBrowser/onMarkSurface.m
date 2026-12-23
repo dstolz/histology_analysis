@@ -39,6 +39,14 @@ if isempty(ax)
     return
 end
 
+% A click is only a place on the line where the tile is in the pixels of the
+% image the line is measured on.
+if ~HistologyImageBrowser.tileStamp(ax, "Measured", true)
+    obj.setWarning("The image on screen is not the shape of the one %s is measured on. " + ...
+        "Set Image to Projection to mark its brain surface.", obj.RoiEditStem);
+    return
+end
+
 geometry = obj.RoiEditGeom;
 
 if hypot(geometry.x2 - geometry.x1, geometry.y2 - geometry.y1) < 1

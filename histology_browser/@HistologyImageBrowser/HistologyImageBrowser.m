@@ -741,9 +741,11 @@ classdef HistologyImageBrowser < handle
 
         layout = tileLayout(obj, parent, rows)  % Make the grid the tiles go in.
 
-        drawTiles(obj, layout, rows, activeStem)  % Draw every tile into that grid.
+        drawTiles(obj, layout, rows, activeStem, options)  % Draw every tile into that grid.
 
         drawImageTile(obj, ax, row, tileColor, isActive, options)  % Draw one image with its overlay.
+
+        [title, label] = tileHeading(obj, row, imagePath, page, channelName)  % What a tile's title says.
 
         drawRoiOverlay(obj, ax, row, tileColor) % Draw every line ROI and sampling band.
 
@@ -759,9 +761,9 @@ classdef HistologyImageBrowser < handle
 
         updateProfileControls(obj)      % Enable the profile options that apply now.
 
-        [img, imageSize, reason] = loadDisplayImage(obj, imagePath, page)  % Load and cache one image.
+        [img, imageSize, reason, centers] = loadDisplayImage(obj, imagePath, page)  % Load and cache one image.
 
-        [img, imageSize, reason] = tilePixels(obj, imagePath, channel)  % One tile's pixels, stretched.
+        [img, imageSize, reason, centers] = tilePixels(obj, imagePath, channel)  % One tile's pixels, stretched.
 
         limits = pageContrastLimits(obj, page, raw, settings)  % Black and white for one page.
 
@@ -839,11 +841,15 @@ classdef HistologyImageBrowser < handle
 
         rows = selectedRows(obj)        % Return the catalog rows currently selected.
 
-        onExportView(obj)               % Export the current view to an image file.
+        onExportView(obj, target)       % Export the current view to an image file.
+
+        name = exportFileName(obj)      % Name Export View offers for that file.
 
         onExportWorkspace(obj, variableName, scope)  % Export the selection, or every section, to a base workspace table.
 
         fig = onOpenInFigure(obj)       % Redraw the current view in a normal figure.
+
+        fig = buildViewFigure(obj, rows, options)  % Compose the tiles and the plot in one figure.
 
         onOpenInFiji(obj)               % Open the marked section's image and ROIs in Fiji.
 
@@ -1722,12 +1728,15 @@ classdef HistologyImageBrowser < handle
 
         function text = describeContrast(obj)
             % Say in a few words how the tiles are stretched, for the status
-            % bar and for the tooltip of the Contrast button.
+            % bar and for the tooltip of the Contrast button. A channel on
+            % screen with no fixed range of its own is named, because each
+            % tile stretches it by the percentiles while the others hold still.
 
             S = obj.contrastSettings();
             keys = string(fieldnames(S.Ranges))';
+            note = obj.autoStretchNote(S);
 
-            if S.Mode == "fixed" && isscalar(keys)
+            if S.Mode == "fixed" && isscalar(keys) && note == ""
                 text = sprintf("fixed range %g to %g", S.Ranges.(keys));
             elseif S.Mode == "fixed" && ~isempty(keys)
                 ranges = strings(1, numel(keys));
@@ -1738,14 +1747,12 @@ classdef HistologyImageBrowser < handle
                 end
 
                 text = "fixed ranges, " + join(ranges, ", ");
-            else
-                text = sprintf("auto, %g to %g percentile", S.Percentiles);
 
-                if S.Scope == "all"
-                    text = text + " over all tiles together";
-                else
-                    text = text + " of each tile";
+                if note ~= ""
+                    text = text + "; " + note;
                 end
+            else
+                text = "auto, " + HistologyImageBrowser.percentileText(S);
 
                 if S.Rgb == "separate"
                     text = text + ", RGB colors stretched separately";
@@ -1755,6 +1762,60 @@ classdef HistologyImageBrowser < handle
             if S.Gamma ~= 1
                 text = text + sprintf(", gamma %.2f", S.Gamma);
             end
+        end
+
+        function note = autoStretchNote(obj, S)
+            % Which channels on screen have no fixed range while one is in
+            % force, and what they are stretched by instead; "" when there are
+            % none. PAGECONTRASTLIMITS stretches exactly these by the
+            % percentiles, so they do not share a scale the way the rest do.
+
+            note = "";
+
+            if S.Mode ~= "fixed"
+                return
+            end
+
+            stems = obj.drawnStems();
+
+            if isempty(stems) || ~obj.showImages()
+                return
+            end
+
+            keys = strings(1, 0);
+
+            for iStem = 1:numel(stems)
+                row = obj.rowForStem(stems(iStem));
+
+                if height(row) ~= 1
+                    continue
+                end
+
+                channels = obj.tileChannels(obj.resolveImagePath(row), S);
+
+                for iChannel = 1:numel(channels)
+                    keys(end + 1) = channels(iChannel).Key; %#ok<AGROW>
+                end
+            end
+
+            keys = unique(keys, "stable");
+            hasRange = arrayfun(@(key) isfield(S.Ranges, key) ...
+                && HistologyImageBrowser.isContrastRange(S.Ranges.(key)), keys);
+            keys = keys(~hasRange);
+
+            if isempty(keys)
+                return
+            end
+
+            names = arrayfun(@(key) HistologyImageBrowser.channelKeyName(key), keys);
+
+            if isscalar(names)
+                note = names + " has no fixed range and is auto-stretched, ";
+            else
+                note = join(names, " and ") + " have no fixed range and are auto-stretched, ";
+            end
+
+            note = note + HistologyImageBrowser.percentileText(S);
         end
 
         function updateContrastControls(obj)
@@ -2446,6 +2507,14 @@ classdef HistologyImageBrowser < handle
             else
                 text = sprintf("Not remembered for a stain: these sections are of %d stains.", ...
                     numel(stains));
+            end
+
+            % The window's Method says Fixed range for every channel, so one
+            % that has none is named here.
+            note = obj.autoStretchNote(obj.contrastSettings());
+
+            if note ~= ""
+                text = upper(extractBefore(note, 2)) + extractAfter(note, 1) + ". " + text;
             end
         end
 
@@ -3415,6 +3484,17 @@ classdef HistologyImageBrowser < handle
             % saved range may be kept under.
             tf = (isstring(key) || ischar(key)) && isscalar(string(key)) ...
                 && ~isempty(regexp(string(key), "^(ch[1-9]\d*|rgb|red|green|blue)$", "once"));
+        end
+
+        function text = percentileText(S)
+            % The percentiles in words, with what they are measured over.
+            text = sprintf("%g to %g percentile", S.Percentiles);
+
+            if S.Scope == "all"
+                text = text + " over all tiles together";
+            else
+                text = text + " of each tile";
+            end
         end
 
         function name = channelKeyName(key)
