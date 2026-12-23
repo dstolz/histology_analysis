@@ -12,10 +12,13 @@ The browser joins it onto the catalog by file name.
 | **Published Google Sheet** | One click in Sheets | Yes (Google caches for a few minutes) | No | `publishedUrl = "https://docs.google.com/.../pub?gid=...&single=true&output=csv"` |
 | **Google Sheets API** | Service account key | Yes | **Yes**: Measured | `sheetUrl = "...", sheetCredentials = "key.json"` |
 
-When several are set, the browser uses the Sheets API first, then the published sheet, then the
-CSV. The others stay configured as fallbacks. The status bar tells you which one a load used.
+When several are set, the browser tries the Sheets API first, then the published sheet, then the
+CSV, and uses the first it can read. If a source cannot be read, the load goes on with the next one
+and says so; the others stay configured as fallbacks. The status bar tells you which one a load
+used. Without the Google Sheet, reviews cannot be written.
 
-You can also set each source from the **Dataset** menu instead of the launch call.
+You can also set each source from the **Dataset** menu instead of the launch call. A source named
+in the launch call is used for that session and not saved; choose it under **Dataset** to keep it.
 
 ## Columns the browser uses
 
@@ -26,6 +29,7 @@ The header row is **searched for**, so title or blank rows above it are fine.
 | `Image Filename` | the join key; see below |
 | `Atlas Plate #` | `AtlasPlate` (numeric) |
 | `Content` | `Content` |
+| `Hemisphere` | `Hemisphere`, only when the file name does not give one |
 | `Slide #` | `Slide` |
 | `Slice ID` | `SliceID` |
 | `Image Date` | `ImageDate` |
@@ -36,8 +40,10 @@ The header row is **searched for**, so title or blank rows above it are fine.
 
 **How rows are matched.** The value in `Image Filename`, for example
 `SUBJ-ID-1174IHC_ECM26A260608S1_1A_L_WFA-PV_Z3_260616_1_proj.tif`, is matched to the catalog by
-filename stem. That is loose enough for reading, since a tracker entry may be a prefix of the
-image name. Writing uses the stricter `Row UID`.
+filename stem. An exact match wins. Without one, a tracker entry that is the start of the image's
+name, up to a `_`, matches. If two rows match an image, neither is used: its tracker columns stay
+blank and the load says so. Several images can share one row. Add the **TrackerRow** column to see
+how each section matched. Writing uses the stricter `Row UID`.
 
 ## Option A: CSV export
 
@@ -86,13 +92,15 @@ Only this route lets the browser write the Measured flag back.
    to write.
 5. In the browser, open **Dataset > Google Sheet Tracker > Configure...** and enter the
    spreadsheet URL, the tab name (default `Sections`), and the key file. **Test Connection**
-   confirms it works.
+   checks that the tab can be read. It does not check write access.
 
 ### Enabling write-back
 
 Choose **Dataset > Google Sheet Tracker > Prepare Sheet for Writing...**. It tells you what it
 will add and waits for your confirmation. It only **adds** columns and never changes existing
-cells. You can undo it from the sheet's version history.
+cells. You can undo it from the sheet's version history. Load the dataset again (**Ctrl+L**)
+afterwards. Rows with no `Image Filename` get no identifier. Rows that share one, usually because a
+row was copied, are listed: clear the copy's `Row UID` and prepare again.
 
 | Column | Purpose |
 |---|---|
@@ -104,15 +112,20 @@ cells. You can undo it from the sheet's version history.
 
 - **Rows are found by `Row UID`, never by row number.** Row numbers change when someone sorts or
   inserts rows.
-- **Every write re-reads the tab first**, then writes, then reads back to confirm the values
-  landed in the intended rows. If a row moved in between, you get
-  `SectionTracker:RowMovedDuringWrite` instead of a silent mis-write.
+- **Every write reads the tab first**, then writes, then reads it back and checks what each row
+  holds. If the tab was sorted or changed in between, you get `SectionTracker:WriteMisplaced`:
+  cells written over are put back where that can be done safely, and the rest are named.
+  `SectionTracker:WriteUnconfirmed` means the write was sent but could not be confirmed: load
+  again.
+- **The browser asks before overwriting** a review that was changed in the sheet since you loaded.
 - **Writes stop, rather than guess,** when:
-  - criteria match nothing, or the wrong number of rows;
+  - criteria match nothing, or not the number of rows you said with `expected`;
   - a UID is missing or duplicated;
-  - you try to write to `Row UID`, `Last Updated`, or a column that doesn't exist.
-- **Sections the tracker has no row for are skipped.** The status bar tells you when that
-  leaves nothing to write.
+  - the row now belongs to another `Image Filename`;
+  - you try to write to `Row UID`, `Last Updated`, or a column that doesn't exist;
+  - the value is a number. Pass text.
+- **Sections that cannot be written to are skipped:** those the tracker has no row for, and those
+  several rows match. The status bar says how many were skipped and why.
 
 ### From the command line
 
@@ -136,4 +149,5 @@ tracker.updateRows( ...
 - **Tokens.** Access tokens last an hour and are cached in memory.
 - **JVM.** Signing uses Java (`java.security`), so MATLAB must not be started with `-nojvm`. The
   GUI needs the JVM anyway.
-- **Everything arrives as text.** Numeric columns are converted where they're used.
+- **Everything arrives as text**, from the CSV too. An atlas plate that is not a plain number is
+  kept as text and not used as a plate.

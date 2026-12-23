@@ -16,7 +16,8 @@ This folder is part of [`histology_analysis`](../README.md). It was a standalone
 ## Quick start
 
 ```matlab
-addpath_nogit('c:\src\histology_analysis')   % this folder and the rest of histology_analysis
+cd('c:\src\histology_analysis')
+addpath_nogit(pwd)                           % this folder and the rest of histology_analysis
 
 % Open on the last folder used, then use Dataset > Load Dataset:
 launch_histology_browser()
@@ -35,8 +36,13 @@ launch_histology_browser("D:/GM6001_HISTOLOGY/", ...
     sheetCredentials = "C:/keys/histology-sheets.json")
 ```
 
-Every `.m` file lives at the top of this folder, so a plain
-`addpath('c:\src\histology_analysis\histology_browser')` also works when only the browser is wanted.
+When only the browser is wanted, two folders are needed: this one, and the repository folder,
+which holds the `+histdb` package the browser calls:
+
+```matlab
+addpath('c:\src\histology_analysis', 'c:\src\histology_analysis\histology_browser')
+```
+
 The `@HistologyImageBrowser` class folder is resolved by its parent directory, which must be
 the folder added to the path — not the class folder itself.
 
@@ -80,13 +86,14 @@ writes the first line's sidecars without a label at all, so an unlabelled pair i
 and a dataset measured before any of this existed reads back unchanged, as sections with one
 ROI each.
 
-The macro also names its values file after the region it was run for while always writing
-the ROI as `<base>_roi.roi`, which leaves the two halves of one line disagreeing —
-`_proj_roi.roi` beside `_proj_ACxvalues.csv`. They are paired anyway: an unlabelled `.roi`
-with no profile of its own is given to a profile that has no `.roi` of its own, since only
-one line could have produced both. That section reads as one ROI keyed `ACx`, not as two
-half-empty ones. Its line still lives in the file key `A` would use, so **Add ROI** passes over
-`A` there and starts at `B`.
+The macro names both files after the region it was run for: the suffix `_ACx_values` gives
+`_proj_ACx_values.csv` and `_proj_ACx_roi.roi`. Earlier versions always wrote the ROI as
+`<base>_roi.roi`, which left the two halves of one line disagreeing — `_proj_roi.roi` beside
+`_proj_ACxvalues.csv`. Such an unlabelled `.roi` is given to the one profile that has no `.roi`
+of its own; when several have none it is left unpaired. That section reads as one ROI keyed
+`ACx`, and because its line lives in the file key `A` would use, **Add ROI** passes over `A`
+there and starts at `B`. Files left out or not paired are named in the catalog's `PairingNote`
+column. A `_mid` sidecar never takes the place of the projection's.
 
 Keys are only ever letters, so `Name ROIs…` in the display panel says what they measure —
 `A` is `ACx`, `B` is `S1`. Those names are what the overlay caption, the profile legend, the
@@ -100,8 +107,10 @@ from the published copy of the Google Sheet it is maintained in (`publishedUrl`)
 Sheets API from the sheet itself (`sheetUrl`) — see below.
 
 The three are read in that reverse order of preference: `sheetUrl` first, then
-`publishedUrl`, then `metadataCSV`, and only the first one set is used. Setting a better
-source therefore does not mean clearing the others, which stay configured as fallbacks.
+`publishedUrl`, then `metadataCSV`, and the first one that can be read is used: a source that
+fails is named on the status bar and the next one set is tried. Setting a better source
+therefore does not mean clearing the others, which stay configured as fallbacks. A source named
+on the launch call is used for that session, ahead of a saved one, and is not saved.
 Which one a load actually used is named on the status bar, and the tracker link above the
 search field opens it.
 
@@ -185,14 +194,15 @@ Nothing about the spreadsheet's sharing changes except that one more address can
    **Viewer** to read, **Editor** to write back.
 5. In the browser, **Dataset → Google Sheet Tracker → Configure**, and give it the
    spreadsheet URL, the tab name, and the key file. **Test Connection** reads the tab and
-   reports what it found.
+   reports what it found. It does not check write access.
 
 ### Writing back
 
-Writing needs two columns the browser maintains, added by **Dataset → Google Sheet Tracker →
+Writing needs three columns the browser maintains, added by **Dataset → Google Sheet Tracker →
 Prepare Sheet for Writing**. It says what it will change and waits to be told to go ahead.
-Both are additive; no existing cell is touched, and Google Sheets version history can undo
-it.
+All are additive; no existing cell is touched, and Google Sheets version history can undo
+it. Load again afterwards. Rows with no `Image Filename` get no identifier, and rows that share
+one are listed.
 
 | Column | Why it exists |
 |---|---|
@@ -209,11 +219,13 @@ the whole selection, so a stack of sections from one slide can be marked in one 
 it toggles: it marks until everything selected is marked, and only then starts clearing,
 so it is safe to press repeatedly down a stack.
 
-The `Meas` column in the catalog table shows a tick for measured sections, so what is
-still outstanding is visible while working. A successful write updates the table in
+The `Meas` column, added to the catalog table with **Columns...**, shows a tick for measured
+sections, so what is still outstanding is visible while working. A successful write updates the table in
 place without moving the selection.
 
-Sections the tracker has no row for are skipped rather than refusing the whole write.
+Sections the tracker has no row for, or that several rows match, are skipped rather than
+refusing the whole write. A review changed in the sheet since the load is asked about before it
+is overwritten.
 When nothing selected can be written to, the status bar names the reason instead: no
 sheet, no key file, no selection, or rows with no `Row UID` yet.
 
@@ -238,14 +250,15 @@ tracker.updateRows( ...
 **Rows are addressed by what is in them, never by where they are.** A sheet row number is
 true only until somebody sorts the tab, deletes a filtered row, or inserts above it, and
 none of those leave a trace this code could notice. So `updateRows` re-reads the tab,
-resolves the criteria against what is there now, writes, and then reads back to confirm the
-values landed in the rows they were aimed at.
+resolves the criteria against what is there now, writes, and then reads back and checks what
+each row holds.
 
 That last step is there because the Sheets API has no conditional write: between resolving a
 row and writing to it there is a window nothing can close. It cannot be prevented, but it can
 be *noticed*, which is the difference between a problem someone can go and fix and one nobody
-knows about. A row that moves inside that window raises
-`SectionTracker:RowMovedDuringWrite`.
+knows about. A row that moves inside that window raises `SectionTracker:WriteMisplaced`: the
+cells written over are put back where that can be done safely, and the rest are named.
+`SectionTracker:WriteUnconfirmed` means the write was sent but could not be checked.
 
 Several other things stop a write rather than guessing:
 
@@ -253,6 +266,8 @@ Several other things stop a write rather than guessing:
 - a `Row UID` whose row has since been deleted, or that two rows now share (which is what
   copying a row does);
 - a matched row that has no `Row UID` yet;
+- a row that now belongs to another `Image Filename`;
+- a value that is a number (pass text);
 - writing to `Row UID` or `Last Updated` by hand, or to a column the tab does not have.
 
 ### Notes
@@ -277,9 +292,10 @@ Several other things stop a write rather than guessing:
 | `fetch_published_tracker.m` | Download the section tracker from a published Google Sheet as a CSV. |
 | `@SectionTracker/` | The section tracker as held in a Google Sheet: read it, address rows by content, write back. |
 | `+gsheet/` | Sheets API v4 transport — service account auth, values read/write, A1 notation. |
-| `combine_values_csv.m` | Ingests every `*values.csv` under a root into one structured dataset, with per-file diagnostics. |
+| `combine_values_csv.m` | Ingests every `*values.csv` under a root into one structured dataset, with per-file diagnostics. A profile with no tracker row is kept with blank tracker columns; a second copy of a profile is combined once. |
 | `build_histology_image_catalog.m` | One row per section: all renditions, every ROI paired with its profile, and joined tracker metadata. |
-| `parse_histology_filename.m` | Non-raising filename parser used by the catalog. |
+| `parse_histology_filename.m` | Non-raising filename parser, used by the catalog and by `combine_values_csv`. |
+| `match_tracker_row.m` | Finds the tracker row for an image: exact, prefix, ambiguous or none. |
 | `histology_roi_key.m` | Reduce a sidecar's filename label to the ROI key its section files it under. |
 | `read_imagej_roi.m` / `write_imagej_roi.m` | Decode and encode ImageJ's binary `.roi` format. |
 | `detect_brain_surface.m` | Find where a line profile steps out of background into tissue. |
@@ -289,12 +305,17 @@ Several other things stop a write rather than guessing:
 | `measure_line_profile.m` | Measure a banded line profile from an image, matching the Fiji macro. |
 | `crop_roi_image.m` | Crop an image to a line ROI's band and save it as `<name>_roiCropped`, optionally turned so the surface is at the top. |
 | `write_values_csv.m` | Write a measured profile back out in the macro's `*values.csv` format. |
-| `imagej_pixel_size.m` | Recover spatial calibration from a TIFF's ImageJ header. |
+| `write_roi_set.m` | Write one ROI's `.roi`, values and surface files as a unit, with backups. |
+| `replace_roi_files.m` | Replace or remove an ROI's files as a unit, with backups. |
+| `read_file_bytes.m` | Read a file's exact bytes. |
+| `profiles_long_table.m` | Take the exported table apart into the flat tables of the CSV export. |
+| `histology_code_version.m` | The version of the code, for provenance records. |
+| `imagej_pixel_size.m` | Recover spatial calibration from a TIFF's ImageJ header. Metric units become µm; a bare 72, 96, 150 or 300 dpi tag counts as uncalibrated. |
 | `addpath_nogit.m` | Add a folder tree to the MATLAB path, skipping `.git`. |
 | `tests/test_histology_browser.m` | Smoke test; see below. |
 | `tests/make_test_dataset.m` | Writes the synthetic dataset the smoke test runs against. |
 | `tests/test_section_tracker.m` | Checks for the sheet tracker, against an in-memory sheet. |
-| `tests/fake_section_tracker.m` | The in-memory sheet both test files drive the tracker against. |
+| `tests/fake_section_tracker.m` | The in-memory sheet the tracker tests drive the tracker against. |
 
 ## Requirements
 
@@ -331,7 +352,13 @@ and pull the single requested channel rather than the whole file.
 test_histology_browser()                       % generates a dataset and checks everything
 test_histology_browser("D:/GM6001_HISTOLOGY/") % checks the same things against real data
 test_section_tracker()                         % the Google Sheets tracker
+run_histology_tests()                          % every suite in the repository (tools/)
 ```
+
+The repository's own `tests/` folder holds the `matlab.unittest` classes, among them
+`SectionTrackerTest.m` and the browser's `Browser*Test.m`. GitHub runs all the suites on Windows
+and Linux for every pull request and push to `main`; on Windows, `tools\Run-Tests.ps1` runs them
+locally on a hidden desktop.
 
 `test_histology_browser` checks the filename parser, ROI keying, how a section's ROI sidecars
 are paired into ROIs, the ROI encode/decode round trip, profile measurement, the values-CSV
@@ -345,8 +372,9 @@ and a flat one.
 With no argument the catalog and GUI checks run against a dataset `make_test_dataset` writes
 to a temp folder and the test deletes afterwards, so the whole suite runs on a machine that
 has no histology data on it. Given a real root folder it runs those same checks against that
-instead of generating anything. Either way the browser's saved preferences are snapshotted
-and put back, because driving the GUI writes them.
+instead of generating anything. Either way the browser's saved preferences are snapshotted,
+emptied for the run and put back, because driving the GUI writes them; a filename pattern you
+have saved is not in force during the run.
 
 The generated dataset is a miniature of what the Fiji workflow leaves on disk — two subjects,
 both hemispheres, two stains over a range of atlas plates, multi-page calibrated projections
@@ -362,9 +390,11 @@ throwaway key generated for the purpose and against real `jsondecode` output.
 
 ## Menus
 
-`Dataset` picks the root folder and the tracker — a CSV export, the published Google Sheet,
-or the sheet itself under **Google Sheet Tracker** — and loads them. When more than one is
-set, the sheet is preferred over the published copy, and the published copy over the CSV.
+`Dataset` picks the root folder, the filename pattern and the tracker — a CSV export, the
+published Google Sheet, or the sheet itself under **Google Sheet Tracker** — loads them, marks the
+selection measured, and exports the selection or every section to the workspace or to CSV files.
+When more than one tracker is set, the sheet is preferred over the published copy, and the
+published copy over the CSV.
 `View` collapses the data column and the display row, separately or together, to give the
 image tiles the window.
 
@@ -379,11 +409,12 @@ the same path, and `syncDisplayMenu` pushes the panel's state back the other way
 become checked submenus, checkboxes become checked items, and the numeric settings (contrast
 percentiles, max tiles, profile size, ROI band width) become items that prompt for a value
 and show it in their own label. **Adjust Contrast...** opens the window described under
-[Adjusting the contrast](#adjusting-the-contrast). Anything that already has a keyboard
+[Adjusting the contrast](#adjusting-the-contrast). **ROI Editing** also holds **Save and Next**,
+**Undo Last Save** and **Remove ROI...**. Anything that already has a keyboard
 shortcut routes through `runShortcut`, so menu, key, and button converge on one
 implementation.
 
-`Help` holds the keyboard shortcut list, a link that opens the
+`Help` holds the keyboard shortcut list, the Lab Database window, a link that opens the
 [Gerbil Atlas Explorer](https://dstolz.github.io/GerbilAtlasExplorer/gerbil_atlas_explorer.html)
 in the default browser, and the two issue items. **Report a Bug** and **Request a Feature**
 open a prefilled issue on the `histology_analysis` tracker; nothing is submitted from MATLAB, the
@@ -395,7 +426,8 @@ when the working tree has uncommitted changes), the MATLAB release, whether the 
 Processing Toolbox is installed, the monitor layout and window size, what is loaded, the
 saved preferences, and the recent status bar messages. Because that describes the machine
 and the folders being worked in, and the tracker is public, the body is shown for review and
-left editable before the browser opens, preferences whose names read as secrets are withheld,
+left editable before the browser opens, preferences whose names read as secrets, and every link
+to the section tracker, are withheld,
 and a copy goes on the clipboard for the cases where the report is too long to travel in a
 URL.
 
@@ -410,10 +442,23 @@ A **new** line is saved as soon as it is placed: **Add ROI**, **Edit ROI** on a 
 no ROI yet, and **Draw Line** on an ROI still being added all create its `.roi`,
 `*values.csv` and surface mark on the spot, without a prompt. Dragging it afterwards is an
 ordinary unsaved edit.
+
+**Save ROI** changes the `.roi`, the values file and the surface mark together or not at all, and
+copies the versions it replaces to `.roi_backup` beside them. With nothing changed it writes
+nothing, and when only the surface mark changed it writes only the mark. It asks first when the
+files changed on disk since the edit opened, when the ROI's own line could not be read, when the
+section has no projection, or when the ROI's files are of another rendition. **Save and Next**
+(`Ctrl+Shift+S`) saves and opens the same ROI on the next row, without ever making a new line.
+**Undo Last Save** puts back the files as they were before the last save since the data was loaded,
+and refuses if they have changed since. **Remove ROI...** moves an ROI's files to `.roi_backup`;
+nothing is deleted. The Width field shows the ROI being edited; with no edit open it is the width
+for new lines, which is the only one remembered.
+
 **Revert** goes back to the file. The stroke and the badge on the tile say where the line
 stands against its file — read from disk, edited but unsaved, or just written — so an unsaved
-edit is visible without the control panel in view, and leaving a section with unsaved changes
-prompts rather than discarding them.
+edit is visible without the control panel in view. Leaving a section with unsaved changes,
+filtering it out, loading again or closing the window asks first: Save, Discard, or Cancel to go
+on editing. The window title starts with `*` meanwhile.
 
 An edit belongs to one section, because a drag happens on one tile, but it does not require
 that only one section be *selected*. With several on screen, **click the tile you want** and
@@ -464,8 +509,10 @@ cannot turn up as a stray section.
 
 Clearing a mark deletes that file rather than writing an empty one, so a section either
 has a surface beside its ROI or does not, and nothing downstream has to tell an absent
-sidecar from a blank one. It is written or removed alongside the `.roi` and the
-`*values.csv`, whenever they are — on **Save ROI**, or as a new line is placed.
+sidecar from a blank one. It is written or removed on **Save ROI**, or as a new line is placed.
+Moving the line's start keeps the mark on its image point; a mark that falls off the line is
+cleared. A sidecar that cannot be read, or that belongs to an earlier line, is not shown and is
+left on disk.
 
 ### Finding it automatically
 
@@ -512,8 +559,10 @@ To detect the surface on every existing ROI at once, `batch_detect_brain_surface
 measures and detects each one exactly as **Detect** does and writes its sidecar. By
 default it fills in missing marks and replaces earlier automatic ones, but keeps marks
 placed by hand (`Overwrite = "all"` replaces those too, `"none"` only fills gaps);
-`DryRun = true` reports without writing. It prints progress per ROI and returns, and
-writes to a CSV, where each surface sits measured from the line's top point.
+`DryRun = true` writes no mark, only the results table. It prints progress per ROI and returns,
+and writes to a CSV, where each surface sits measured from the line's top point. A mark made on
+an earlier line is not used. The table flags it (`PreviousIsStale`), and one placed by hand is
+left for you unless `Overwrite = "all"`.
 
 ### Correcting it
 
@@ -539,7 +588,8 @@ did, so an unmarked section reads as unaligned rather than as aligned at a surfa
 found.
 
 **Export to Workspace** carries the mark out beside the geometry, as `SurfaceOffset` along
-the line, the `SurfaceX`/`SurfaceY` it lands on, and `SurfaceSource` saying whether it was
+the line, `SurfaceDistance` on the profile's own distance axis, the `SurfaceX`/`SurfaceY` it
+lands on, and `SurfaceSource` saying whether it was
 detected or placed by hand. That is what an alignment done at the command line works from.
 `ecm_prepare_analysis_data` aligns each profile on that mark by default and falls back to
 detecting the surface only for sections with none (`surfaceMarks = "prefer"`); `"only"` skips
@@ -560,7 +610,8 @@ per channel. Color stands for the section wherever there are several to match to
 one section on a shared plot it stands for the channel instead, in the merge's own colors; with
 several, the stroke is the channel and markers tell a section's ROIs apart. `style_traces` in
 `renderProfilePlot` is the one place that decides this. The workspace export carries the same
-profiles in `ChannelProfiles`.
+profiles in `ChannelProfiles`, with `ChannelNote` saying why other channels are missing or in
+doubt, and **Export Profiles to File...** writes them to CSV files.
 
 ## Normalizing the profile plot
 
@@ -579,7 +630,8 @@ behind it. **Normalize** puts the intensity axis through one of
 and **over** decides where the `min`, `max`, `mean` and `sd` in that column come from. *Each
 trace* takes them from the trace being scaled, which puts sections of very different
 brightness on one scale and, in doing so, throws away how they differed. *All traces* takes
-one set from every sample of the same channel, which keeps that difference — the honest choice when
+one set from every sample of the same stain (the channel number where the stain is not known),
+which keeps that difference — the honest choice when
 the sections are meant to be compared to each other rather than each read for its own shape.
 The control greys out with the intensity axis left raw, because there is then nothing for it
 to be measured over.
@@ -593,7 +645,7 @@ own length, and its own surface are the only things they can mean.
 
 Every one of these changes the picture and none of them changes the data. The rescaling
 happens in `normalizeProfiles` on the copy `renderProfilePlot` is about to draw, so the
-`*values.csv` files, a remeasured ROI, and the table **Export to Workspace** hands out all
+`*values.csv` files, a remeasured ROI, the CSV files and the table **Export to Workspace** hands out all
 stay in the units they were measured in. The axis labels follow the choice, so a plot that is
 no longer in intensity units says so. Degenerate traces are left alone rather than divided by
 zero: a flat trace under **Min-max** lands on zero — true, and visible — instead of becoming
@@ -638,7 +690,8 @@ Composites used to ignore the percentiles: an RGB file was scaled by its peak an
 was, so the contrast fields did nothing on the `Composite` rendition. Every rendition now goes
 through the same two static functions, `contrastLimits` (where the points are) and
 `applyContrast` (the stretch and the gamma). The tiles, **Open in Figure** and the histogram
-all take their pixels from `tilePixels`, and **Export View** captures the tiles, so what is
+all take their pixels from `tilePixels`, and **Export View** exports the figure
+`buildViewFigure` composes from them and the profile plot (or the one half shown), so what is
 shown and what is exported cannot drift apart.
 
 Contrast and gamma are display settings. The profiles, the `*values.csv` files and every
@@ -696,6 +749,8 @@ rendered from it, so a shortcut cannot be advertised in one place and bound in a
 | `Ctrl+F` | Jump to the search box |
 | `Ctrl+Shift+R` | Clear every filter |
 | `Ctrl+L` | Load the dataset |
+| `Ctrl+Shift+E` | Export the selected sections to the workspace |
+| `Ctrl+Shift+X` | Export the selected sections' profiles to CSV files |
 | `Ctrl+M` | Mark the selected sections measured, or clear them if all are |
 | `Ctrl+N` | Add another ROI to this section |
 | `Ctrl+Shift+N` | Move to this section's next ROI |
@@ -705,7 +760,8 @@ rendered from it, so a shortcut cannot be advertised in one place and bound in a
 | `Ctrl+Z` | Discard unsaved ROI changes |
 | `Ctrl+B` | Find the brain surface in the profile and mark it |
 | `Ctrl+Shift+B` | Click on the image to mark the brain surface |
-| `Esc` | Leave ROI editing |
+| `Esc` | Leave ROI editing; while a line or point is being placed, cancel the placement only |
+| `Ctrl+Shift+S` | Save the ROI and edit the same one on the next section |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` | Line ROI / sampling band / intensity shading / brain surface marks on or off |
 | `Ctrl+K` / `Ctrl+Shift+K` | Next / previous channel, at the same zoom |
 | `Ctrl+J` | Put the channels side by side, or go back to one |
@@ -719,7 +775,10 @@ rendered from it, so a shortcut cannot be advertised in one place and bound in a
 | `F1` | Show the shortcut list |
 | `Ctrl+Shift+D` | Open the Database window of the lab database |
 
-Every shortcut carries a modifier. Bare letters are not bound: a uifigure hands key presses
+While a dataset is loading only `Esc` does anything, and while a line or a point is being placed
+no shortcut runs.
+
+Apart from `Esc` and `F1`, every shortcut carries a modifier. Bare letters are not bound: a uifigure hands key presses
 to `WindowKeyPressFcn` whether or not an edit field has the caret, so typing into the search
 box would have fired them. The few chords that also mean something inside a text field —
 `Ctrl+A`, `Ctrl+Z`, `Ctrl+Home`, `Ctrl+End`, `Ctrl+Left`, `Ctrl+Right` — stand aside when a
@@ -737,6 +796,9 @@ Window and display settings persist under the MATLAB preference group
 code moved out of `helper_fnc` carry over unchanged. The published sheet URL is saved
 there too, and restored without being fetched — opening the browser should not wait on the
 network to find out something the next load will report anyway.
+
+A saved folder, tracker CSV or key file that cannot be reached is kept, and named on the status
+bar when the browser opens.
 
 The sheet settings persist there too: the spreadsheet, the tab, and the *path* to the key
 file. The key file is named rather than read, so nothing secret is written to the preference
@@ -779,7 +841,8 @@ one that no longer works is dropped for the built-in convention rather than left
 the next load. **Restore Default** puts it back at any time. With no pattern set — the state
 a fresh install is in — `parse_histology_filename` runs the built-in convention exactly as it
 always did; `parse_histology_filename(name, pattern = ...)` and
-`build_histology_image_catalog(root, filenamePattern = ...)` take one from a script.
+`build_histology_image_catalog(root, filenamePattern = ...)` and
+`combine_values_csv(root, filenamePattern = ...)` take one from a script.
 
 ## Reading a tile
 
@@ -806,8 +869,8 @@ intensity shading, the band grid, the state badge, the tile title, or a profile 
 only from bare axes.
 
 A tile's menu names the section it came up on at the top, then offers the rendition, the
-channel, the colormap, the panel background, **Adjust Contrast...**, the four overlay
-switches, **Edit ROI**, **Draw Line**, **Open Containing Folder**, **Open in Fiji**, **Open in
+channel (and **Next Channel**), the colormap, the panel background, **Adjust Contrast...**, the
+five overlay switches, **Edit ROI**, **Draw Line**, **Open Containing Folder**, **Open in Fiji**, **Open in
 Figure** and **Export View**. The four per-tile items act on the tile that was actually
 right-clicked rather than on the first selected row: they point the ROI controls at that
 section — the same thing a plain left-click on the tile does — and then run the same action
@@ -856,12 +919,13 @@ and the position while channels are compared. The render key is split in three f
 `tileRenderKey` names the tiles, `channelRenderKey` adds the channel in them and
 `contrastRenderKey` says how they are stretched, and when the first has not changed, the tiles
 get new pixels. A tile whose pixels come back a different size, for example a file that was
-rewritten meanwhile, sends the whole view back through `renderSelection`.
+rewritten meanwhile, or whose file lacks the new channel, sends the whole view back through
+`renderSelection`, with the zoom kept.
 
 Changes that alter which files are shown or the set of tiles — the rendition, putting the
 channels side by side, the colormap, **Max tiles**, and the background — still rebuild the whole
-layout. `zoomedViews` and `restoreViews` carry each section's zoom across when its image size has
-not changed.
+layout. `zoomedViews` and `restoreViews` carry each section's zoom across when the size of its
+tile's frame has not changed, which includes a rendition of another size but the same shape.
 
 Side by side is the `split` choice of the Channel list. `tileLayout` makes a fixed grid for it and
 `drawTiles` draws one tile per page, links each section's tiles with `linkaxes`, and stamps the
