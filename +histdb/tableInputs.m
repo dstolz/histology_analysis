@@ -1,15 +1,26 @@
-function paths = tableInputs(T)
-%HISTDB.TABLEINPUTS The files a sections table's rows were read from: values, ROI and surface files.
+function [paths, kinds] = tableInputs(T)
+%HISTDB.TABLEINPUTS The files a sections table's rows were read from: values, ROI and surface files, and measured images.
 %   paths = histdb.tableInputs(T)
+%   [paths, kinds] = histdb.tableInputs(T)
 %
-% A table the histology browser exported (onExportWorkspace) names, per row,
-% its ROI file (RoiPath) and the values files of its profiles (ValuesPaths);
-% the brain surface marked on an ROI is in the file surface_mark_path names.
-% Those are what an analysis of the table read; the images are not (the
-% profiles were measured from them before). Paths that do not exist are left
-% out. The order is the table's, without repeats.
+% A table the histology browser exported (onExportWorkspace) has one row per
+% ROI and names, per row, the files the row was made from:
+%   ValuesPaths        the values files of its section's profiles
+%   RoiPath            the row's own .roi file; the brain surface marked on
+%                      that ROI is in the file surface_mark_path names, beside it
+%                      (a table exported before rows had their own names the
+%                      section's first ROI on each of its rows)
+%   MeasuredImagePath  the image the row's coordinates, calibration and
+%                      channel profiles were measured in (a table exported
+%                      before the browser had this column has none)
+% Paths that are "" or do not exist are left out. The order is values, ROI,
+% surface, images, each in the table's order, without repeats.
 %
-% See also HISTDB.SAVETRACKED, ONEXPORTWORKSPACE.
+% KINDS says of each path what a run records it as (histdb.Run's Kind):
+% "projection_image" for a measured image, "histology_section_files" for the
+% others. An image is large: record it with Hash = false.
+%
+% See also HISTDB.SAVETRACKED, HISTDB.FINGERPRINT, ONEXPORTWORKSPACE.
 
 arguments
     T table
@@ -41,8 +52,22 @@ if ismember("RoiPath", names)
     end
 end
 
-paths = paths(~ismissing(paths) & strlength(paths) > 0);
-paths = unique(paths, "stable");
-paths = paths(arrayfun(@isfile, paths));
+images = strings(0, 1);
+if ismember("MeasuredImagePath", names)
+    images = reshape(string(T.MeasuredImagePath), [], 1);
+end
 
+paths = thereOnce(paths);
+images = thereOnce(images);
+images = images(~ismember(images, paths));
+kinds = [repmat("histology_section_files", numel(paths), 1); repmat("projection_image", numel(images), 1)];
+paths = [paths; images];
+
+end
+
+function p = thereOnce(p)
+%THEREONCE The paths P that name a file, each once.
+p = p(~ismissing(p) & strlength(p) > 0);
+p = unique(p, "stable");
+p = p(arrayfun(@isfile, p));
 end

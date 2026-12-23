@@ -20,7 +20,9 @@ function [kept, status, why] = recordAnalysis(file)
 %     earlier run's file names that file's artifact in Replaces, and the event
 %     is sent after the earlier run's record when that is in the outbox), and
 %     the record's own file beside them (role report, kind run_record, its
-%     record_artifact_id). An output too large to hash in MATLAB is hashed by
+%     record_artifact_id), where the record says it was put (record_file), with
+%     the size of its text and the time the run finished. An output too large
+%     to hash in MATLAB is hashed by
 %     the client out of process, started here;
 %   - the subject is the run's one subject or none, and the code version and
 %     environment are the record's. The event is always built from
@@ -176,8 +178,24 @@ function it = ownFile(rec, file)
 %   it is read here, so the same record gives the same bundle. A record kept
 %   in the fallback folder (no outputs, or a folder that could not take it)
 %   is not under a storage root, and would hold its event: it is not named.
+%   The record says which it is (record_file), and nothing of this computer is
+%   asked: the folder may be reached by another path here, or have moved. The
+%   size is that of the record's text and the time the one the run finished;
+%   the client looks at neither on disk, because the SHA-256 is given.
 it = [];
 id = member(rec, "record_artifact_id");
+if isfield(rec, "record_file")
+    place = member(rec, "record_file");
+    if id ~= "" && place ~= ""
+        text = fileSnapshot(file);
+        when = regexprep(string(rec.finished_at), "(\.\d{3})\d+", "$1");   % to the millisecond, as a file's time is written
+        it = labclient.Bundles.item(place, Role = "report", Kind = "run_record", Format = "json", ...
+            Sha256 = sha256File(file), ArtifactId = id, Snapshot = struct("bytes", text.bytes, "mtime", when));
+    end
+    return
+end
+
+% A record written before record_file was: what is on disk here decides, as it did then.
 outs = asList(rec.outputs);
 if id == "" || isempty(outs)
     return
