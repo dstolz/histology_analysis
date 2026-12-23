@@ -15,7 +15,7 @@ function refreshTileOverlay(obj, ax)
 %       was never stamped, or one whose section has left the view is left
 %       alone rather than being drawn on in the wrong coordinates.
 %
-% See also REFRESHOVERLAYS, REFRESHROIOVERLAY, DRAWROIOVERLAY, DRAWIMAGETILE.
+% See also REFRESHOVERLAYS, REFRESHROIOVERLAY, DRAWROIOVERLAY, DRAWSCALEBAR, DRAWIMAGETILE.
 
 if isempty(ax) || ~isvalid(ax)
     return
@@ -45,6 +45,9 @@ hold(ax, "on");
 % Drawn in the color this tile was framed in rather than in the first tile
 % color, so a redraw across a grid of tiles cannot recolor any of them.
 obj.drawRoiOverlay(ax, row, HistologyImageBrowser.tileColor(ax));
+
+% After the overlay, so the bar stays on top of a band that reaches its corner.
+obj.drawScaleBar(ax);
 
 hold(ax, "off");
 

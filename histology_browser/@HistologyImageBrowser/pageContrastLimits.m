@@ -8,7 +8,9 @@ function limits = pageContrastLimits(obj, page, raw, settings)
 % than its neighbors looks it -- the same choice the profile plot's "over"
 % setting makes between "Each trace" and "All traces". A fixed range is the same
 % for every tile whatever the scope says, so it needs no pooling; a channel
-% with no fixed range of its own is measured the way the scope says.
+% with no fixed range of its own is measured the way the scope says. Each
+% channel can have a mode, percentiles and a scope of its own, which
+% CHANNELSETTINGS picks out here, so callers pass the settings whole.
 %
 % The pooled points are worked out once for the tiles on screen and kept until
 % something they depend on changes, so a twelve tile view pools twelve images
@@ -32,6 +34,8 @@ arguments
     settings (1,1) struct = obj.contrastSettings()
 end
 
+whole = settings;
+settings = page_settings(whole, page, size(raw, 3));
 limits = HistologyImageBrowser.fixedLimits(settings, page, size(raw, 3));
 missing = any(~isfinite(limits), 2);
 
@@ -40,7 +44,7 @@ if ~any(missing)
 end
 
 if settings.Scope == "all"
-    shared = shared_limits(obj, settings);
+    shared = shared_limits(obj, whole);
     key = page_key(page, size(raw, 3));
 
     if isKey(shared, key)
@@ -57,6 +61,14 @@ limits = HistologyImageBrowser.contrastLimits(raw, settings, page);
 
 end
 
+function settings = page_settings(settings, page, nPlanes)
+%PAGE_SETTINGS The settings as they apply to one page.
+
+keys = HistologyImageBrowser.channelKeys(page, nPlanes, settings.Rgb);
+settings = HistologyImageBrowser.channelSettings(settings, keys(1));
+
+end
+
 function shared = shared_limits(obj, settings)
 %SHARED_LIMITS Points pooled over every drawn tile, one pair per page.
 % Keyed by page and by whether the page is RGB, because a selection can mix a
@@ -67,10 +79,15 @@ function shared = shared_limits(obj, settings)
 % them by the caller, channel by channel, so moving one fixed range does not
 % throw the pool away.
 
-settings.Mode = "percentile";
-
 cacheKey = obj.channelRenderKey() + "|" + sprintf("%.10g,", settings.Percentiles) ...
     + "|" + settings.Rgb;
+
+for name = sort(string(fieldnames(settings.Channels)))'
+    if isfield(settings.Channels.(name), "Percentiles")
+        cacheKey = cacheKey + "|" + name + "=" ...
+            + sprintf("%.10g,", settings.Channels.(name).Percentiles);
+    end
+end
 
 if ~isempty(obj.SharedContrastLimits) && obj.SharedContrastKey == cacheKey
     shared = obj.SharedContrastLimits;
@@ -121,7 +138,10 @@ keys = pooled.keys();
 for iKey = 1:numel(keys)
     samples = pooled(keys{iKey});
     page = sscanf(keys{iKey}, "%d", 1);
-    shared(keys{iKey}) = HistologyImageBrowser.contrastLimits(cat(1, samples{:}), settings, page);
+    pool = cat(1, samples{:});
+    own = page_settings(settings, page, size(pool, 3));
+    own.Mode = "percentile";
+    shared(keys{iKey}) = HistologyImageBrowser.contrastLimits(pool, own, page);
 end
 
 obj.SharedContrastLimits = shared;

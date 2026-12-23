@@ -45,6 +45,7 @@ end
 chosen = sync_channels(obj);
 
 ui = obj.ContrastUi;
+gammas = arrayfun(@(s) HistologyImageBrowser.channelSettings(S, s.Key).Gamma, ui.Series);
 limits = series_limits(obj, ui.Series, source.ImagePath, S);
 
 % What the two sliders stand at: the points the chosen channel is drawn with,
@@ -53,6 +54,11 @@ index = find([ui.Series.Key] == chosen, 1);
 
 if isempty(index)
     index = 1;
+end
+
+% The controls show the same channel's settings as the sliders.
+if ~isempty(ui.Series)
+    S = HistologyImageBrowser.channelSettings(S, ui.Series(index).Key);
 end
 
 if numel(limits) >= index && HistologyImageBrowser.isContrastRange(limits{index})
@@ -100,18 +106,18 @@ ui.AutoButton.Enable = matlab.lang.OnOffSwitchState(~auto);
 ui.Header.Text = source.Header;
 ui.StainNote.Text = obj.contrastStainNote();
 
-draw_histogram(ui, limits, S.Gamma, sliderLimits, chosen);
+draw_histogram(ui, limits, gammas, sliderLimits, chosen);
 
 end
 
 function chosen = sync_channels(obj)
-%SYNC_CHANNELS List the marked tile's channels, and settle which one Black and
-%White are for.
-% With more than one there is also All channels, but the first channel is the
-% one chosen until another is: a merge's channels are of unrelated brightness,
-% and the sliders moving all of them at once is rarely what was meant. A choice
-% the new tile still has is kept, so stepping through sections stays on one
-% channel.
+%SYNC_CHANNELS List the marked tile's channels, and settle which one the
+%controls are for.
+% With more than one there is also All channels, but the first channel, or side
+% by side the one last clicked, is the one chosen until another is: a merge's
+% channels are of unrelated brightness, and the sliders moving all of them at
+% once is rarely what was meant. A choice the new tile still has is kept, so
+% stepping through sections stays on one channel.
 
 ui = obj.ContrastUi;
 series = ui.Series;
@@ -131,6 +137,11 @@ chosen = ui.Channel;
 
 if ~ismember(chosen, data)
     chosen = data(min(2, numel(data)));
+    clicked = [series.Page] == obj.colormapPage();
+
+    if any(clicked)
+        chosen = series(find(clicked, 1)).Key;
+    end
 end
 
 ui.ChannelDropDown.Items = items;
@@ -320,7 +331,7 @@ end
 
 end
 
-function draw_histogram(ui, limits, gamma, xLimits, chosen)
+function draw_histogram(ui, limits, gammas, xLimits, chosen)
 %DRAW_HISTOGRAM Draw the counts, the black and white lines, and the curve.
 % The channel the sliders are for is drawn last and in full; the others are
 % faded behind it, so it is plain which lines a drag will move. Under All
@@ -368,7 +379,7 @@ for iSeries = order
         continue
     end
 
-    plot(ax, x, HistologyImageBrowser.applyContrast(x, L, gamma), ...
+    plot(ax, x, HistologyImageBrowser.applyContrast(x, L, gammas(iSeries)), ...
         Color = color, LineStyle = "--", LineWidth = width - 0.25);
     xline(ax, L, Color = color, LineWidth = width);
 end

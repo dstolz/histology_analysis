@@ -60,9 +60,9 @@ end
 obj.updateRoiEditControls();
 
 % The colormap that reads well for one stain rarely reads well for another,
-% so the section now selected comes back in the map its stain was last shown
-% in, and with the contrast it was last shown with. Set before the redraw, so
-% the tiles are drawn once.
+% so the section now selected comes back in the maps its stain's channels were
+% last shown in, and with the contrast it was last shown with. Set before the
+% redraw, so the tiles are drawn once.
 obj.applyStainColormap();
 obj.applyStainContrast();
 
@@ -165,6 +165,7 @@ end
 steppable = matlab.lang.OnOffSwitchState(nPages > 1);
 obj.PreviousChannelButton.Enable = steppable;
 obj.NextChannelButton.Enable = steppable;
+obj.syncColormapControls();
 
 % The channel list is rebuilt for every selection, so the menu mirroring it has
 % to be rebuilt with it.

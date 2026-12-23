@@ -89,6 +89,7 @@ classdef HistologyImageBrowser < handle
         ChannelDropDown matlab.ui.control.DropDown
         PreviousChannelButton matlab.ui.control.Button
         NextChannelButton matlab.ui.control.Button
+        ColormapLabel matlab.ui.control.Label
         ColormapDropDown matlab.ui.control.DropDown
         ContrastButton matlab.ui.control.Button
         LowPercentileField matlab.ui.control.NumericEditField
@@ -101,6 +102,7 @@ classdef HistologyImageBrowser < handle
         ShowBandCheck matlab.ui.control.CheckBox
         ShowBandGridCheck matlab.ui.control.CheckBox
         ColorByIntensityCheck matlab.ui.control.CheckBox
+        ShowScaleBarCheck matlab.ui.control.CheckBox
         ProfileLayoutDropDown matlab.ui.control.DropDown
         ProfileSizeField matlab.ui.control.NumericEditField
         ProfileNormDropDown matlab.ui.control.DropDown
@@ -225,9 +227,21 @@ classdef HistologyImageBrowser < handle
         ImageCache = []             % containers.Map of decoded display images.
         CacheOrder string = strings(0, 1)
 
-        % Colormap last chosen for each stain, kept as parallel lists.
-        % Selecting a section brings back the colormap its stain was last
-        % shown in, so moving between stains does not mean setting it again.
+        % Microns per pixel of each image file asked about, NaN for one that
+        % does not say. TILEPIXELSIZE reads it, and LOADDISPLAYIMAGE writes the
+        % one it finds while it has a .czi open.
+        PixelSizes = []             % containers.Map, by image path.
+
+        % Colormap of each channel, by page. SETCOLORMAP is the one writer
+        % while the app runs, and PAGECOLORMAP the reader: a page past the end
+        % of the list is drawn in the first one's. The Colormap list shows one
+        % of these at a time, the one COLORMAPPAGE names.
+        Colormaps (1,:) string = "gray"
+
+        % Colormaps last chosen for each stain, kept as parallel lists: the
+        % stain, and its channels' colormaps joined by commas. Selecting a
+        % section brings back the colormaps its stain was last shown in, so
+        % moving between stains does not mean setting them again.
         ColormapStains string = strings(0, 1)
         ColormapChoices string = strings(0, 1)
 
@@ -247,14 +261,15 @@ classdef HistologyImageBrowser < handle
         % the UI is built, so an untouched app looks exactly as it always did.
         ImageBackground double = [0.96 0.96 0.96]
 
-        % How a page's intensities become the tile's black and white, beyond
-        % the two percentile fields the Display panel has always had, which
-        % still hold the percentiles. SETCONTRAST is the one writer, and the
-        % Adjust Contrast window is where they are set; CONTRASTSETTINGS
-        % gathers all of them into the struct the stretch itself reads.
+        % How a page's intensities become the tile's black and white.
+        % SETCONTRAST is the one writer, and the Adjust Contrast window is
+        % where they are set; CONTRASTSETTINGS gathers all of them into the
+        % struct the stretch itself reads.
         %
         %   ContrastMode:   "percentile", each page's own percentiles, or
         %                   "fixed", ContrastRanges in every tile.
+        %   ContrastPercentiles: [low high], in percent. The Display panel's
+        %                   two fields show those of the channel they act on.
         %   ContrastRanges: The fixed ranges, one [black white] in image units
         %                   for each channel, in a struct whose field names are
         %                   the channels' keys (CHANNELKEYS): ch1, ch2 ... for
@@ -268,6 +283,13 @@ classdef HistologyImageBrowser < handle
         %                   giving its colors one pair of points; "separate"
         %                   stretches each color on its own.
         %   DisplayGamma:   out = in .^ gamma after the stretch; 1 is linear.
+        %   ContrastChannels: What single channels do differently: a struct
+        %                   whose field names are channel keys (CONTRASTKEY:
+        %                   ch1, ch2 ..., and rgb for a composite), each
+        %                   holding any of Mode, Percentiles, Scope and Gamma.
+        %                   A channel takes what it lacks from the settings
+        %                   above, which are for all channels. CHANNELSETTINGS
+        %                   is the one reader.
         %
         % The ranges are kept per channel because the channels of a section
         % are different stains of unrelated brightness, and because a page
@@ -275,10 +297,12 @@ classdef HistologyImageBrowser < handle
         % units: one range for all of them would leave one channel black or
         % another white.
         ContrastMode string = "percentile"
+        ContrastPercentiles (1,2) double = HistologyImageBrowser.DefaultContrastPercentiles
         ContrastRanges struct = struct()
         ContrastScope string = "each"
         ContrastRgb string = "linked"
         DisplayGamma double = 1
+        ContrastChannels struct = struct()
 
         % Contrast last set for each stain, kept as parallel lists the way the
         % colormaps are: the stain, and the settings as ENCODECONTRAST writes
@@ -544,6 +568,11 @@ classdef HistologyImageBrowser < handle
         AtlasExplorerURL = "https://dstolz.github.io/GerbilAtlasExplorer/gerbil_atlas_explorer.html"
         RepositoryURL = "https://github.com/dstolz/histology_analysis"
 
+        % Columns of the side by side grid each section has to be placed in.
+        % FITCHANNELBLOCKS sizes a section to a whole number of them, so this
+        % is how closely the pictures can fill the room there is.
+        BlockColumns = 100
+
         % Longest new-issue link worth handing to a browser. Browsers and the
         % Windows shell both stop accepting a URL somewhere above this, and
         % they truncate rather than refuse, so a longer report is opened as an
@@ -622,6 +651,7 @@ classdef HistologyImageBrowser < handle
             end
 
             obj.ImageCache = containers.Map("KeyType", "char", "ValueType", "any");
+            obj.PixelSizes = containers.Map("KeyType", "char", "ValueType", "double");
             obj.ChannelProfileCache = containers.Map("KeyType", "char", "ValueType", "any");
             obj.RootPath = string(pwd);
 
@@ -750,6 +780,8 @@ classdef HistologyImageBrowser < handle
 
         attachContextMenu(obj, ax, kind)  % Give an axes and its contents a right-click menu.
 
+        menu = buildColormapMenu(obj, parent, pageOf)  % Add a submenu that sets one channel's colormap.
+
         renderProfilePlot(obj, ax)      % Draw profiles for the current selection.
 
         updateProfileControls(obj)      % Enable the profile options that apply now.
@@ -835,6 +867,7 @@ classdef HistologyImageBrowser < handle
         rows = selectedRows(obj)        % Return the catalog rows currently selected.
 
         onExportView(obj)               % Export the current view to an image file.
+        name = exportViewName(obj)      % Default file name for Export View.
 
         onExportWorkspace(obj, variableName, scope)  % Export the selection, or every section, to a base workspace table.
 
@@ -1253,9 +1286,10 @@ classdef HistologyImageBrowser < handle
             % carry a contrast change and an overlay change together, and the
             % restretch on its own would leave the overlay as it was.
 
+            % A change of channel changes whose colormap the list is showing.
+            obj.syncColormapControls();
+
             obj.savePreferences();
-            obj.updateContrastControls();
-            obj.syncDisplayMenu();
 
             if ~obj.channelsSplit()
                 obj.SingleChannel = obj.ChannelDropDown.Value;
@@ -1263,12 +1297,14 @@ classdef HistologyImageBrowser < handle
 
             if obj.displayRenderKey() == obj.RenderKey
                 obj.refreshOverlays();
+                obj.syncContrastControls();
                 return
             end
 
             if obj.tileRenderKey() == obj.RenderTilesKey
                 obj.refreshTileImages();
                 obj.refreshOverlays();
+                obj.syncContrastControls();
                 obj.syncContrastDialog();
                 return
             end
@@ -1317,6 +1353,13 @@ classdef HistologyImageBrowser < handle
 
             for iView = 1:numel(views)
                 V = views(iView);
+
+                % A view narrower than the image would leave a gap between
+                % channels that are side by side.
+                if obj.channelsSplit()
+                    V.XLim = HistologyImageBrowser.widenView(V.XLim, V.YLim, V.ImageSize);
+                end
+
                 tiles = obj.sectionTiles(V.Stem);
                 same = arrayfun(@(ax) isequal(V.ImageSize, ...
                     HistologyImageBrowser.tileStamp(ax, "ImageSize", [])), tiles);
@@ -1368,7 +1411,8 @@ classdef HistologyImageBrowser < handle
 
             key = join([S.Mode, sprintf("%.10g,", S.Percentiles), ...
                 join(ranges, ";"), S.Scope, S.Rgb, ...
-                sprintf("%.10g", S.Gamma)], "|");
+                sprintf("%.10g", S.Gamma), ...
+                string(jsonencode(orderfields(S.Channels)))], "|");
         end
 
         function key = tileRenderKey(obj)
@@ -1396,7 +1440,7 @@ classdef HistologyImageBrowser < handle
             settings = { ...
                 obj.VariantDropDown.Value, ...
                 obj.channelsSplit(), ...
-                obj.ColormapDropDown.Value, ...
+                obj.Colormaps, ...
                 obj.MaxTilesField.Value, ...
                 obj.ImageBackground};
 
@@ -1439,98 +1483,238 @@ classdef HistologyImageBrowser < handle
         end
 
         function onColormapChanged(obj)
-            % Take a new colormap and tie it to the stain now on screen.
+            % Take a new colormap for the channel the list is showing.
+            obj.setColormap(obj.colormapPage(), string(obj.ColormapDropDown.Value));
+        end
+
+        function setColormap(obj, page, name)
+            % Draw one channel in a colormap, and tie it to the stain now on
+            % screen. The other channels are written down as they are drawn
+            % now, so giving the first one a colormap never moves the rest.
+
+            arguments
+                obj
+                page (1,1) double
+                name (1,1) string
+            end
+
+            if isnan(page)
+                return
+            end
+
+            nPages = max([numel(obj.Colormaps), obj.listedChannels(), page]);
+            names = arrayfun(@(p) obj.pageColormap(p), 1:nPages);
+            names(page) = name;
+            obj.Colormaps = names;
+
             obj.rememberStainColormap();
             obj.onDisplayOptionChanged();
+        end
+
+        function name = pageColormap(obj, page)
+            % Name of the colormap one channel is drawn in.
+            name = obj.Colormaps(1);
+
+            if page <= numel(obj.Colormaps)
+                name = obj.Colormaps(page);
+            end
+        end
+
+        function cmap = tileColormap(obj, page)
+            % Colors a tile is drawn in, two tinted ramps included. PAGE is
+            % the channel it is fixed to, or NaN to follow the Channel list.
+
+            if isnan(page)
+                page = obj.colormapPage();
+            end
+
+            % The merge is in color already, so what its axes holds is unseen.
+            if isnan(page)
+                page = 1;
+            end
+
+            name = obj.pageColormap(page);
+            ramp = linspace(0, 1, 256)';
+
+            switch name
+                case "green"
+                    cmap = [zeros(256, 1), ramp, zeros(256, 1)];
+                case "magenta"
+                    cmap = [ramp, zeros(256, 1), ramp];
+                otherwise
+                    cmap = feval(char(name), 256);
+            end
+        end
+
+        function page = colormapPage(obj)
+            % Channel the Colormap list acts on: the one shown, or side by
+            % side the one last clicked, which is the one with the ROI
+            % handles. NaN for the merge, which has colors of its own.
+
+            page = NaN;
+
+            if obj.channelsSplit()
+                page = obj.handlePage(obj.listedChannels());
+            elseif isnumeric(obj.ChannelDropDown.Value)
+                page = double(obj.ChannelDropDown.Value);
+            end
+        end
+
+        function page = clickedPage(obj)
+            % Channel of the tile last right-clicked, for its menu to act on.
+            page = HistologyImageBrowser.tilePage(obj.ContextAxes);
+
+            if isnan(page)
+                page = obj.colormapPage();
+            end
+        end
+
+        function syncColormapControls(obj)
+            % Show the colormap of the channel the list acts on, and say
+            % beside it which channel that is when there are several.
+
+            page = obj.colormapPage();
+            control = obj.ColormapDropDown;
+            control.Enable = matlab.lang.OnOffSwitchState(~isnan(page));
+            obj.ColormapLabel.Text = "Colormap";
+
+            if isnan(page)
+                control.Tooltip = "The merge has colors of its own. Show one channel, " + ...
+                    "or the channels side by side, to set a colormap.";
+                return
+            end
+
+            control.Value = obj.pageColormap(page);
+            remembered = "The choice is remembered for the stain on screen and comes back with it.";
+
+            if isscalar(obj.listedChannels())
+                control.Tooltip = "Colormap for single channel images. " + remembered;
+                return
+            end
+
+            % No wider than "Colormap", because the row has no width to spare.
+            obj.ColormapLabel.Text = sprintf("Ch %d map", page);
+            control.Tooltip = "Colormap of " + obj.channelLabel(page) + ". Each channel has " + ...
+                "its own. With the channels side by side, click a channel to set its " + ...
+                "colormap here, or right-click it. " + remembered;
         end
 
         function S = contrastSettings(obj)
             % Everything that decides how a page is stretched, as the one
             % struct CONTRASTLIMITS, APPLYCONTRAST and the Adjust Contrast
-            % window read.
-            %
-            % The percentiles are read off the Display panel, which is where
-            % they have always been kept, and fall back to the defaults the
-            % panel opens with while it is still being built.
-
-            percentiles = HistologyImageBrowser.DefaultContrastPercentiles;
-
-            if ~isempty(obj.LowPercentileField) && isvalid(obj.LowPercentileField) ...
-                    && ~isempty(obj.HighPercentileField) && isvalid(obj.HighPercentileField)
-                percentiles = sort([obj.LowPercentileField.Value, obj.HighPercentileField.Value]);
-            end
+            % window read. CHANNELSETTINGS picks one channel's out of it.
 
             S = struct( ...
                 Mode = obj.ContrastMode, ...
-                Percentiles = percentiles, ...
+                Percentiles = obj.ContrastPercentiles, ...
                 Ranges = obj.ContrastRanges, ...
                 Scope = obj.ContrastScope, ...
                 Rgb = obj.ContrastRgb, ...
-                Gamma = obj.DisplayGamma);
+                Gamma = obj.DisplayGamma, ...
+                Channels = obj.ContrastChannels);
+        end
+
+        function [key, channels] = contrastChannel(obj)
+            % Channel the panel's percentile fields act on, as SETCONTRAST
+            % takes it: the one shown, side by side the one last clicked, and
+            % "all" for a merge or with no tile on screen. Also returns
+            % TILECHANNELS of the marked tile.
+
+            key = "all";
+            channels = struct(Key = {}, Name = {}, Color = {}, Page = {}, Plane = {});
+
+            if ~obj.showImages()
+                return
+            end
+
+            channels = obj.markedChannels();
+
+            if isempty(channels)
+                return
+            end
+
+            chosen = channels;
+            page = obj.colormapPage();
+
+            if ~isnan(page)
+                chosen = channels([channels.Page] == page);
+
+                % The section has fewer channels than the one clicked before.
+                if isempty(chosen)
+                    chosen = channels(1);
+                end
+            end
+
+            keys = unique(arrayfun(@(c) HistologyImageBrowser.contrastKey(c.Key), chosen));
+
+            if isscalar(keys)
+                key = keys;
+            end
         end
 
         function useContrastSettings(obj, S)
             % Put a whole set of contrast settings in force, without drawing.
-            % The settings go into the properties and the two percentiles into
-            % the Display panel's fields, where they are kept. For settings
-            % DECODECONTRAST has already checked, and for a caller that redraws
-            % afterwards: restoring a stain's contrast just before the tiles
-            % are drawn for it, or the saved contrast before anything is.
+            % For settings DECODECONTRAST has already checked, and for a
+            % caller that redraws afterwards, which is also what brings the
+            % Display panel along: restoring a stain's contrast just before
+            % the tiles are drawn for it, or the saved contrast before
+            % anything is.
 
             obj.ContrastMode = S.Mode;
+            obj.ContrastPercentiles = S.Percentiles;
             obj.ContrastRanges = S.Ranges;
             obj.ContrastScope = S.Scope;
             obj.ContrastRgb = S.Rgb;
             obj.DisplayGamma = S.Gamma;
-
-            if ~isempty(obj.LowPercentileField) && isvalid(obj.LowPercentileField) ...
-                    && ~isempty(obj.HighPercentileField) && isvalid(obj.HighPercentileField)
-                obj.LowPercentileField.Value = S.Percentiles(1);
-                obj.HighPercentileField.Value = S.Percentiles(2);
-            end
-
-            obj.updateContrastControls();
+            obj.ContrastChannels = S.Channels;
         end
 
         function text = describeContrast(obj)
             % Say in a few words how the tiles are stretched, for the status
-            % bar and for the tooltip of the Contrast button.
+            % bar and for the tooltip of the Contrast button: channel by
+            % channel for the marked tile once any has settings of its own.
 
             S = obj.contrastSettings();
-            keys = string(fieldnames(S.Ranges))';
+            [~, channels] = obj.contrastChannel();
 
-            if S.Mode == "fixed" && isscalar(keys)
-                text = sprintf("fixed range %g to %g", S.Ranges.(keys));
-            elseif S.Mode == "fixed" && ~isempty(keys)
-                ranges = strings(1, numel(keys));
+            if isempty(fieldnames(S.Channels)) || isempty(channels)
+                text = HistologyImageBrowser.describeSettings(S);
+                return
+            end
 
-                for iKey = 1:numel(keys)
-                    ranges(iKey) = HistologyImageBrowser.channelKeyName(keys(iKey)) ...
-                        + sprintf(" %g to %g", S.Ranges.(keys(iKey)));
-                end
+            keys = [channels.Key];
+            owners = arrayfun(@(k) HistologyImageBrowser.contrastKey(k), keys);
+            shown = unique(owners, "stable");
+            parts = strings(1, numel(shown));
 
-                text = "fixed ranges, " + join(ranges, ", ");
-            else
-                text = sprintf("auto, %g to %g percentile", S.Percentiles);
+            for iKey = 1:numel(shown)
+                C = HistologyImageBrowser.channelSettings(S, shown(iKey));
 
-                if S.Scope == "all"
-                    text = text + " over all tiles together";
-                else
-                    text = text + " of each tile";
-                end
+                % Only the ranges that draw this channel.
+                others = setdiff(string(fieldnames(C.Ranges)), keys(owners == shown(iKey)));
+                C.Ranges = rmfield(C.Ranges, others);
+                parts(iKey) = HistologyImageBrowser.describeSettings(C);
 
-                if S.Rgb == "separate"
-                    text = text + ", RGB colors stretched separately";
+                if ~isscalar(shown)
+                    parts(iKey) = HistologyImageBrowser.channelKeyName(shown(iKey)) ...
+                        + ": " + parts(iKey);
                 end
             end
 
-            if S.Gamma ~= 1
-                text = text + sprintf(", gamma %.2f", S.Gamma);
-            end
+            text = join(parts, "; ");
+        end
+
+        function syncContrastControls(obj)
+            % Bring the percentile fields, and the menu item that mirrors
+            % them, to the channel they now act on.
+            obj.updateContrastControls();
+            obj.syncDisplayMenu();
         end
 
         function updateContrastControls(obj)
-            % Grey the percentile fields while a fixed range is in force.
+            % Show the percentiles of the channel the fields act on
+            % (CONTRASTCHANNEL), or for all channels those of the first, and
+            % grey them while that channel has a fixed range.
             % They still hold the percentiles, ready for a return to Auto, but
             % a field that could be typed into while changing nothing would be
             % the one place on the panel that lied about the picture. The
@@ -1541,9 +1725,31 @@ classdef HistologyImageBrowser < handle
                 return
             end
 
-            state = matlab.lang.OnOffSwitchState(obj.ContrastMode ~= "fixed");
+            [key, channels] = obj.contrastChannel();
+            S = obj.contrastSettings();
+            where = "";
+
+            if ~isempty(channels)
+                if key == "all"
+                    S = HistologyImageBrowser.channelSettings(S, channels(1).Key);
+                else
+                    S = HistologyImageBrowser.channelSettings(S, key);
+                end
+            end
+
+            if key ~= "all" && numel(obj.listedChannels()) > 1
+                where = " in " + HistologyImageBrowser.channelKeyName(key);
+            end
+
+            state = matlab.lang.OnOffSwitchState(S.Mode ~= "fixed");
+            obj.LowPercentileField.Value = S.Percentiles(1);
+            obj.HighPercentileField.Value = S.Percentiles(2);
             obj.LowPercentileField.Enable = state;
             obj.HighPercentileField.Enable = state;
+            obj.LowPercentileField.Tooltip = "Percentile drawn as black" + where + ". " + ...
+                "Not in use while Contrast... holds a fixed range.";
+            obj.HighPercentileField.Tooltip = "Percentile drawn as white" + where + ". " + ...
+                "Not in use while Contrast... holds a fixed range.";
 
             if isempty(obj.ContrastButton) || ~isvalid(obj.ContrastButton)
                 return
@@ -1586,15 +1792,31 @@ classdef HistologyImageBrowser < handle
             tf = isequal(obj.ChannelDropDown.Value, "split");
         end
 
+        function pages = listedChannels(obj)
+            % Channels the Channel list offers one at a time.
+            data = obj.ChannelDropDown.ItemsData;
+            pages = [data{cellfun(@isnumeric, data)}];
+        end
+
+        function fitImageTiles(obj)
+            % Fit the side by side channels to the panel as it is now. Runs
+            % after they are drawn and whenever the panel changes size.
+
+            if ~isvalid(obj) || isempty(obj.ImageLayout) || ~isvalid(obj.ImageLayout)
+                return
+            end
+
+            HistologyImageBrowser.fitChannelBlocks(obj.ImageLayout, ...
+                obj.ImagePanel.InnerPosition(3:4));
+        end
+
         function pages = channelChoices(obj)
             % Channels the arrows step through: those the Channel list offers
             % that the drawn files really have. The list is made when the
             % selection moves, so after a change of rendition it can name
             % pages the new files lack.
 
-            data = obj.ChannelDropDown.ItemsData;
-            pages = [data{cellfun(@isnumeric, data)}];
-
+            pages = obj.listedChannels();
             stems = obj.drawnStems();
             nPages = 1;
 
@@ -1870,7 +2092,7 @@ classdef HistologyImageBrowser < handle
                 return
             end
 
-            tiles = findall(obj.ImageLayout, "Type", "axes");
+            tiles = findobj(obj.ImageLayout, "Type", "axes");
 
             for iTile = 1:numel(tiles)
                 tiles(iTile).Color = obj.ImageBackground;
@@ -2078,9 +2300,10 @@ classdef HistologyImageBrowser < handle
             stains = stains(stains ~= "");
         end
 
-        function name = stainColormap(obj, stain)
-            % Colormap last chosen for one stain, or "" when it has none.
-            name = "";
+        function names = stainColormap(obj, stain)
+            % Colormaps last chosen for one stain's channels, or empty when it
+            % has none.
+            names = strings(1, 0);
 
             index = find(obj.ColormapStains == string(stain), 1);
 
@@ -2088,11 +2311,11 @@ classdef HistologyImageBrowser < handle
                 return
             end
 
-            name = obj.ColormapChoices(index);
+            names = split(obj.ColormapChoices(index), ",")';
         end
 
         function rememberStainColormap(obj)
-            % Tie the colormap now showing to the stain it is showing.
+            % Tie the channels' colormaps now to the stain they are showing.
             % Only a single stain selection settles which stain a colormap
             % belongs to, so a mixed selection records nothing rather than
             % overwriting the choice made for every stain it holds.
@@ -2103,7 +2326,7 @@ classdef HistologyImageBrowser < handle
                 return
             end
 
-            name = string(obj.ColormapDropDown.Value);
+            name = join(obj.Colormaps, ",");
             index = find(obj.ColormapStains == stains, 1);
 
             if isempty(index)
@@ -2116,7 +2339,7 @@ classdef HistologyImageBrowser < handle
         end
 
         function applyStainColormap(obj)
-            % Show the colormap this stain was last displayed in.
+            % Show each channel in the colormap this stain last had there.
             % A mixed selection is left alone for the same reason it records
             % nothing: no one stain owns what is on screen.
 
@@ -2126,13 +2349,14 @@ classdef HistologyImageBrowser < handle
                 return
             end
 
-            name = obj.stainColormap(stains);
+            names = obj.stainColormap(stains);
 
-            if name == "" || ~ismember(name, string(obj.ColormapDropDown.Items))
+            if isempty(names) || ~all(ismember(names, string(obj.ColormapDropDown.Items)))
                 return
             end
 
-            obj.ColormapDropDown.Value = name;
+            obj.Colormaps = names;
+            obj.syncColormapControls();
 
             % Set behind the dropdown's back, so nothing else will tell the
             % menu that the checked colormap moved.
@@ -2184,10 +2408,6 @@ classdef HistologyImageBrowser < handle
             S = HistologyImageBrowser.decodeContrast(obj.ContrastStainSettings(index), ...
                 obj.contrastSettings());
             obj.useContrastSettings(S);
-
-            % Set behind the panel's back, as the colormap is, so the menu's
-            % percentile item has to be told.
-            obj.syncDisplayMenu();
         end
 
         function text = contrastStainNote(obj)
@@ -3074,6 +3294,8 @@ classdef HistologyImageBrowser < handle
 
         names = channelNames(stain, nPages)       % What an image's channels are called.
 
+        fitChannelBlocks(layout, area)            % Close the gaps between side by side channels.
+
         limits = contrastLimits(raw, settings, page)  % Black and white points for one page.
 
         img = applyContrast(raw, limits, gamma)   % Stretch a page through them.
@@ -3123,6 +3345,75 @@ classdef HistologyImageBrowser < handle
             end
         end
 
+        function key = contrastKey(channel)
+            % Key a channel's method, percentiles, scope and gamma are kept
+            % under in ContrastChannels. A page of one channel is its own;
+            % the colors of a composite are one picture and share "rgb", and
+            % only their ranges are kept color by color.
+
+            key = string(channel);
+
+            if ismember(key, ["red", "green", "blue"])
+                key = "rgb";
+            end
+        end
+
+        function S = channelSettings(S, channel)
+            % CONTRASTSETTINGS as they apply to one channel: its own where it
+            % has them, and the ones for all channels where it does not.
+            %
+            % Parameters
+            %   S: CONTRASTSETTINGS's struct.
+            %   channel: A key from CHANNELKEYS.
+
+            key = HistologyImageBrowser.contrastKey(channel);
+
+            if ~isfield(S.Channels, key)
+                return
+            end
+
+            own = S.Channels.(key);
+
+            for name = string(fieldnames(own))'
+                S.(name) = own.(name);
+            end
+        end
+
+        function text = describeSettings(S)
+            % One set of contrast settings in a few words.
+
+            keys = string(fieldnames(S.Ranges))';
+
+            if S.Mode == "fixed" && isscalar(keys)
+                text = sprintf("fixed range %g to %g", S.Ranges.(keys));
+            elseif S.Mode == "fixed" && ~isempty(keys)
+                ranges = strings(1, numel(keys));
+
+                for iKey = 1:numel(keys)
+                    ranges(iKey) = HistologyImageBrowser.channelKeyName(keys(iKey)) ...
+                        + sprintf(" %g to %g", S.Ranges.(keys(iKey)));
+                end
+
+                text = "fixed ranges, " + join(ranges, ", ");
+            else
+                text = sprintf("auto, %g to %g percentile", S.Percentiles);
+
+                if S.Scope == "all"
+                    text = text + " over all tiles together";
+                else
+                    text = text + " of each tile";
+                end
+
+                if S.Rgb == "separate"
+                    text = text + ", RGB colors stretched separately";
+                end
+            end
+
+            if S.Gamma ~= 1
+                text = text + sprintf(", gamma %.2f", S.Gamma);
+            end
+        end
+
         function limits = fixedLimits(settings, page, nPlanes)
             % The fixed range of each channel of one page, one row per
             % channel as CONTRASTLIMITS gives them, and NaN for a channel
@@ -3160,7 +3451,8 @@ classdef HistologyImageBrowser < handle
                 Ranges = S.Ranges, ...
                 Scope = S.Scope, ...
                 Rgb = S.Rgb, ...
-                Gamma = S.Gamma)));
+                Gamma = S.Gamma, ...
+                Channels = S.Channels)));
         end
 
         function stem = tileStem(ax)
@@ -3193,6 +3485,63 @@ classdef HistologyImageBrowser < handle
             % Channel a side by side tile is fixed to, or NaN for a tile that
             % shows whatever the Channel list says.
             page = HistologyImageBrowser.tileStamp(ax, "Page", NaN);
+        end
+
+        function placeScaleBar(ax)
+            % Size a tile's scale bar to the part of the image in view, and put
+            % it in the bottom right corner of that. DRAWSCALEBAR makes the bar
+            % and has this called again whenever the limits change.
+
+            bar = findobj(ax, Type = "patch", Tag = "scaleBar");
+            label = findobj(ax, Type = "text", Tag = "scaleBar");
+
+            if ~isscalar(bar) || ~isscalar(label)
+                return
+            end
+
+            pixelSize = HistologyImageBrowser.tileStamp(ax, "PixelSize", NaN);
+            [microns, name] = HistologyImageBrowser.scaleBarLength(diff(ax.XLim) * pixelSize);
+
+            % The tiles draw y downward, so the bottom is the upper limit.
+            unit = min(diff(ax.XLim), diff(ax.YLim));
+            right = ax.XLim(2) - 0.03 * unit;
+            bottom = ax.YLim(2) - 0.03 * unit;
+            left = right - microns / pixelSize;
+            top = bottom - 0.015 * unit;
+
+            set(bar, XData = [left right right left], YData = [top top bottom bottom]);
+            set(label, Position = [right, top - 0.015 * unit, 0], String = name);
+        end
+
+        function [microns, name] = scaleBarLength(viewMicrons)
+            % The longest 1, 2 or 5 times a power of ten that takes up at most
+            % a quarter of a view this many microns wide, and how to write it.
+
+            limit = viewMicrons / 4;
+            decade = 10 ^ floor(log10(limit));
+            steps = [1 2 5] * decade;
+            microns = max([decade, steps(steps <= limit * (1 + 1e-9))]);
+
+            if microns >= 1000
+                name = sprintf("%g mm", microns / 1000);
+            else
+                name = sprintf("%g %sm", microns, char(181));
+            end
+        end
+
+        function xlim = widenView(xlim, ylim, imageSize)
+            % Widen a view that is narrower for its height than the image is,
+            % about its middle and without leaving the image.
+
+            width = diff(ylim) * imageSize(2) / imageSize(1);
+
+            % Rounding aside, so a view of the image's own shape is kept.
+            if diff(xlim) >= 0.99 * width
+                return
+            end
+
+            xlim = mean(xlim) + [-0.5 0.5] * width;
+            xlim = xlim + max(0, 1 - xlim(1)) - max(0, xlim(2) - imageSize(2));
         end
 
         function nPages = countPages(imagePath)

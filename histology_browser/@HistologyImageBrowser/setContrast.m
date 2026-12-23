@@ -3,32 +3,36 @@ function setContrast(obj, options)
 % The one writer of the contrast settings. The Adjust Contrast window and the
 % Display panel's percentile fields call nothing else, and neither should
 % anything that comes after them: each setting is checked here, the two
-% percentiles are written into the Display panel's own fields (which stay where
-% they are kept), the result is remembered for the stain on screen, and the
-% redraw goes through ONDISPLAYOPTIONCHANGED, which saves the settings, syncs
-% the menu, and finds that only the contrast moved -- so the tiles are
-% restretched in place rather than rebuilt.
+% percentiles are put in order, the result is remembered for the stain on
+% screen, and the redraw goes through ONDISPLAYOPTIONCHANGED, which saves the
+% settings, syncs the panel and the menu, and finds that only the contrast
+% moved -- so the tiles are restretched in place rather than rebuilt.
 %
 % Name-value arguments, any of them, applied together as one change:
+%   Channel: Which channel the change is for: a key from CHANNELKEYS, such as
+%       "ch2", which leaves every other channel as it is drawn, or "all" (the
+%       default). The colors of a composite share everything but RANGE, so
+%       "green" changes the MODE of all three. "all" also drops what single
+%       channels had of their own for each setting given.
 %   Mode: "percentile" -- black and white come from the percentiles of each
 %       page -- or "fixed", one range in image units per channel, the same in
-%       every tile. Switching to "fixed" gives every channel of the marked
-%       tile that has no range yet the points it is drawn with now, so the
-%       picture does not jump.
-%   Range: [black white] in image units, or [NaN NaN] to clear it.
-%   Channel: Which channel RANGE is for: a key from CHANNELKEYS, such as
-%       "ch2", or "all" (the default) for every channel of the marked tile.
-%       Clearing "all" clears every range there is.
+%       every tile. Switching to "fixed" gives the channel, or every channel
+%       of the marked tile, the points it is drawn with now when it has no
+%       range yet, so the picture does not jump.
+%   Range: [black white] in image units, or [NaN NaN] to clear it. For "all",
+%       every channel of the marked tile is given it; clearing "all" clears
+%       every range there is, and clearing "rgb" its colors' ranges too.
 %   Percentiles: [low high], in percent.
 %   Scope: "each" tile measured on its own, or "all" tiles pooled.
 %   Rgb: "linked", one pair of points for the three colors of an RGB image, or
-%       "separate", a pair for each.
+%       "separate", a pair for each. For composites, whatever CHANNEL says.
 %   Gamma: Between GAMMALIMITS; 1 is a straight stretch.
 %   Live: True while a slider is still being dragged. The tiles and the
 %       window follow, but nothing is saved, remembered, synced or announced
 %       until the drag ends and the same change arrives without it.
 %
-% See also CONTRASTSETTINGS, ONADJUSTCONTRAST, REFRESHTILEIMAGES, TILECHANNELS.
+% See also CONTRASTSETTINGS, CHANNELSETTINGS, ONADJUSTCONTRAST,
+% REFRESHTILEIMAGES, TILECHANNELS.
 
 arguments
     obj
@@ -49,16 +53,20 @@ if isfield(options, "Rgb")
 end
 
 if isfield(options, "Scope")
-    obj.ContrastScope = options.Scope;
+    put(obj, "Scope", options.Scope, options.Channel);
 end
 
 if isfield(options, "Percentiles")
-    set_percentiles(obj, options.Percentiles);
+    percentiles = sort(min(max(options.Percentiles, 0), 100));
+
+    if all(isfinite(percentiles))
+        put(obj, "Percentiles", percentiles, options.Channel);
+    end
 end
 
 if isfield(options, "Gamma") && isfinite(options.Gamma) && options.Gamma > 0
     limits = HistologyImageBrowser.GammaLimits;
-    obj.DisplayGamma = min(max(options.Gamma, limits(1)), limits(2));
+    put(obj, "Gamma", min(max(options.Gamma, limits(1)), limits(2)), options.Channel);
 end
 
 if isfield(options, "Range")
@@ -71,12 +79,13 @@ end
 % would have no range and fall back to the percentiles.
 if isfield(options, "Mode")
     if options.Mode == "fixed"
-        seed_ranges(obj);
+        seed_ranges(obj, options.Channel);
     end
 
-    obj.ContrastMode = options.Mode;
-elseif isfield(options, "Rgb") && obj.ContrastMode == "fixed"
-    seed_ranges(obj);
+    put(obj, "Mode", options.Mode, options.Channel);
+elseif isfield(options, "Rgb") ...
+        && HistologyImageBrowser.channelSettings(obj.contrastSettings(), "rgb").Mode == "fixed"
+    seed_ranges(obj, "rgb");
 end
 
 if options.Live
@@ -92,15 +101,61 @@ obj.setStatus("Contrast: %s.", obj.describeContrast());
 
 end
 
+function put(obj, name, value, channel)
+%PUT Store one setting for one channel, or for all of them.
+% For all, what single channels had of their own goes, or the change would not
+% reach them.
+
+if channel ~= "all"
+    obj.ContrastChannels.(HistologyImageBrowser.contrastKey(channel)).(name) = value;
+    return
+end
+
+switch name
+    case "Mode"
+        obj.ContrastMode = value;
+    case "Percentiles"
+        obj.ContrastPercentiles = value;
+    case "Scope"
+        obj.ContrastScope = value;
+    case "Gamma"
+        obj.DisplayGamma = value;
+end
+
+obj.ContrastChannels = without(obj.ContrastChannels, name);
+
+end
+
+function channels = without(channels, name)
+%WITHOUT Drop one setting from every channel's own, and a channel left with none.
+
+for key = string(fieldnames(channels))'
+    if isfield(channels.(key), name)
+        channels.(key) = rmfield(channels.(key), name);
+    end
+
+    if isempty(fieldnames(channels.(key)))
+        channels = rmfield(channels, key);
+    end
+end
+
+end
+
 function set_range(obj, range, channel)
 %SET_RANGE Take a black and white point, in either order, or clear them.
 
 if all(isnan(range))
     if channel == "all"
         obj.ContrastRanges = struct();
-    elseif isfield(obj.ContrastRanges, channel)
-        obj.ContrastRanges = rmfield(obj.ContrastRanges, channel);
+        return
     end
+
+    if channel == "rgb"
+        channel = ["rgb", "red", "green", "blue"];
+    end
+
+    obj.ContrastRanges = rmfield(obj.ContrastRanges, ...
+        channel(isfield(obj.ContrastRanges, channel)));
 
     return
 end
@@ -130,18 +185,19 @@ end
 
 end
 
-function seed_ranges(obj)
-%SEED_RANGES Fix every channel of the marked tile at the points it is drawn with.
+function seed_ranges(obj, target)
+%SEED_RANGES Fix channels of the marked tile at the points they are drawn with:
+% the one TARGET names, with a composite's other colors, or "all" of them.
 % Taken from the percentiles, the way each channel is stretched before the
-% switch, so moving to a fixed range starts from the picture already on screen,
-% and moving one channel's range leaves the others looking as they did. A
-% channel that already has a range keeps it. With nothing on screen to measure,
+% switch, so moving to a fixed range starts from the picture already on screen.
+% A channel that already has a range keeps it. With nothing on screen to measure,
 % nothing is seeded and CONTRASTLIMITS goes on using the percentiles until a
 % range is given.
 
 settings = obj.contrastSettings();
 auto = settings;
 auto.Mode = "percentile";
+auto.Channels = without(auto.Channels, "Mode");
 
 row = obj.rowForStem(obj.activeRoiStem());
 
@@ -152,6 +208,11 @@ end
 imagePath = obj.resolveImagePath(row);
 
 for channel = obj.tileChannels(imagePath, settings)
+    if target ~= "all" && HistologyImageBrowser.contrastKey(channel.Key) ...
+            ~= HistologyImageBrowser.contrastKey(target)
+        continue
+    end
+
     if isfield(obj.ContrastRanges, channel.Key) ...
             && HistologyImageBrowser.isContrastRange(obj.ContrastRanges.(channel.Key))
         continue
@@ -211,20 +272,6 @@ blacks = arrayfun(@(c) ranges.(c)(1), colors);
 whites = arrayfun(@(c) ranges.(c)(2), colors);
 
 range = [min(blacks), max(whites)];
-
-end
-
-function set_percentiles(obj, percentiles)
-%SET_PERCENTILES Write the percentiles into the Display panel's fields.
-
-percentiles = sort(min(max(percentiles, 0), 100));
-
-if any(~isfinite(percentiles))
-    return
-end
-
-obj.LowPercentileField.Value = percentiles(1);
-obj.HighPercentileField.Value = percentiles(2);
 
 end
 

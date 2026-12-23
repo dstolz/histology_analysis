@@ -8,9 +8,10 @@ function onAdjustContrast(obj)
 %
 %   - a histogram of the marked tile, one per channel, with the black and
 %     white points drawn on it and the curve the pixels are mapped through;
-%   - Black and White, which fix a range in image units for the channel chosen
-%     above them, or for all of them, the same in every tile, so sections are
-%     compared on the same scale;
+%   - Channel, which everything below it is for: one channel, leaving the
+%     others as they are drawn, or all of them;
+%   - Black and White, which fix a range in image units, the same in every
+%     tile, so sections are compared on the same scale;
 %   - Gamma, for the dim end of the range;
 %   - Auto, the percentiles, measured on each tile or over all of them;
 %   - how an RGB composite is stretched: its colors together, keeping the
@@ -85,9 +86,9 @@ ui.Axes = uiaxes(grid);
 place(ui.Axes, 2, [1 3]);
 style_axes(ui.Axes);
 
-% -- Which channel the levels are for ----------------------------------------
+% -- Which channel the controls are for --------------------------------------
 % A merge's channels are different stains of unrelated brightness, and one
-% range for both would leave the dimmer one black, so each can have its own.
+% stretch for both would leave the dimmer one black, so each can have its own.
 % SYNCCONTRASTDIALOG fills the list from the marked tile.
 place(uilabel(grid, Text = "Channel"), 3, 1);
 
@@ -96,8 +97,9 @@ ui.ChannelDropDown = uidropdown(grid, ...
     ItemsData = {"all"}, ...
     ValueChangedFcn = @(src, ~) choose_channel(obj, string(src.Value)));
 place(ui.ChannelDropDown, 3, [2 3]);
-ui.ChannelDropDown.Tooltip = "Which channel Black and White set a range for. " + ...
-    "Each channel keeps its own range; All channels gives them one.";
+ui.ChannelDropDown.Tooltip = "Which channel the controls below are for. The others " + ...
+    "stay as they are; All channels changes them together. With the channels side by " + ...
+    "side, clicking one chooses it here too.";
 
 % -- Where black and white sit ---------------------------------------------
 [ui.BlackSlider, ui.BlackField] = level_row(grid, 4, "Black", ...
@@ -142,8 +144,8 @@ place(ui.GammaField, 6, 3);
 ui.GammaField.Tooltip = ui.GammaSlider.Tooltip;
 
 ui.GammaSlider.ValueChangingFcn = @(~, evt) move_gamma(obj, 2 ^ evt.Value);
-ui.GammaSlider.ValueChangedFcn = @(src, ~) obj.setContrast(Gamma = 2 ^ src.Value);
-ui.GammaField.ValueChangedFcn = @(src, ~) obj.setContrast(Gamma = src.Value);
+ui.GammaSlider.ValueChangedFcn = @(src, ~) change(obj, Gamma = 2 ^ src.Value);
+ui.GammaField.ValueChangedFcn = @(src, ~) change(obj, Gamma = src.Value);
 
 % Row 7 is a thin gap between the levels and the settings that choose them.
 
@@ -153,7 +155,7 @@ place(uilabel(grid, Text = "Method"), 8, 1);
 ui.ModeDropDown = uidropdown(grid, ...
     Items = HistologyImageBrowser.ContrastModeNames, ...
     ItemsData = num2cell(HistologyImageBrowser.ContrastModeCodes), ...
-    ValueChangedFcn = @(src, ~) obj.setContrast(Mode = string(src.Value)));
+    ValueChangedFcn = @(src, ~) change(obj, Mode = string(src.Value)));
 place(ui.ModeDropDown, 8, [2 3]);
 ui.ModeDropDown.Tooltip = "Auto takes black and white from the percentiles below; " + ...
     "a fixed range uses Black and White as set.";
@@ -183,7 +185,7 @@ place(uilabel(grid, Text = "Measured on"), 10, 1);
 ui.ScopeDropDown = uidropdown(grid, ...
     Items = HistologyImageBrowser.ContrastScopeNames, ...
     ItemsData = num2cell(HistologyImageBrowser.ContrastScopeCodes), ...
-    ValueChangedFcn = @(src, ~) obj.setContrast(Scope = string(src.Value)));
+    ValueChangedFcn = @(src, ~) change(obj, Scope = string(src.Value)));
 place(ui.ScopeDropDown, 10, [2 3]);
 ui.ScopeDropDown.Tooltip = "Each tile fills the range on its own. All tiles together " + ...
     "share one pair of points, so a dimmer section looks dimmer.";
@@ -209,7 +211,7 @@ place(buttonRow, 12, [1 3]);
 
 ui.AutoButton = uibutton(buttonRow, "push", Text = "Auto", ...
     Icon = browser_icon("wand"), ...
-    ButtonPushedFcn = @(~, ~) obj.setContrast(Mode = "percentile"));
+    ButtonPushedFcn = @(~, ~) change(obj, Mode = "percentile"));
 place(ui.AutoButton, 1, 1);
 ui.AutoButton.Tooltip = "Go back to the percentiles, leaving the fixed range set for later.";
 
@@ -217,8 +219,9 @@ ui.ResetButton = uibutton(buttonRow, "push", Text = "Reset", ...
     Icon = browser_icon("restore"), ...
     ButtonPushedFcn = @(~, ~) reset_contrast(obj));
 place(ui.ResetButton, 1, 2);
-ui.ResetButton.Tooltip = sprintf("Auto, %g to %g percentile of each tile, " + ...
-    "composites in balance, gamma 1, and no fixed range for any channel.", ...
+ui.ResetButton.Tooltip = sprintf("Put the chosen channel back to auto, %g to %g " + ...
+    "percentile of each tile, gamma 1, and no fixed range. Choose All channels to " + ...
+    "reset every one.", ...
     HistologyImageBrowser.DefaultContrastPercentiles);
 
 ui.CloseButton = uibutton(buttonRow, "push", Text = "Close", ...
@@ -243,7 +246,7 @@ ui.Note = uilabel(grid, ...
     FontSize = 11);
 place(ui.Note, 14, [1 3]);
 
-% What the histogram was last counted from, which channel the levels are for,
+% What the histogram was last counted from, which channel the controls are for,
 % and the state of a slider drag. SYNCCONTRASTDIALOG fills the first group in,
 % CHOOSE_CHANNEL the second, and MOVE_LEVEL and MOVE_GAMMA keep the third.
 ui.SourceKey = "";
@@ -293,8 +296,7 @@ function set_level(obj, index, value, live)
 % For the channel chosen in the window, or for all of them. The other point is
 % read off what the window shows rather than off the settings, because in Auto
 % the settings hold no range at all: the first move of either slider fixes the
-% range at the picture as it stands, with only the one point moved, and
-% SETCONTRAST fixes every other channel where it stands too.
+% range at the picture as it stands, with only the one point moved.
 
 if isempty(obj.ContrastWindow) || ~isvalid(obj.ContrastWindow)
     return
@@ -306,26 +308,42 @@ range = ui.ShownRange;
 range(index) = value;
 range = keep_apart(range, index, ui.SliderLimits);
 
-channel = ui.Channel;
+change(obj, Mode = "fixed", Range = range, Live = live);
+
+end
+
+function change(obj, varargin)
+%CHANGE Make a change through SETCONTRAST, for the channel chosen in the window.
+
+channel = obj.ContrastUi.Channel;
 
 if channel == ""
     channel = "all";
 end
 
-obj.setContrast(Mode = "fixed", Range = range, Channel = channel, Live = live);
+obj.setContrast(varargin{:}, Channel = channel);
 
 end
 
 function choose_channel(obj, key)
-%CHOOSE_CHANNEL Point Black and White at another channel, or at all of them.
-% Changes no setting: the sliders move to that channel's range and its
-% histogram comes forward.
+%CHOOSE_CHANNEL Point the controls at another channel, or at all of them.
+% Changes no setting: the controls move to that channel's and its histogram
+% comes forward. Side by side it is the same choice as clicking the channel, so
+% the Display panel's colormap and percentiles move to it too.
 
 if isempty(obj.ContrastWindow) || ~isvalid(obj.ContrastWindow)
     return
 end
 
 obj.ContrastUi.Channel = key;
+
+series = obj.ContrastUi.Series;
+series = series([series.Key] == key);
+
+if obj.channelsSplit() && ~isempty(series) && ~obj.RoiPlacing
+    obj.setRoiTarget(obj.activeRoiStem(), series(1).Page);
+end
+
 obj.syncContrastDialog();
 
 end
@@ -374,7 +392,7 @@ end
 mark_live(obj, true);
 finish = onCleanup(@() mark_live(obj, false));
 
-obj.setContrast(Gamma = gamma, Live = true);
+change(obj, Gamma = gamma, Live = true);
 
 end
 
@@ -424,23 +442,30 @@ function set_percentiles(obj)
 %SET_PERCENTILES Take both percentile fields as one change.
 
 ui = obj.ContrastUi;
-obj.setContrast(Percentiles = [ui.LowField.Value, ui.HighField.Value]);
+change(obj, Percentiles = [ui.LowField.Value, ui.HighField.Value]);
 
 end
 
 function reset_contrast(obj)
-%RESET_CONTRAST Go back to how the browser draws a tile when nothing is set.
-% Every channel's range goes, not only those on screen, so nothing set earlier
-% comes back the next time another channel is shown.
+%RESET_CONTRAST Put the chosen channel back to how the browser draws it when
+% nothing is set. Under All channels every channel's settings go, not only those
+% on screen, so nothing set earlier comes back the next time another is shown.
+% A composite is reset whole, whichever of its colors is chosen.
 
-obj.setContrast( ...
-    Mode = "percentile", ...
-    Range = [NaN NaN], ...
-    Channel = "all", ...
-    Percentiles = HistologyImageBrowser.DefaultContrastPercentiles, ...
-    Scope = "each", ...
-    Rgb = "linked", ...
-    Gamma = 1);
+channel = HistologyImageBrowser.contrastKey(obj.ContrastUi.Channel);
+defaults = { ...
+    "Mode", "percentile", ...
+    "Range", [NaN NaN], ...
+    "Channel", channel, ...
+    "Percentiles", HistologyImageBrowser.DefaultContrastPercentiles, ...
+    "Scope", "each", ...
+    "Gamma", 1};
+
+if ismember(channel, ["all", "rgb"])
+    defaults = [defaults, {"Rgb", "linked"}];
+end
+
+obj.setContrast(defaults{:});
 
 end
 

@@ -11,6 +11,7 @@ For each acquisition, the browser recognizes:
 |---|---|---|
 | `<stem>.czi` | microscope | Raw rendition. Displaying it needs Bio-Formats. |
 | `<stem>_proj.tif` | your export | Projection. This is the default rendition and the one profiles are measured from. |
+| `<stem>_proj-max.tif`, `_proj-sum.tif`, ... | [`make_czi_projections`](Image-Processing-Tools#make_czi_projections) | Projection that names its method. The browser leaves it out of the catalog. |
 | `<stem>_mid.tif` | your export | Mid-plane rendition (optional). |
 | `<stem>_composite.png` | your export | Composite rendition (optional). |
 | `<stem>_proj_roi.roi` | browser | The line ROI, in ImageJ's binary `.roi` format. |

@@ -1,7 +1,7 @@
 function refreshOverlays(obj)
 %REFRESHOVERLAYS Redraw the overlay of every tile on screen, in place.
-% Switching the sampling band, the line, the intensity shading, or the band
-% grid changes only the graphics drawn over each image; the pictures, their
+% Switching the sampling band, the line, the intensity shading, the band grid,
+% or the scale bar changes only the graphics drawn over each image; the pictures, their
 % contrast, and the axes around them are all unchanged. Rebuilding the tiled
 % layout for that would reread every image and restretch every pixel, so this
 % replaces just the tagged overlay objects and leaves everything else standing.
@@ -13,7 +13,7 @@ function refreshOverlays(obj)
 % have.
 %
 % A layout that hides the image tiles has nothing to redraw, and neither has an
-% empty selection; both leave the profile plot alone, because none of the four
+% empty selection; both leave the profile plot alone, because none of these
 % overlay options is drawn on it.
 %
 % See also REFRESHTILEOVERLAY, ONDISPLAYOPTIONCHANGED, DRAWROIOVERLAY.

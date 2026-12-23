@@ -14,7 +14,8 @@ function drawImageTile(obj, ax, row, tileColor, isActive, options)
 %   options.Handles: False on the side by side tiles that do not carry the
 %       draggable ROI handles, of which there is one set.
 %
-% See also DRAWTILES, TILECOLORS, DRAWROIOVERLAY, ATTACHROIEDITOR, ACTIVEROISTEM, MARKTILE.
+% See also DRAWTILES, TILECOLORS, DRAWROIOVERLAY, ATTACHROIEDITOR, DRAWSCALEBAR,
+% ACTIVEROISTEM, MARKTILE.
 
 arguments
     obj
@@ -29,7 +30,7 @@ end
 
 % Stamped before the first early return, so a blank tile is still
 % identifiable, and again once the picture is on it; see STAMP_TILE.
-stamp_tile(ax, row, tileColor, options, []);
+stamp_tile(ax, row, tileColor, options, [], NaN);
 
 title = tile_title(row);
 
@@ -63,7 +64,7 @@ end
 % them, because REFRESHTILEIMAGES may put a single channel in the same tile.
 hImage = image(ax, [1 imageSize(2)], [1 imageSize(1)], img, CDataMapping = "scaled");
 clim(ax, [0 1]);
-colormap(ax, resolve_colormap(obj.ColormapDropDown.Value));
+colormap(ax, obj.tileColormap(options.Page));
 
 % Hovering the picture used to raise a data tip over whatever was underneath
 % the pointer, which got in the way of reading the section and of dragging an
@@ -79,7 +80,8 @@ hImage.Tag = "tilePicture";
 % the picture is drawn therefore left every tile that actually had an image on
 % it anonymous, and only the blank ones identifiable -- the exact opposite of
 % what the stamp is for.
-stamp_tile(ax, row, tileColor, options, imageSize);
+stamp_tile(ax, row, tileColor, options, imageSize, ...
+    obj.tilePixelSize(row, imagePath, imageSize));
 
 axis(ax, "image");
 ax.XTick = [];
@@ -90,6 +92,12 @@ ax.Box = "on";
 ax.XColor = tileColor;
 ax.YColor = tileColor;
 
+% Channels side by side meet with nothing between them, so the section's frame
+% is only the lines along the top and the bottom.
+if options.ChannelName ~= ""
+    ax.YColor = "none";
+end
+
 hold(ax, "on");
 obj.drawRoiOverlay(ax, row, tileColor);
 
@@ -97,6 +105,7 @@ if options.Handles
     obj.attachRoiEditor(ax, row);
 end
 
+obj.drawScaleBar(ax);
 note_missing_metadata(ax, row);
 place_title(ax, title, tileColor);
 hold(ax, "off");
@@ -152,7 +161,7 @@ handle.UserData = string(label);
 
 end
 
-function stamp_tile(ax, row, tileColor, options, imageSize)
+function stamp_tile(ax, row, tileColor, options, imageSize, pixelSize)
 %STAMP_TILE Record on the axes which section it shows and in what color.
 % Anything reaching this axes later -- the ROI editor looking for its own tile,
 % an overlay redrawn mid-drag, a context menu item asked to act on the tile
@@ -160,11 +169,12 @@ function stamp_tile(ax, row, tileColor, options, imageSize)
 % recomputing the layout that produced it. TILESTEM, TILECOLOR, TILEPAGE and
 % TILESTAMP are the readers; this is the one writer, but for SETROITARGET, which
 % moves Handles from one channel to another. ImageSize is empty on a tile with
-% no picture, and Label is the title without the channel.
+% no picture, PixelSize is in microns and NaN when the image is not calibrated,
+% and Label is the title without the channel.
 
 ax.UserData = struct(Stem = string(row.Stem), TileColor = tileColor, ...
     Page = options.Page, Handles = options.Handles, ...
-    ImageSize = imageSize, Label = tile_title(row));
+    ImageSize = imageSize, PixelSize = pixelSize, Label = tile_title(row));
 
 end
 
@@ -188,21 +198,6 @@ text(ax, 0.02, 0.02, missing, ...
     Color = [0.95 0.95 0.95], ...
     BackgroundColor = [0.35 0.15 0.15], ...
     Margin = 2);
-
-end
-
-function cmap = resolve_colormap(name)
-%RESOLVE_COLORMAP Build the requested colormap, including two tinted ramps.
-
-switch string(name)
-    case "green"
-        cmap = [zeros(256, 1), linspace(0, 1, 256)', zeros(256, 1)];
-    case "magenta"
-        ramp = linspace(0, 1, 256)';
-        cmap = [ramp, zeros(256, 1), ramp];
-    otherwise
-        cmap = feval(char(name), 256);
-end
 
 end
 

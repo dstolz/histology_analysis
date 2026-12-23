@@ -91,8 +91,53 @@ if isnumeric(gamma) && isscalar(gamma) && isfinite(gamma) ...
     S.Gamma = double(gamma);
 end
 
-if S.Mode == "fixed" && isempty(fieldnames(S.Ranges))
+if isequal(S.Mode, "fixed") && isempty(fieldnames(S.Ranges))
     S.Mode = "percentile";
+end
+
+channels = field(candidate, "Channels");
+
+if isstruct(channels) && isscalar(channels)
+    S.Channels = checked_channels(channels, S);
+end
+
+end
+
+function channels = checked_channels(saved, S)
+%CHECKED_CHANNELS What single channels have of their own, each setting checked as
+% the ones for all channels are, by the same code. A bad one is dropped, and the
+% channel takes that setting from the ones for all channels.
+
+channels = struct();
+names = ["Mode", "Percentiles", "Scope", "Gamma"];
+
+for key = string(fieldnames(saved))'
+    own = saved.(key);
+
+    if ~HistologyImageBrowser.isChannelKey(key) || HistologyImageBrowser.contrastKey(key) ~= key ...
+            || ~isstruct(own) || ~isscalar(own)
+        continue
+    end
+
+    % The ranges this channel could be fixed to: with none, it is not fixed.
+    ranges = string(fieldnames(S.Ranges));
+    others = ranges(arrayfun(@(r) HistologyImageBrowser.contrastKey(r) ~= key, ranges));
+
+    blank = S;
+    blank.Ranges = rmfield(S.Ranges, others);
+
+    for name = names
+        blank.(name) = [];
+    end
+
+    checked = HistologyImageBrowser.decodeContrast( ...
+        rmfield(own, setdiff(string(fieldnames(own)), names)), blank);
+
+    for name = names
+        if ~isempty(checked.(name))
+            channels.(key).(name) = checked.(name);
+        end
+    end
 end
 
 end

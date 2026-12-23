@@ -32,7 +32,7 @@ addpath_nogit('c:/src/histology_analysis')
 
 That adds the whole repository, including `histology_browser/` and `ECM_Analysis/`. The
 functions in the table below live at the repository root, so a plain `addpath` of the root
-is enough for them alone.
+is enough for them alone, except `make_czi_projections`, which also needs `histology_browser/`.
 
 ## Histology browser
 
@@ -63,6 +63,7 @@ path (`ecm_export_for_r.m`, `ecm_analysis.R`).
 | [histologyLabeller.m](histologyLabeller.m) | Interactive montage browser for labeling image crops or paired image sets. |
 | [InteractiveAffineOverlay.m](InteractiveAffineOverlay.m) | Keyboard-driven affine overlay tool for aligning a foreground image onto a background image. |
 | [InteractiveRotator.m](InteractiveRotator.m) | Interactive image rotation helper used by other histology workflows. |
+| [make_czi_projections.m](make_czi_projections.m) | Projects `.czi` Z stacks (max, min, mean, median, sum, std) to calibrated TIFFs, `<stem>_proj-<method>.tif`, one page per channel. |
 | [organize_images_by_section_gui.m](organize_images_by_section_gui.m) | GUI for reorganizing images by tissue section. |
 | [parabola_offset.m](parabola_offset.m) | Computes offset curves and arc lengths for parabolic profile construction. |
 | [parseBfTiff.m](parseBfTiff.m) | Reads OME-TIFF data through Bio-Formats and returns image channels plus metadata. |
@@ -78,6 +79,6 @@ path (`ecm_export_for_r.m`, `ecm_analysis.R`).
 ## Dependencies
 
 - MATLAB with Image Processing Toolbox-style functionality.
-- Bio-Formats (`parseBfTiff.m`, `ECM_Analysis/` scripts that read OME-TIFF data).
+- Bio-Formats (`make_czi_projections.m`, `parseBfTiff.m`, `ECM_Analysis/` scripts that read OME-TIFF data).
 - [histology_browser/](histology_browser/) on the MATLAB path for `ECM_Analysis/`.
 - R, for `ECM_Analysis/ecm_analysis.R`.

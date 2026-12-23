@@ -18,6 +18,10 @@ function C = build_histology_image_catalog(rootPath, options)
 % it. Both are discovered, and the copy stored in the section folder itself is
 % preferred because that is where the ROI and values sidecars live.
 %
+% The projections of MAKE_CZI_PROJECTIONS (_proj-max, _proj-sum, ...) are left
+% out, with any sidecar measured from one: they are not a rendition the browser
+% shows, and must neither add a section nor stand in for its _proj image.
+%
 % Parameters
 %   rootPath: Root folder to scan recursively.
 %   options.metadataTable: Section tracker table, e.g. S.metadata.table from
@@ -121,6 +125,8 @@ end
 
 F = table(folder, name, stem, variant, roiLabel, kind, nameParsed, ...
     VariableNames = ["Folder", "Name", "Stem", "Variant", "RoiLabel", "Kind", "NameParsed"]);
+
+F = F(~startsWith(F.Variant, "proj-"), :);
 
 % Overlapping scan patterns (*.tif and *.tiff on a case-insensitive
 % filesystem) would otherwise double-count renditions.

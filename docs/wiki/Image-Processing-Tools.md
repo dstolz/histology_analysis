@@ -1,7 +1,7 @@
 # Image Processing Tools
 
-These are standalone functions and interactive helpers at the repository root. They predate the
-browser and are independent of it.
+These are standalone functions and interactive helpers at the repository root. Except for
+`make_czi_projections`, they predate the browser and are independent of it.
 
 > **Missing helpers.** Several of these call functions that are **not in this repository**:
 > `use_fig`, `use_fig_tiledlayout`, `titlef`, `ylabelf`, `colorcet`, and `parfor_progress`. The
@@ -13,6 +13,7 @@ browser and are independent of it.
 | Tool | Kind | Needs | Summary |
 |---|---|---|---|
 | [`extract_czi_metadata`](#extract_czi_metadata) | function | Bio-Formats | CZI acquisition metadata into a table / Excel |
+| [`make_czi_projections`](#make_czi_projections) | function | Bio-Formats, `histology_browser/` on the path | Project `.czi` Z stacks to calibrated TIFFs |
 | [`InteractiveAffineOverlay`](#interactiveaffineoverlay) | interactive class | IPT, R2022b+ | Align an image (e.g. an atlas plate) over a section with the keyboard |
 | [`InteractiveRotator`](#interactiverotator) | interactive class | IPT, `colorcet` | Rotate and flip an image until it's upright |
 | [`ThresholdAdjuster`](#thresholdadjuster) | interactive class | IPT, `colorcet` | Tune a threshold while watching the boundaries it produces |
@@ -56,6 +57,66 @@ T = extract_czi_metadata("D:/Scans", FileNameRegex = "WFA", ...
 
 Values that have one entry per channel are **de-duplicated**. Two channels with the same gain
 show one value, so don't read those columns as channel-aligned.
+
+## make_czi_projections
+
+This projects each `.czi` Z stack along Z and writes one TIFF per method, with one page per
+channel in the `.czi`'s channel order. Give it one file or a folder, which it searches
+recursively.
+
+```matlab
+T = make_czi_projections("D:/Scans", DryRun = true);               % what would be read and written
+T = make_czi_projections("D:/Scans");                              % <stem>_proj-max.tif beside each .czi
+T = make_czi_projections("D:/Scans", Method = ["max", "sum"], Planes = [2 4]);
+```
+
+| Option | Default |
+|---|---|
+| `Method` | `"max"`; any of `"max"`, `"min"`, `"mean"`, `"median"`, `"sum"`, `"std"` |
+| `Planes` | `[]` (all), or `[first last]`, counted from 1 |
+| `Channels` | `[]` (all), or a list, counted from 1 |
+| `OutputDir` | `""` (beside each `.czi`) |
+| `Overwrite` | `false`: a projection that is already there is skipped |
+| `DryRun` | `false`; `true` writes nothing and keeps no record |
+| `MedianBlockMB` | `256`; the memory one block of the median may take |
+
+**Every file names its method**: `<stem>_proj-max.tif`, `<stem>_proj-sum.tif`, and so on. The
+function never writes `<stem>_proj.tif`, even with `Overwrite = true`, because saved ROIs and
+profiles were measured from those files.
+
+> **`_proj.tif` doesn't say which projection it is.** The ones exported with the Fiji macro
+> `MACRO_Batch_genComposites` for GM6001 are **sums** (32-bit). The archived NIHL ECM ones are
+> **maxima** (8-bit). Compare a new projection only with images made by the same method.
+
+The browser doesn't list the `_proj-<method>` files, and they don't add sections to its catalog.
+To view and measure one there, copy it to `<stem>_proj.tif` for a section that has none.
+
+| Method | Pixels |
+|---|---|
+| `max`, `min`, `median` | the `.czi`'s own bit depth |
+| `mean`, `sum`, `std` | 32-bit floating point, so a sum can't saturate |
+
+The median of an even number of planes is the mean of the middle two, rounded in an integer
+image. `std` divides by N − 1, as ImageJ does. Nothing else is done to the pixels: no
+background subtraction, contrast stretching or rescaling.
+
+The pixel size is written where `imagej_pixel_size` and ImageJ read it. If the `.czi` has none,
+the file has none either, and its status says `uncalibrated`.
+
+The result `T` has one row per `.czi` and method: `Source`, `Method`, `Output`, `NPlanes`,
+`NChannels`, `Status` (`written`, `would write`, `skipped` or `failed`) and `Reason`. A bad file
+is a `failed` row, and the batch goes on. A `Planes` range or channel that a stack doesn't have
+is never clipped: it is a `failed` row in a folder, and an error for a single file.
+
+Tiles are stitched by Bio-Formats, as in Fiji. The slide's label and overview pictures are
+ignored. A file is skipped, with the reason, when it isn't one Z stack:
+
+- it has several scenes, or tiles that didn't stitch;
+- it has time points, angles, phases or illuminations;
+- it has a single plane;
+- another `.czi` of the same name would write the same file in `OutputDir`.
+
+Each `.czi` that is projected keeps a provenance record; see [Lab database](Lab-Database).
 
 ## InteractiveAffineOverlay
 

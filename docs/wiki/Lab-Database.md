@@ -24,6 +24,7 @@ These runs keep a provenance record:
 | Saving an ROI edit in the browser | `histology_analysis/roi_edit` | the image measured | the `.roi`, values and surface files |
 | ECM Browser **Save plot** / **Save data** | `histology_analysis/ecm_browser_plot` / `_data` | `sourceFiles` of the analysis | the file saved |
 | `crop_roi_image` | `histology_analysis/crop_roi_image` | the image, and the `.roi` file and its surface sidecar when the line is given as a file | the crop |
+| `make_czi_projections` (not with `DryRun = true`), one per `.czi` | `histology_analysis/make_czi_projections` | the `.czi` | the projections written |
 | `combine_values_csv(..., outCSV=)` | `histology_analysis/combine_values_csv` | the values files in the table, the tracker CSV | the combined CSV |
 
 `combine_values_csv` keeps a record only when it writes a file (`outCSV`); the browser's own
@@ -33,7 +34,7 @@ the table holds. A crop given its line as a struct keeps the line in the record'
 `parameters`, since there is no `.roi` file to name.
 
 A preview is not recorded: `batch_detect_brain_surface(..., DryRun = true)` writes no mark and
-keeps no record. The tests keep nothing in your outbox (see [Testing](#testing)).
+keeps no record, and `make_czi_projections(..., DryRun = true)` writes no projection and keeps none. The tests keep nothing in your outbox (see [Testing](#testing)).
 
 Each record is a JSON file in a `.provenance` folder next to the run's first output:
 `<folder>\.provenance\<time>_<step>_<id>.json`. Its format is `histology-provenance/1`. A
@@ -103,7 +104,7 @@ when the run ends. A timer of the client sends what waits, one record at a time,
 server answers. The timer starts when the histology browser or the ECM Browser opens, and when
 a run's record is kept, so a script with no window sends too (`histdb.start()` starts it by
 hand; `histdb.flush()` sends at once, after a run). Nothing is sent while
-`batch_detect_brain_surface` runs.
+`batch_detect_brain_surface` or `make_czi_projections` runs.
 
 Work done while the database was off can be recorded afterwards, from the records on disk:
 `histdb.backfill("D:/GM6001_HISTOLOGY")` puts every record the outbox doesn't hold yet into it.

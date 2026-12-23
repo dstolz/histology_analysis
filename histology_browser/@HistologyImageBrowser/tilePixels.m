@@ -100,6 +100,8 @@ if isempty(raw)
 end
 
 limits = obj.pageContrastLimits(page, raw, settings);
-img = HistologyImageBrowser.applyContrast(raw, limits, settings.Gamma);
+keys = HistologyImageBrowser.channelKeys(page, size(raw, 3), settings.Rgb);
+own = HistologyImageBrowser.channelSettings(settings, keys(1));
+img = HistologyImageBrowser.applyContrast(raw, limits, own.Gamma);
 
 end

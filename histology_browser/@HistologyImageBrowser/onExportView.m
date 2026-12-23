@@ -18,7 +18,8 @@ filters = { ...
     '*.tif', 'TIFF image (*.tif)'; ...
     '*.pdf', 'PDF document (*.pdf)'};
 
-[fileName, folderName] = uiputfile(filters, 'Export current view', 'histology_view.png');
+[fileName, folderName] = uiputfile(filters, 'Export current view', ...
+    char(obj.exportViewName() + ".png"));
 
 if isequal(fileName, 0)
     return

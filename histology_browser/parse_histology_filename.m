@@ -13,7 +13,9 @@ function info = parse_histology_filename(filename, options)
 %
 % Recognized trailing variant markers: _proj, _mid, _composite, and the
 % _values / _proj_<ROI>values / _roi / _proj_<ROI>_roi suffixes written by the
-% Fiji line-measure macro and by the browser's own ROI editor.
+% Fiji line-measure macro and by the browser's own ROI editor. The projections
+% MAKE_CZI_PROJECTIONS writes name their method, _proj-max, _proj-sum and so on,
+% and so do sidecars measured from one of them (_proj-max_values).
 %
 % A lab whose names follow a different convention supplies its own scheme
 % through pattern: a regular expression whose named tokens (?<Name>...) become
@@ -42,7 +44,8 @@ function info = parse_histology_filename(filename, options)
 %   info: Struct with fields
 %      - isValid: True when the stem matched the expected pattern.
 %      - stem: Base name with extension and variant markers removed.
-%      - variant: One of raw, proj, mid, or composite.
+%      - variant: One of raw, proj, mid, or composite, or proj-<method> (max,
+%        min, mean, median, sum, std) for a projection that names its method.
 %      - roi: ROI label recovered from a values or .roi filename, when
 %        present. A section's first ROI carries no label, so this is "" for
 %        it; HISTOLOGY_ROI_KEY turns that into the key it is filed under.
@@ -187,6 +190,7 @@ function [stem, variant, roi] = strip_markers(stem)
 %   <base>_proj_roi.roi / <base>_proj_<ROI>_roi.roi
 %   <base>_values / <base>_proj_values
 %   <base>_proj_<ROI>_values / <base>_proj_<ROI>values   (macro omits the "_")
+% and the <base>_proj-<method> of MAKE_CZI_PROJECTIONS in place of <base>_proj.
 
 roi = "";
 variant = "raw";
@@ -197,8 +201,8 @@ variant = "raw";
 % cannot be mistaken for part of the stem. The label part is allowed to be
 % empty because a section's first ROI is written without one.
 for suffix = ["values", "roi"]
-    token = regexp(stem, "^(?<base>.*?)_proj_(?<roi>\w*?)_?" + suffix + "$", ...
-        "names", "once");
+    token = regexp(stem, "^(?<base>.*?)_(?<variant>proj(?:-(?:max|min|mean|median|sum|std))?)" + ...
+        "_(?<roi>\w*?)_?" + suffix + "$", "names", "once");
 
     if isempty(token)
         continue
@@ -206,7 +210,7 @@ for suffix = ["values", "roi"]
 
     stem = string(token.base);
     roi = string(token.roi);
-    variant = "proj";
+    variant = string(token.variant);
 
     return
 end
@@ -219,7 +223,8 @@ if endsWith(stem, "_roi")
     stem = extractBefore(stem, strlength(stem) - 3);
 end
 
-markers = ["proj", "mid", "composite"];
+markers = ["proj", "mid", "composite", ...
+    "proj-" + ["max", "min", "mean", "median", "sum", "std"]];
 
 for iMarker = 1:numel(markers)
     thisMarker = markers(iMarker);

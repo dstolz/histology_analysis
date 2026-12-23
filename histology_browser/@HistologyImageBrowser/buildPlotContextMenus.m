@@ -44,7 +44,10 @@ choice(obj, obj.TileContextMenu, obj.VariantDropDown, "Image", Separator = true)
 choice(obj, obj.TileContextMenu, obj.ChannelDropDown, "Channel");
 item(obj, obj.TileContextMenu, "Next Channel", "nextChannel", ...
     @() obj.runShortcut("nextChannel"));
-choice(obj, obj.TileContextMenu, obj.ColormapDropDown, "Colormap");
+
+% Of the channel under the pointer, which side by side need not be the one the
+% panel's list is showing.
+obj.buildColormapMenu(obj.TileContextMenu, @() obj.clickedPage());
 choice(obj, obj.TileContextMenu, obj.BackgroundDropDown, "Background");
 
 % The window shows the histogram of the marked tile, so the item marks the tile
@@ -61,6 +64,7 @@ toggle(obj, obj.TileContextMenu, obj.ColorByIntensityCheck, "Shade ROI by Intens
 toggle(obj, obj.TileContextMenu, obj.ShowBandGridCheck, "Band Grid");
 toggle(obj, obj.TileContextMenu, obj.ShowSurfaceCheck, "Brain Surface Marks", ...
     "toggleSurfaceOverlay");
+toggle(obj, obj.TileContextMenu, obj.ShowScaleBarCheck, "Scale Bar");
 
 % -- This tile's ROI ------------------------------------------------------
 % These three are the reason the clicked tile is recorded at all: they are the
@@ -230,6 +234,9 @@ end
 
 heading.Text = "Section:  " + stem;
 
+% The Colormap submenu is about the channel that was clicked.
+obj.syncDisplayMenu();
+
 end
 
 function ax = clicked_axes(obj, evt)
@@ -309,11 +316,11 @@ end
 function adjust_clicked_contrast(obj)
 %ADJUST_CLICKED_CONTRAST Open the Adjust Contrast window on the tile under the
 % pointer.
-% Except while an ROI is being edited. Moving the mark then means leaving that
-% edit, with a prompt about saving it, and looking at a histogram is no reason
-% to ask; the window opens on the edited tile instead.
+% Except while another section's ROI is being edited. Moving the mark then means
+% leaving that edit, with a prompt about saving it, and looking at a histogram is
+% no reason to ask; the window opens on the edited section instead.
 
-if obj.RoiEditStem == ""
+if ismember(obj.RoiEditStem, ["", HistologyImageBrowser.tileStem(obj.ContextAxes)])
     target_clicked_tile(obj);
 end
 

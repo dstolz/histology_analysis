@@ -17,9 +17,9 @@ setpref(group, "SheetUrl", obj.SheetUrl);
 setpref(group, "SheetTab", obj.SheetTab);
 setpref(group, "SheetCredentials", obj.SheetCredentials);
 setpref(group, "Variant", obj.VariantDropDown.Value);
-setpref(group, "Colormap", obj.ColormapDropDown.Value);
-setpref(group, "LowPercentile", obj.LowPercentileField.Value);
-setpref(group, "HighPercentile", obj.HighPercentileField.Value);
+setpref(group, "Colormap", join(obj.Colormaps, ","));
+setpref(group, "LowPercentile", obj.ContrastPercentiles(1));
+setpref(group, "HighPercentile", obj.ContrastPercentiles(2));
 
 % The whole contrast, as the Adjust Contrast window set it, percentiles and all.
 % A fixed range is in the units of the images it was set on, so it is kept for
@@ -37,6 +37,7 @@ setpref(group, "ShowBand", obj.ShowBandCheck.Value);
 setpref(group, "ShowBandGrid", obj.ShowBandGridCheck.Value);
 setpref(group, "ColorByIntensity", obj.ColorByIntensityCheck.Value);
 setpref(group, "ShowSurface", obj.ShowSurfaceCheck.Value);
+setpref(group, "ShowScaleBar", obj.ShowScaleBarCheck.Value);
 setpref(group, "ProfileLayout", obj.ProfileLayoutDropDown.Value);
 setpref(group, "ProfileSize", obj.ProfileSizeField.Value);
 setpref(group, "ProfileNorm", obj.ProfileNormDropDown.Value);
@@ -57,7 +58,8 @@ setpref(group, "FilenamePattern", obj.FilenamePattern);
 
 % Which colormap reads best is a property of the stain rather than of one
 % sitting, so the per-stain choices carry over too. They are written as two
-% string arrays rather than a map, so what prefs hold stays a plain value.
+% string arrays rather than a map, so what prefs hold stays a plain value, with
+% the colormaps of a stain's channels joined by commas.
 setpref(group, "ColormapStains", obj.ColormapStains);
 setpref(group, "ColormapChoices", obj.ColormapChoices);
 

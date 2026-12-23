@@ -32,6 +32,9 @@ for iMirror = 1:numel(obj.DisplayMirrors)
         case "choice"
             sync_choice(obj, M);
 
+        case "colormap"
+            sync_colormap(obj, M);
+
         case "toggle"
             M.Menu.Checked = matlab.lang.OnOffSwitchState(logical(M.Controls{1}.Value));
             M.Menu.Enable = M.Controls{1}.Enable;
@@ -68,6 +71,31 @@ children = M.Menu.Children;
 for iChild = 1:numel(children)
     children(iChild).Checked = ...
         matlab.lang.OnOffSwitchState(isequal(children(iChild).UserData, control.Value));
+end
+
+end
+
+function sync_colormap(obj, M)
+%SYNC_COLORMAP Check the colormap of the channel a Colormap submenu acts on, and
+% name that channel when there are several.
+
+pageOf = M.Menu.UserData;
+page = pageOf();
+inUse = "";
+M.Menu.Text = M.Label;
+
+if ~isnan(page)
+    inUse = obj.pageColormap(page);
+
+    if numel(obj.listedChannels()) > 1
+        M.Menu.Text = M.Label + ":  " + obj.channelLabel(page);
+    end
+end
+
+M.Menu.Enable = M.Controls{1}.Enable;
+
+for child = M.Menu.Children'
+    child.Checked = matlab.lang.OnOffSwitchState(string(child.Text) == inUse);
 end
 
 end
