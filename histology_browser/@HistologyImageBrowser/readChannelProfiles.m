@@ -13,6 +13,12 @@ function [channels, note] = readChannelProfiles(obj, row, key, P)
 % exact, and it holds whichever calibration the values file was written with.
 % The brain surface mark of channel 1 is therefore theirs as well.
 %
+% That needs the values file to have been measured under the line now on disk,
+% and a line moved in Fiji keeps its old values file. A values file with another
+% number of samples than the line has pixels is of another line, so the other
+% channels are left out. A .roi file that is only newer than its values file may
+% have been copied rather than moved, so that is reported and nothing left out.
+%
 % An unsaved line is measured where it is on screen, because ROIFORROW and
 % READPROFILE both give the unsaved geometry its due. Measurements are kept per
 % image and line, so redrawing the plot reads nothing, and the pages of the
@@ -26,8 +32,9 @@ function [channels, note] = readChannelProfiles(obj, row, key, P)
 % Returns
 %   channels: Struct array with fields page, name, distance, and intensity,
 %       channel 1 first. Empty when the ROI has no profile.
-%   note: Why the other channels are missing, or "" when none are. An image
-%       with a single channel is missing nothing.
+%   note: Why the other channels are missing, or, when they are not, why they
+%       may not be of the same line as channel 1. "" when there is nothing to
+%       say. An image with a single channel is missing nothing.
 %
 % See also READPROFILE, MEASURE_LINE_PROFILE, MEASUREIMAGEPATH, CHANNELNAMES.
 
@@ -45,7 +52,7 @@ if ~P.hasData
     return
 end
 
-[others, note] = measure_others(obj, row, key);
+[others, note] = measure_others(obj, row, key, numel(P.intensity));
 
 names = HistologyImageBrowser.channelNames(row.Stain, numel(others) + 1);
 
@@ -62,8 +69,9 @@ end
 
 end
 
-function [others, note] = measure_others(obj, row, key)
+function [others, note] = measure_others(obj, row, key, nSamples)
 %MEASURE_OTHERS Mean intensity along the line in channel 2 and up, one cell each.
+% NSAMPLES is how many samples channel 1 has.
 
 others = {};
 note = "";
@@ -82,10 +90,22 @@ if ~R.isValid || ~R.isLine
     return
 end
 
+% One sample per pixel of line, both ends included, as MEASURE_LINE_PROFILE
+% takes them. Fiji's own count can differ by a sample or two.
+nExpected = max(2, round(hypot(R.x2 - R.x1, R.y2 - R.y1)) + 1);
+
+if abs(nSamples - nExpected) > 2
+    note = "the line and the values file disagree; re-save the ROI to measure both under one line";
+    return
+end
+
+lineNote = newer_line_note(obj, row, key);
+
 cacheKey = char(imagePath + sprintf("|%.8g", R.x1, R.y1, R.x2, R.y2, R.strokeWidth));
 
 if isKey(obj.ChannelProfileCache, cacheKey)
     others = obj.ChannelProfileCache(cacheKey);
+    note = channels_note(others, lineNote);
     return
 end
 
@@ -111,6 +131,54 @@ end
 
 others = measured;
 obj.ChannelProfileCache(cacheKey) = others;
+note = channels_note(others, lineNote);
+
+end
+
+function note = channels_note(others, lineNote)
+%CHANNELS_NOTE The remark on the line, for an image that has other channels.
+% With channel 1 alone there is nothing measured under the newer line.
+
+note = "";
+
+if ~isempty(others)
+    note = lineNote;
+end
+
+end
+
+function note = newer_line_note(obj, row, key)
+%NEWER_LINE_NOTE Remark on a .roi file written well after its values file.
+% The line-measure macro and a save in this browser write the two within
+% seconds of each other, so a minute apart is two separate pieces of work. An
+% unsaved profile was measured under the line on screen and has no file to be
+% older than.
+
+note = "";
+
+if obj.isEditingRoi(row, key) && isfield(obj.RoiPreview, "hasData") && obj.RoiPreview.hasData
+    return
+end
+
+entry = obj.roiEntry(row, key);
+
+if entry.roiPath == "" || entry.valuesPath == ""
+    return
+end
+
+roiFile = dir(entry.roiPath);
+valuesFile = dir(entry.valuesPath);
+
+if ~isscalar(roiFile) || ~isscalar(valuesFile)
+    return
+end
+
+minutesLater = (roiFile.datenum - valuesFile.datenum) * 24 * 60;
+
+if minutesLater > 1
+    note = "the .roi file is newer than the values file; if the line was moved, " ...
+        + "re-save the ROI to measure every channel under one line";
+end
 
 end
 
@@ -126,6 +194,11 @@ end
 
 pages = {};
 [~, name, ext] = fileparts(imagePath);
+
+if lower(string(ext)) == ".czi"
+    error("HistologyImageBrowser:rawChannels", ...
+        "the other channels of a raw .czi are not measured; export its projection");
+end
 
 if ismember(lower(string(ext)), [".tif", ".tiff"])
     nPages = numel(imfinfo(imagePath));

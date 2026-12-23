@@ -24,6 +24,10 @@ function renderProfilePlot(obj, ax)
 % carry. Under "From brain surface" every rule lands on zero and they draw as
 % one, which is exactly what that alignment is claiming.
 %
+% The axes say what they show: the title names the channel wherever the traces
+% are all of one, the distance axis is in the unit READPROFILE found for the
+% traces drawn, and a normalized intensity axis says what it was measured over.
+%
 % Parameters
 %   ax: Axes to draw into. The browser's own profile axes when omitted;
 %       ONOPENINFIGURE passes the axes of the figure it opens, so the plot
@@ -104,8 +108,8 @@ N = obj.normalizeProfiles(struct([]), ...
     Distance = obj.profileDistance(), ...
     Scope = obj.profileScope());
 
-xlabel(ax, N.xLabel);
-ylabel(ax, N.yLabel);
+xlabel(ax, distance_label(N, strings(1, 0)));
+ylabel(ax, intensity_label(N));
 
 if ~obj.showProfile()
     return
@@ -120,7 +124,7 @@ end
 nDrawn = min(height(rows), max(1, round(obj.MaxTilesField.Value)));
 wanted = obj.profileChannels();
 
-[traces, missingLabels, partialLabels] = read_traces(obj, rows, nDrawn, wanted ~= "first");
+[traces, missingLabels, remarks] = read_traces(obj, rows, nDrawn, wanted ~= "first");
 
 if isempty(traces)
     text(ax, 0.5, 0.5, no_profile_message(missingLabels), ...
@@ -138,11 +142,19 @@ N = obj.normalizeProfiles(traces, ...
     Distance = obj.profileDistance(), ...
     Scope = obj.profileScope());
 
+% Before any other axes is added, because those take their labels from this one.
+xlabel(ax, distance_label(N, unique([N.profiles.unit], "stable")));
+
 channels = unique([N.profiles.channel]);
 together = wanted == "overlay" && numel(channels) > 1;
 apart = wanted == "separate" && numel(channels) > 1;
 
 profiles = style_traces(N.profiles, nDrawn, together);
+
+% Whether the legend, described below, would hold too many names to be read.
+isNamed = [profiles.channel] == channels(1) | (together && nDrawn == 1);
+nNamed = sum(isNamed);
+crowded = nNamed > 12;
 
 if apart
     for iChannel = 1:numel(channels)
@@ -151,7 +163,7 @@ if apart
         end
 
         shown = profiles([profiles.channel] == channels(iChannel));
-        draw_traces(obj, allAxes(iChannel), shown);
+        draw_traces(obj, allAxes(iChannel), shown, crowded);
         title(allAxes(iChannel), channel_title(shown), ...
             Interpreter = "none", FontWeight = "normal", Color = ax.XColor);
     end
@@ -159,7 +171,12 @@ if apart
     % The same lines are on every axes, so they are read at one depth.
     linkaxes(allAxes, "x");
 else
-    draw_traces(obj, ax, profiles);
+    draw_traces(obj, ax, profiles, crowded);
+
+    if ~together
+        title(ax, channel_title(profiles), ...
+            Interpreter = "none", FontWeight = "normal", Color = ax.XColor);
+    end
 end
 
 % The traces are named rather than the axes being asked what is on it, so the
@@ -178,7 +195,7 @@ if together && nDrawn > 1
         FontWeight = "normal", Color = ax.XColor);
 end
 
-if numel(named) <= 12
+if ~crowded
     legend(ax, named, Interpreter = "none", Location = "best", Box = "off");
 end
 
@@ -186,16 +203,75 @@ end
 % sections contributed nothing, or that some of them are sitting on their line
 % start because no surface was ever marked on them, so both are stated on the
 % axes rather than left to be inferred from a plot that looks complete.
-lines = notes(missingLabels, partialLabels, N);
+lines = notes(missingLabels, remarks, N);
+
+if crowded
+    lines(end + 1, 1) = sprintf("%d names are too many for a legend: point at a trace for its name", ...
+        nNamed);
+end
 
 if ~isempty(lines)
-    text(ax, 0.99, 0.99, join(lines, "; "), ...
+    text(ax, 0.99, 0.99, lines, ...
         Units = "normalized", ...
         HorizontalAlignment = "right", ...
         VerticalAlignment = "top", ...
         Interpreter = "none", ...
         FontSize = 8, ...
         Color = [0.4 0.4 0.4]);
+end
+
+end
+
+function label = distance_label(N, units)
+%DISTANCE_LABEL Name the distance axis, in the unit of the traces on it.
+% The label comes with the unit of a calibrated image on it, which is taken off
+% and replaced by what the traces are in. A percentage has no unit to replace.
+
+label = N.xLabel;
+
+if N.distance == "percent"
+    return
+end
+
+label = replace(label, " (\mum)", "");
+
+if isempty(units)
+    return
+end
+
+if ~isscalar(units)
+    label = label + " (mixed units)";
+elseif units == "um"
+    label = label + " (\mum)";
+elseif units == "pixel"
+    label = label + " (pixels)";
+elseif units == "unknown"
+    label = label + " (unit unknown)";
+else
+    % Whatever the image calls its unit is text, not markup.
+    label = label + " (" + regexprep(units, "([\\_^{}])", "\\$1") + ")";
+end
+
+end
+
+function label = intensity_label(N)
+%INTENSITY_LABEL Name the intensity axis, and what it was normalized over.
+% Traces each scaled to their own range cannot be compared in height and traces
+% scaled together can, and the numbers on the axis look the same either way.
+
+label = N.yLabel;
+
+if N.normalization == "none"
+    return
+end
+
+scope = lower(HistologyImageBrowser.ProfileScopeNames( ...
+    HistologyImageBrowser.ProfileScopeCodes == N.scope));
+
+if endsWith(label, ")")
+    label = extractBefore(label, strlength(label)) + ", " + scope + ")";
+else
+    label = label + " (" + scope + ")";
 end
 
 end
@@ -250,8 +326,10 @@ end
 
 end
 
-function draw_traces(obj, ax, profiles)
+function draw_traces(obj, ax, profiles, withNames)
 %DRAW_TRACES Draw styled traces, and their surface rules, on one axes.
+% WITHNAMES has each trace give its name when it is pointed at, for a plot that
+% has no legend to give it.
 
 hold(ax, "on");
 
@@ -260,7 +338,7 @@ for iTrace = 1:numel(profiles)
     n = numel(T.distance);
 
     % A dozen markers a trace, enough to name it and too few to hide it.
-    plot(ax, T.distance, T.intensity, ...
+    drawn = plot(ax, T.distance, T.intensity, ...
         LineWidth = 1.25, ...
         LineStyle = T.stroke, ...
         Color = T.color, ...
@@ -268,6 +346,10 @@ for iTrace = 1:numel(profiles)
         MarkerSize = 5, ...
         MarkerIndices = unique(round(linspace(1, n, min(n, 12)))), ...
         DisplayName = T.label);
+
+    if withNames
+        name_trace(drawn, T);
+    end
 end
 
 % Drawn after the traces so a rule sits over the curve it belongs to.
@@ -278,6 +360,30 @@ end
 hold(ax, "off");
 
 axis(ax, "tight");
+
+end
+
+function name_trace(drawn, T)
+%NAME_TRACE Put a trace's name, and its channel, on its data tips.
+
+n = numel(T.distance);
+
+% A single value would be read as the name of a property of the line.
+if n < 2
+    return
+end
+
+name = T.label;
+
+if ~contains(name, T.channelName)
+    name = name + "  " + T.channelName;
+end
+
+tip = drawn.DataTipTemplate;
+tip.Interpreter = "none";
+tip.DataTipRows(1).Label = "Distance";
+tip.DataTipRows(2).Label = "Intensity";
+tip.DataTipRows(end + 1) = dataTipTextRow("Trace", repmat(name, n, 1));
 
 end
 
@@ -306,8 +412,8 @@ key = join(parts, ",   ");
 
 end
 
-function lines = notes(missingLabels, partialLabels, N)
-%NOTES Collect what the plot has to say about what is not on it.
+function lines = notes(missingLabels, remarks, N)
+%NOTES Collect what the plot has to say about what is not on it, one line each.
 
 lines = strings(0, 1);
 
@@ -315,8 +421,16 @@ if ~isempty(missingLabels)
     lines(end + 1, 1) = label_note("No profile", missingLabels);
 end
 
-if ~isempty(partialLabels)
-    lines(end + 1, 1) = label_note("Channel 1 only", partialLabels);
+% The lines a remark holds for are named together, after the remark.
+for remark = unique([remarks.text], "stable")
+    lines(end + 1, 1) = label_note(remark, ...
+        [remarks([remarks.text] == remark).label]); %#ok<AGROW>
+end
+
+units = unique([N.profiles.unit], "stable");
+
+if N.distance ~= "percent" && ~isscalar(units)
+    lines(end + 1, 1) = "Distances are in different units: " + join(units, ", ");
 end
 
 % Only under the alignment that needed a mark. Under every other distance
@@ -355,7 +469,7 @@ end
 
 end
 
-function [traces, missingLabels, partialLabels] = read_traces(obj, rows, nDrawn, everyChannel)
+function [traces, missingLabels, remarks] = read_traces(obj, rows, nDrawn, everyChannel)
 %READ_TRACES Collect the profiles that have data, and name the ones that do not.
 % Each trace carries the color index, the stroke index, and the legend entry it
 % earns, so the drawing pass never has to look at the catalog again -- which
@@ -365,15 +479,16 @@ function [traces, missingLabels, partialLabels] = read_traces(obj, rows, nDrawn,
 % row to line up against in the first place.
 %
 % With EVERYCHANNEL each ROI contributes a trace per channel of its image, and
-% the ones whose other channels could not be measured are named too. Without
-% it only the values files are read, and no image.
+% REMARKS says of which lines the other channels are missing or in doubt, and
+% why. Without it only the values files are read, and no image's pixels.
 
 % Declared with its fields rather than as a bare empty struct, so the first
 % append lands in an array that already has the shape it is growing.
 traces = struct(distance = {}, intensity = {}, surface = {}, ...
-    colorIndex = {}, strokeIndex = {}, label = {}, channel = {}, channelName = {});
+    colorIndex = {}, strokeIndex = {}, label = {}, channel = {}, channelName = {}, ...
+    unit = {});
 missingLabels = strings(0, 1);
-partialLabels = strings(0, 1);
+remarks = struct(label = {}, text = {});
 nMeasured = obj.ChannelProfileCache.Count;
 
 for iRow = 1:nDrawn
@@ -401,10 +516,16 @@ for iRow = 1:nDrawn
             [channels, note] = obj.readChannelProfiles(row, keys(iKey), P);
 
             if note ~= ""
-                partialLabels(end + 1) = label; %#ok<AGROW>
+                if isscalar(channels)
+                    note = "Channel 1 only (" + note + ")";
+                else
+                    note = "Check the line (" + note + ")";
+                end
+
+                remarks(end + 1) = struct(label = label, text = note); %#ok<AGROW>
             end
         else
-            channels = struct(page = 1, name = "", ...
+            channels = struct(page = 1, name = "Channel 1", ...
                 distance = double(P.distance(:)), intensity = double(P.intensity(:)));
         end
 
@@ -423,7 +544,8 @@ for iRow = 1:nDrawn
                 strokeIndex = iKey, ...
                 label = label, ...
                 channel = channel.page, ...
-                channelName = channel.name); %#ok<AGROW>
+                channelName = channel.name, ...
+                unit = P.unit); %#ok<AGROW>
         end
     end
 end

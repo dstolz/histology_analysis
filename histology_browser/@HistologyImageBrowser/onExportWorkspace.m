@@ -17,12 +17,22 @@ function onExportWorkspace(obj, variableName, scope)
 %
 % Profile is channel 1, as the values files hold it. ChannelProfiles is every
 % channel under the same line, as the profile plot shows them, one row per
-% channel and sample, with the channel's number and name on each.
+% channel and sample, with the channel's number and name on each. Where the
+% other channels are missing, or may be of another line than channel 1,
+% ChannelNote says why, and the finishing message says how many rows that is.
+%
+% Every row names the files of its own ROI: RoiPath and ValuesPath, "" for one
+% that does not exist. ValuesPaths is every values file of the section.
+% MeasuredImagePath is the image that the coordinates, the calibration and the
+% profiles belong to; ImagePath is the rendition on screen, named by Variant,
+% and may be another image of another size.
 %
 % The brain surface mark comes out beside the geometry, as an offset along the
 % line and as the image point that offset lands on. It is what an alignment
 % across sections is done on, and reading it back out of the sidecars at the
 % command line would mean reimplementing here what ROIFORROW already resolves.
+% SurfaceDistance is the same mark on the profile's own distance axis, so a
+% trace can be aligned on it without converting.
 %
 % ROI coordinates are exported in pixels, as they are stored and as the overlay
 % draws them, with the calibration beside them rather than applied to them.
@@ -107,7 +117,7 @@ end
 obj.setBusy("Building a table of %d section(s) with their profiles ...", height(rows));
 
 try
-    T = build_export_table(obj, rows);
+    [T, counts] = build_export_table(obj, rows);
 catch ME
     obj.setError("Export to the workspace failed: %s", ME.message);
     uialert(obj.Fig, ME.message, "Export Failed");
@@ -122,13 +132,49 @@ fprintf("\n%s =\n\n", variableName);
 head(T);
 
 if replacing
-    obj.setWarning("Exported %d ROI(s) from %d section(s) to ""%s"", replacing what was there.", ...
-        height(T), height(rows), variableName);
+    place = "replacing what was there";
+else
+    place = "in the base workspace";
+end
+
+message = sprintf("Exported %d row(s) from %d section(s) to ""%s"", %s: %s.", ...
+    height(T), height(rows), variableName, place, describe_counts(counts));
+
+% A row with channel 1 alone looks the same as one of a single-channel image,
+% so the ones that are missing something are counted out loud.
+if counts.nChannelOneOnly > 0
+    message = message + sprintf(" %d ROI(s) have channel 1 only; see ChannelNote.", ...
+        counts.nChannelOneOnly);
+end
+
+if counts.nDoubtfulLine > 0
+    message = message + sprintf(" %d ROI(s) have a line newer than their values; see ChannelNote.", ...
+        counts.nDoubtfulLine);
+end
+
+if replacing || counts.nChannelOneOnly > 0 || counts.nDoubtfulLine > 0
+    obj.setWarning(message);
     return
 end
 
-obj.setSuccess("Exported %d ROI(s) from %d section(s) to ""%s"" in the base workspace.", ...
-    height(T), height(rows), variableName);
+obj.setSuccess(message);
+
+end
+
+function text = describe_counts(counts)
+%DESCRIBE_COUNTS Say how many rows hold a profile, and what the others are.
+% A section without an ROI has a row too, so the number of rows alone would
+% read as that many measured lines.
+
+text = sprintf("%d ROI(s) with a profile", counts.nMeasured);
+
+if counts.nUnmeasured > 0
+    text = text + sprintf(", %d ROI(s) without a profile", counts.nUnmeasured);
+end
+
+if counts.nBare > 0
+    text = text + sprintf(", %d section(s) without an ROI", counts.nBare);
+end
 
 end
 
@@ -170,19 +216,15 @@ end
 function tf = confirm_overwrite(obj, name)
 %CONFIRM_OVERWRITE Ask before replacing a variable that is already there.
 
-choice = uiconfirm(obj.Fig, ...
+choice = obj.confirm( ...
     """" + name + """ already exists in the base workspace. Replace it?", ...
-    "Replace Variable", ...
-    Options = ["Replace", "Cancel"], ...
-    DefaultOption = "Cancel", ...
-    CancelOption = "Cancel", ...
-    Icon = "warning");
+    "Replace Variable", ["Replace", "Cancel"], "Cancel", "Cancel");
 
-tf = string(choice) == "Replace";
+tf = choice == "Replace";
 
 end
 
-function T = build_export_table(obj, rows)
+function [T, counts] = build_export_table(obj, rows)
 %BUILD_EXPORT_TABLE Assemble one row per ROI of each selected section.
 % Columns the catalog already carries are copied across rather than rebuilt, so
 % an exported column cannot come out under a different name or a different type
@@ -195,6 +237,8 @@ function T = build_export_table(obj, rows)
 % where a dropdown was left, and dropped the rest of the measurements without
 % saying so. The section's own columns repeat down its ROIs, which is what
 % makes the table joinable and groupable on either.
+%
+% COUNTS says what the rows are, for the message and the table's description.
 
 tokens = ["Stem", "SubjectID", "SampleID", "SectionID", "Hemisphere", ...
     "Stain", "ZPlane", "DateCode", "ImageNumber", "Protocol", "Series", "NameParsed"];
@@ -205,29 +249,40 @@ tokens = ["Stem", "SubjectID", "SampleID", "SectionID", "Hemisphere", ...
 tracker = ["Status", "InTracker", "AtlasPlate", "Content", "Slide", ...
     "SliceID", "ImageDate", "LaserPower", "ProcessingID", "Notes"];
 
-[nSections, rows, keys] = expand_by_roi(obj, rows);
+[nSections, rows, keys, hasRoi] = expand_by_roi(obj, rows);
 
-% Read once and handed to both the geometry and the profile, because a
-% profile's distance axis is in the same unit as the pixel size that measured
-% it and neither should be able to report a different one.
-C = calibrations(obj, rows);
+% Resolved once, so the image a row names is the one its calibration is of.
+measuredPaths = measured_images(obj, rows);
+C = calibrations(measuredPaths);
 
 T = [ ...
     pick_columns(rows, tokens), ...
     roi_identity(obj, keys), ...
-    source_files(obj, rows), ...
+    source_files(obj, rows, keys, measuredPaths), ...
     pick_columns(rows, tracker), ...
     roi_geometry(obj, rows, C, keys), ...
     profile_column(obj, rows, C, keys)];
 
+T = with_units(T);
+
+hasProfile = T.NSamples > 0;
+hasNote = T.ChannelNote ~= "";
+
+counts = struct( ...
+    "nMeasured", sum(hasProfile), ...
+    "nUnmeasured", sum(hasRoi & ~hasProfile), ...
+    "nBare", sum(~hasRoi & ~hasProfile), ...
+    "nChannelOneOnly", sum(hasNote & T.NChannels == 1), ...
+    "nDoubtfulLine", sum(hasNote & T.NChannels > 1));
+
 T.Properties.Description = sprintf( ...
-    "%d ROI(s) across %d histology section(s) exported from %s on %s.", ...
-    height(T), nSections, obj.RootPath, ...
+    "%d row(s) for %d histology section(s), %s, exported from %s on %s.", ...
+    height(T), nSections, describe_counts(counts), obj.RootPath, ...
     string(datetime("now", Format = "yyyy-MM-dd HH:mm:ss")));
 
 end
 
-function [nSections, rows, keys] = expand_by_roi(obj, rows)
+function [nSections, rows, keys, hasRoi] = expand_by_roi(obj, rows)
 %EXPAND_BY_ROI Repeat each selected section once per ROI it carries.
 % A section with no ROI at all still gets exactly one row, under the key a new
 % ROI on it would take, so that it appears in the export with its coordinates
@@ -239,21 +294,26 @@ function [nSections, rows, keys] = expand_by_roi(obj, rows)
 %       sections rather than in rows.
 %   rows: The selected rows, repeated.
 %   keys: The ROI key each repeated row stands for.
+%   hasRoi: False for the one row of a section that carries no ROI.
 
 nSections = height(rows);
 
 index = zeros(0, 1);
 keys = strings(0, 1);
+hasRoi = false(0, 1);
 
 for iRow = 1:nSections
     rowKeys = obj.roiKeysForRow(rows(iRow, :));
 
-    if isempty(rowKeys)
+    found = ~isempty(rowKeys);
+
+    if ~found
         rowKeys = obj.activeRoiKey(rows(iRow, :));
     end
 
     index = [index; repmat(iRow, numel(rowKeys), 1)];  %#ok<AGROW>
     keys = [keys; string(rowKeys(:))];                 %#ok<AGROW>
+    hasRoi = [hasRoi; repmat(found, numel(rowKeys), 1)];  %#ok<AGROW>
 end
 
 rows = rows(index, :);
@@ -284,43 +344,85 @@ P.Properties.RowNames = {};
 
 end
 
-function F = source_files(obj, rows)
-%SOURCE_FILES Name the files each section was read from.
-% The four rendition columns collapse to the one path RESOLVEIMAGEPATH settled
-% on, because that is the image the exported coordinates and calibration belong
-% to; exporting all four would have left the reader to work out which of them
-% the numbers referred to. The chosen variant travels beside it so that choice
-% is not lost with them.
+function F = source_files(obj, rows, keys, measuredPaths)
+%SOURCE_FILES Name the files each row was read from.
+% The four rendition columns collapse to two paths. ImagePath is the rendition
+% RESOLVEIMAGEPATH settled on, the picture on screen, and Variant says which one
+% that is, which is not the one chosen in the Display panel for a section that
+% lacks it. MeasuredImagePath is the image the exported coordinates, calibration
+% and profiles belong to.
+%
+% RoiPath and ValuesPath are the row's own ROI's, not the section's: the catalog
+% names one .roi file per section, which is of its first ROI alone.
 
 n = height(rows);
+variant = strings(n, 1);
 imagePath = strings(n, 1);
+roiPath = strings(n, 1);
+valuesPath = strings(n, 1);
 
 for iRow = 1:n
     imagePath(iRow) = obj.resolveImagePath(rows(iRow, :));
+    variant(iRow) = rendition_of(rows(iRow, :), imagePath(iRow));
+
+    entry = obj.roiEntry(rows(iRow, :), keys(iRow));
+    roiPath(iRow) = entry.roiPath;
+    valuesPath(iRow) = entry.valuesPath;
 end
 
-chosen = table( ...
-    repmat(string(obj.VariantDropDown.Value), n, 1), ...
-    imagePath, ...
-    VariableNames = ["Variant", "ImagePath"]);
+named = table(variant, imagePath, measuredPaths, roiPath, valuesPath, ...
+    VariableNames = ["Variant", "ImagePath", "MeasuredImagePath", "RoiPath", "ValuesPath"]);
 
-F = [pick_columns(rows, "Folder"), chosen, ...
-    pick_columns(rows, ["RoiPath", "ValuesPaths", "NProfiles"])];
+F = [pick_columns(rows, "Folder"), named, ...
+    pick_columns(rows, ["ValuesPaths", "NProfiles"])];
 
 end
 
-function C = calibrations(obj, rows)
+function variant = rendition_of(row, imagePath)
+%RENDITION_OF Say which of a section's renditions a path is, "" when it is none.
+
+variant = "";
+
+if imagePath == ""
+    return
+end
+
+codes = ["proj", "mid", "composite", "raw"];
+paths = [string(row.ProjPath), string(row.MidPath), ...
+    string(row.CompositePath), string(row.RawPath)];
+
+index = find(paths == imagePath, 1);
+
+if ~isempty(index)
+    variant = codes(index);
+end
+
+end
+
+function paths = measured_images(obj, rows)
+%MEASURED_IMAGES The image each row's line is drawn on and measured from.
+
+n = height(rows);
+paths = strings(n, 1);
+
+for iRow = 1:n
+    paths(iRow) = obj.measureImagePath(rows(iRow, :));
+end
+
+end
+
+function C = calibrations(measuredPaths)
 %CALIBRATIONS Read the spatial calibration behind each selected section.
 % The image profiles are measured from rather than the one on screen, because
 % that is what both the ROI coordinates and the distance axis were measured in;
 % a section being viewed as a downsized composite would otherwise report a
 % scale that fits none of the numbers beside it.
 
-n = height(rows);
-C = repmat(imagej_pixel_size(""), n, 1);
+n = numel(measuredPaths);
+C = repmat(image_calibration(""), n, 1);
 
 for iRow = 1:n
-    C(iRow) = imagej_pixel_size(obj.measureImagePath(rows(iRow, :)));
+    C(iRow) = image_calibration(measuredPaths(iRow));
 end
 
 end
@@ -402,10 +504,16 @@ function P = profile_column(obj, rows, C, keys)
 %
 % The channels the values file does not hold are measured from the projection,
 % so an export of many sections reads each of their images once.
+%
+% The distances are labelled with the unit READPROFILE found for the samples
+% rather than with the image's, because a values file can have been written
+% under another calibration. An empty profile takes the image's.
 
 n = height(rows);
 
 samples = cell(n, 1);
+surfaceDistance = nan(n, 1);
+channelNote = strings(n, 1);
 channelSamples = cell(n, 1);
 nChannels = zeros(n, 1);
 roiLabel = strings(n, 1);
@@ -418,22 +526,75 @@ for iRow = 1:n
     roiLabel(iRow) = D.roiLabel;
     source(iRow) = D.source;
 
-    channels = obj.readChannelProfiles(rows(iRow, :), keys(iRow), D);
-    channelSamples{iRow} = channel_table(channels, C(iRow).unit);
+    unit = D.unit;
+
+    if ~D.hasData
+        unit = C(iRow).unit;
+    end
+
+    surfaceDistance(iRow) = D.surface;
+
+    [channels, channelNote(iRow)] = obj.readChannelProfiles(rows(iRow, :), keys(iRow), D);
+    channelSamples{iRow} = channel_table(channels, unit);
     nChannels(iRow) = numel(channels);
 
     if D.hasData
-        samples{iRow} = profile_table(D.distance, D.intensity, C(iRow).unit);
+        samples{iRow} = profile_table(D.distance, D.intensity, unit);
         nSamples(iRow) = numel(D.distance);
         continue
     end
 
-    samples{iRow} = profile_table(zeros(0, 1), zeros(0, 1), C(iRow).unit);
+    samples{iRow} = profile_table(zeros(0, 1), zeros(0, 1), unit);
 end
 
-P = table(roiLabel, source, nSamples, samples, nChannels, channelSamples, ...
-    VariableNames = ["ROILabel", "ProfileSource", "NSamples", "Profile", ...
-    "NChannels", "ChannelProfiles"]);
+P = table(roiLabel, source, nSamples, surfaceDistance, samples, ...
+    nChannels, channelNote, channelSamples, ...
+    VariableNames = ["ROILabel", "ProfileSource", "NSamples", "SurfaceDistance", ...
+    "Profile", "NChannels", "ChannelNote", "ChannelProfiles"]);
+
+end
+
+function T = with_units(T)
+%WITH_UNITS Put the unit on every column that is a distance.
+% The geometry is in pixels and the profile's distances usually are not, and the
+% two stand side by side. PixelSize and SurfaceDistance can differ in unit from
+% row to row, so they are given one only when every row that has a value agrees;
+% PixelUnit and each profile's own Distance column have it in any case.
+
+names = string(T.Properties.VariableNames);
+units = strings(1, numel(names));
+
+units(ismember(names, ["RoiX1", "RoiY1", "RoiX2", "RoiY2", "RoiWidth", "RoiLength", ...
+    "SurfaceOffset", "SurfaceX", "SurfaceY"])) = "pixel";
+
+pixelUnit = shared_unit(T.PixelUnit(isfinite(T.PixelSize)));
+
+if pixelUnit ~= ""
+    units(names == "PixelSize") = pixelUnit + "/pixel";
+end
+
+distanceUnits = strings(height(T), 1);
+
+for iRow = 1:height(T)
+    profileUnits = string(T.Profile{iRow}.Properties.VariableUnits);
+    distanceUnits(iRow) = profileUnits(1);
+end
+
+units(names == "SurfaceDistance") = shared_unit(distanceUnits(isfinite(T.SurfaceDistance)));
+
+T.Properties.VariableUnits = units;
+
+end
+
+function unit = shared_unit(units)
+%SHARED_UNIT The one unit in a list, or "" when there are several or none.
+
+unit = "";
+units = unique(units);
+
+if isscalar(units)
+    unit = units;
+end
 
 end
 
@@ -459,9 +620,9 @@ end
 
 function S = profile_table(distance, intensity, unit)
 %PROFILE_TABLE Build the two-column table one section's profile is packed as.
-% The distance axis is in whatever unit the profile was measured in, which is
-% the image's own calibration and is pixels when it had none, so the unit is
-% recorded on the column instead of being left to be inferred from the numbers.
+% The distance axis is in whatever unit the profile was measured in, so the unit
+% is recorded on the column instead of being left to be inferred from the
+% numbers. It is "unknown" when nothing says what they were measured in.
 
 S = table(double(distance(:)), double(intensity(:)), ...
     VariableNames = ["Distance", "Intensity"]);
