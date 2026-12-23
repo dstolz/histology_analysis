@@ -16,6 +16,8 @@ classdef HistdbRunTest < matlab.unittest.TestCase
 
     methods (TestMethodSetup)
         function withoutClient(tc)
+            fallback = histdb_test_fallback();   % a run with no outputs writes its record there
+            tc.addTeardown(@() delete(fallback));
             tc.Folder = string(tempname);
             mkdir(tc.Folder);
             tc.OldNoClient = string(getenv("HISTDB_NO_CLIENT"));

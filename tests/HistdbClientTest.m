@@ -25,6 +25,8 @@ classdef HistdbClientTest < matlab.unittest.TestCase
 
     methods (TestMethodSetup)
         function isolate(tc)
+            fallback = histdb_test_fallback();   % histdb.backfill looks there too
+            tc.addTeardown(@() delete(fallback));
             [tc.Fake, tc.Restore, tc.Top] = histdb_test_client();
             tc.addTeardown(@() tc.cleanUp());
         end

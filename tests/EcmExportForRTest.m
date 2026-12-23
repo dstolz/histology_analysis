@@ -7,6 +7,14 @@ classdef EcmExportForRTest < matlab.unittest.TestCase
         Histology table
     end
 
+    methods (TestClassSetup)
+        function isolateTheDatabase(testCase)
+            % A run of this class alone keeps its records out of a person's outbox too.
+            isolated = histdb.isolate();
+            testCase.addTeardown(@() delete(isolated));
+        end
+    end
+
     methods (TestMethodSetup)
         function makeFixture(testCase)
             testCase.Folder = string(tempname);

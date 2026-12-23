@@ -21,7 +21,7 @@ classdef HistologyCodeVersionTest < matlab.unittest.TestCase
 
         function namesTheMatlabRelease(testCase)
             info = histology_code_version();
-            testCase.verifyTrue(startsWith(info.MatlabRelease, "R20") || info.MatlabRelease ~= "");
+            testCase.verifyMatches(info.MatlabRelease, "^R20\d\d[ab]", "The release is not named as R20xxa or R20xxb.");
         end
 
         function answersFromTheCacheWithinAMinute(testCase)

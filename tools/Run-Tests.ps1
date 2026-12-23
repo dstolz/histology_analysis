@@ -55,7 +55,7 @@ Print the MATLAB command and run nothing.
 .EXAMPLE
 tools\Run-Tests.ps1
 tools\Run-Tests.ps1 EcmAttachProjectInfoTest test_section_tracker
-tools\Run-Tests.ps1 -WithoutClient HistdbInvarianceTests
+tools\Run-Tests.ps1 -WithoutClient HistdbInvarianceTest
 tools\Run-Tests.ps1 -Command "disp(histology_code_version())"
 tools\Run-Tests.ps1 test_histology_browser -Interactive
 #>
@@ -230,7 +230,11 @@ if (-not ('HistologyTestDesktop' -as [type])) { Add-Type -TypeDefinition $Hidden
 function Start-Matlab($argList) {
     # MATLAB on the hidden desktop (default) or on the user's; the environment (MATLAB_PREFDIR,
     # HISTDB_NO_CLIENT) is this process's
-    if ($Visible) { return Start-Process -FilePath $exe -ArgumentList $argList -PassThru -WindowStyle Hidden }
+    if ($Visible) {
+        $p = Start-Process -FilePath $exe -ArgumentList $argList -PassThru -WindowStyle Hidden
+        $null = $p.Handle   # ExitCode is empty after the exit unless the handle was opened before it
+        return $p
+    }
     return [HistologyTestDesktop]::Start('histology_analysis_tests', "`"$exe`" " + ($argList -join ' '))
 }
 
@@ -380,6 +384,7 @@ try {
     Remove-Item -Recurse -Force $prefDir -ErrorAction SilentlyContinue
 }
 
+if ($null -eq $exitCode) { $exitCode = 1 }   # no exit code is no proof of a pass: exit $null would be 0
 if ($state.Needs -and -not $Interactive -and $exitCode -ne 124) { $exitCode = 3 }
 $elapsed = [math]::Round(((Get-Date) - $started).TotalSeconds)
 $verdict = switch ($exitCode) { 0 { 'Passed' } 3 { 'ACTION NEEDED (a dialog waits for a person; see above)' } 124 { 'Timed out' } default { 'Failed' } }

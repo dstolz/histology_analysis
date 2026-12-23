@@ -5,9 +5,11 @@ classdef HistologyLegacySuiteTest < matlab.unittest.TestCase
     %   each runs as one test that fails when any of its checks did, so
     %   run_histology_tests (and tools\Run-Tests.ps1) can report it.
     %
-    %   A suite that returns its count of failed checks (nFailed =
-    %   test_section_tracker()) is asked for it. One that returns nothing is
-    %   run under a diary, and its "FAIL  " lines are counted.
+    %   Each suite returns its count of failed checks (nFailed =
+    %   test_section_tracker()) and is asked for it. One that returns nothing
+    %   is judged by its log: its "FAIL  " lines are counted, and it must have
+    %   printed the line it ends on, "All checks passed." or "N check(s)
+    %   failed.", since an empty log would otherwise count as no failure.
     %
     %   See also RUN_HISTOLOGY_TESTS.
 
@@ -49,6 +51,10 @@ classdef HistologyLegacySuiteTest < matlab.unittest.TestCase
             lines = splitlines(text);
             failures = strtrim(lines(startsWith(lines, "FAIL  ")));
             if isnan(nFailed)
+                if ~contains(text, ["All checks passed.", "check(s) failed."])
+                    error("HistologyLegacySuiteTest:NoOutcome", ...
+                        "%s returned no count of failed checks, and its log does not say it ran to the end.", name);
+                end
                 nFailed = numel(failures);
             end
         end

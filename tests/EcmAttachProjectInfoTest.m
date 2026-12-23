@@ -7,6 +7,14 @@ classdef EcmAttachProjectInfoTest < matlab.unittest.TestCase
         ProjectFile string
     end
 
+    methods (TestClassSetup)
+        function isolateTheDatabase(testCase)
+            % A run of this class alone keeps its records out of a person's outbox too.
+            isolated = histdb.isolate();
+            testCase.addTeardown(@() delete(isolated));
+        end
+    end
+
     methods (TestMethodSetup)
         function makeFixture(testCase)
             testCase.Folder = string(tempname);
