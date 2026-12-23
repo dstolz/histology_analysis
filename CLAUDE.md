@@ -40,7 +40,9 @@ How it is built here:
   preview (`batch_detect_brain_surface(..., DryRun = true)`) has no run and no record.
 - A `histdb.Run` holds `histdb.suspend` from start to end. Register each output after `willWrite`
   and before the write; `removed` names deleted files, `note` adds what the run learned, and
-  `input(..., Snapshot = histdb.fingerprint(...))` records a file as it was read.
+  `input(..., Snapshot = histdb.fingerprint(...))` records a file as it was read. A table's inputs
+  come from the snapshot it carries (`histdb.tableInputs`). An output that is not there when a run
+  succeeds goes to `missing_outputs`, so complete a file's extension before `willWrite`.
 - Both `addpath_nogit.m` files keep the submodule out of the path; do not `genpath` the repository
   without that exclusion.
 - The lamp (`histdb.lamp`) is at the right end of the status bar of both apps, in a 190 px
@@ -69,8 +71,9 @@ How it is built here:
 ## Tests
 
 `tools\Run-Tests.ps1` runs the suites in MATLAB on a hidden desktop (`-Visible` to watch,
-`-WithoutClient` for HISTDB_NO_CLIENT=1). Tests use the client's `FakeBackend` and temporary
-stores (`tests/histdb_test_client.m`), never a real server or the user's settings.
+`-WithoutClient` for HISTDB_NO_CLIENT=1 (the tests that need the client are then skipped)). Tests
+use the client's `FakeBackend` and temporary stores (`tests/histdb_test_client.m`), never a real
+server or the user's settings.
 `run_histology_tests` holds `histdb.isolate()` for the whole run, so a test that runs an analysis
 or opens an app cannot use them either. `test_histology_browser` and the ECM test classes hold
 it themselves too.

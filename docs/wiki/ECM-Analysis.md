@@ -35,6 +35,12 @@ It adds `Treatment` (`GM6001`, `Vehicle`, `Control L` or `Control R`), `Infusion
   vehicle on the same side, is an error.
 - A subject with no infused side whose `Condition` is not `Control` gets a missing `Treatment`,
   and a warning names it.
+- A subject with only one recognized infusion side has no row for its other hemisphere: those
+  sections get the sheet's columns missing, and a warning names them. The same goes for a section
+  of a subject in the sheet whose `Hemisphere` is not `L` or `R`.
+- Case and spaces around `Control` do not matter for `Treatment` and `CannulaDist`. `Condition`
+  is kept as typed, and a warning names spellings other than `Control` and `Trained`, because
+  `ecm_analysis.R` reads only those two.
 - Sections of subjects that are not in the sheet are kept, with the sheet's columns missing, and
   are printed.
 - The rows come back sorted by `SubjectID` and `Hemisphere`.
@@ -86,7 +92,7 @@ For each profile, this:
 | `peakRange` / `peakSource` | `[0 Inf]` / `"smoothed"` | Where to look for the peak, and on which signal |
 | `depthRange` | `[-Inf Inf]` | Depths kept |
 | `binStep` | `0` | Depth bin size. `0` means the median sample spacing. |
-| `errorMetric` | `"sem"` | `sem`, `std` or `ci95` for `A.grouped` |
+| `errorMetric` | `"sem"` | `sem`, `std` or `ci95` for `A.grouped`, taken over the samples in each depth bin. This `ci95` is 1.96 × SEM with n = samples; the ECM Browser's `ci95` is a t interval over sections, and is the one to quote. |
 | `allowMixedUnits` | `false` | Sections with different `PixelUnit` are refused, and the error names the odd ones. `true` prepares them anyway. |
 | `sourceFiles` | none | The files the table was loaded from. Plots and data saved from the ECM Browser name them in their provenance record. |
 | `profileVar` / `distanceVar` / `intensityVar` | found by name | The profile column, and the distance and intensity columns in it |
@@ -136,7 +142,7 @@ its settings.
 |---|---|
 | **Signal & scale** | **Signal**: `smoothed` or `raw`. **Normalize**: `none`, `z-score`, `min-max`, `peak = 1`, `area = 1`, `subtract baseline`, `% of baseline`. **Scope**: which sections share one normalization (`per section`, `per group`, `per group in plot`, `within plot`, `across plots`). **Ref. min / Ref. max**: the depth window the normalization is computed from. |
 | **Compare** | **Compare**: `none`, `difference`, `ratio`, `log2 ratio`, `% change`, `normalized difference`. **Compare by**: the field. Nothing is compared until you pick one. **Reference**: a level, `(each vs. the rest)`, or `(every pair)`. It opens on Vehicle, Control, Sham or Left when the field has one. **Pair within**: fields sections must share to be compared, such as subject and plate. |
-| **Plot** | **Show**: `sections`, `group mean`, `peak summary`, `metric summary`. **Metric**, for metric summary (see below). **Error band**: `sem`, `std`, `ci95`, `bootstrap 95%`, `none`. **Sections behind the mean**. **Color by**. **Marker by** and **Line style by**: further fields whose values pick the marker or the line style within each color group; sections that differ on them are drawn and averaged apart, and a metric summary sets them side by side within the group's slot. **Depth min / max**. |
+| **Plot** | **Show**: `sections`, `group mean`, `peak summary`, `metric summary`. **Metric**, for metric summary (see below). **Error band**: `sem`, `std`, `ci95`, `bootstrap 95%`, `none`. **Sections behind the mean**. **Color by**. **Marker by** and **Line style by**: further fields whose values pick the marker or the line style within each color group; sections that differ on them are drawn and averaged apart. A metric summary sets the **Marker by** values side by side within the group's slot. The peak and metric summaries draw no curves, so **Line style by** does not apply to them. Line styles and markers repeat only when more values are in view than there are styles (4 line styles, 12 markers); the status line says so. **Depth min / max**. |
 | **Split** | **Tile by**: one or more fields, giving one tile per combination (up to 64). |
 | **Filter** | Pick a field, its values, and `keep` or `drop`, then combine conditions with `all (AND)` or `any (OR)`. The standing conditions are listed, with **Remove** and **Clear all**. |
 | **Layout** | **Legend** placement, **Tile spacing**, **Padding**, **Tick labels**, **Link axes**, **Transpose axes**, **Label depth/intensity too**. Tick labels are thinned only while **Link axes** is on. The value axis is always named for a metric, a normalization or a comparison. |
@@ -171,9 +177,12 @@ as CSV or tab-separated `.txt` in four layouts:
 | Layout | One row per |
 |---|---|
 | `wide` (profiles, one column per section) | depth. Columns are named by subject, plate, section, hemisphere and ROI. |
-| `long` (profiles, one row per sample) | sample, with every field the sections can be split or filtered by |
+| `long` (profiles, one row per sample) | sample, with every field the sections can be split or filtered by. A field named like one of its own columns is written as `Section_1`, `Value_1` and so on. |
 | `sections` | section, with its peak and the current metric. `Coverage` is the fraction of the depth window the section measured. |
 | `groups` (group means, error bands and counts) | depth of each mean, as drawn: `Tile`, `Group`, depth, `Mean`, `Lo`, `Hi`, `N`, `ErrorBand`. In the metric summary there is one row per mean, with `Metric` in place of the depth. |
+
+A name with no extension is saved as `.csv`. From a `sections` or `peak summary` view, `groups`
+holds the means that Show = `group mean` would draw, divided by **Line style by** too.
 
 **Export options** sets the image resolution (150, 300, 600 or 1200 dpi) and the background
 (white, or transparent for vector formats).
@@ -209,7 +218,8 @@ Shows how many sections are drawn, the number of tiles and groups, and any cavea
 - under a comparison: no field picked, sections with no match, comparisons undefined at every
   depth, compared depths left blank, and fields matched on beyond **Pair within**;
 - sections marked `IncludeInAnalysis = FALSE` that are drawn (until you filter on that field);
-- sections in different depth units;
+- sections in different depth units, a blank unit beside a real one included;
+- more values in view than there are markers or line styles;
 - sections that were skipped or failed in preparation (see `A.diagnostics`);
 - tiles past the 64th that are not drawn.
 
@@ -223,9 +233,9 @@ Shows how many sections are drawn, the number of tiles and groups, and any cavea
   fields, the tile, the color, the marker and the line style. Within a match, each side is
   averaged across its sections at
   each depth, and then the operation is applied (for example `a - b`). A section with no value in
-  a **Pair within** field is not matched. Ratio, log2 ratio and % change are blank where the
-  reference is not positive (log2 ratio also where either side is not positive). Normalized
-  difference is blank where either side is negative or both are zero.
+  a **Pair within** or **Tile by** field is not matched. Ratio, log2 ratio and % change are blank
+  where the reference is not positive (log2 ratio also where either side is not positive).
+  Normalized difference is blank where either side is negative or both are zero.
 - **ci95** is a t interval for the mean (n − 1 degrees of freedom).
 - **Bootstrap 95%** resamples whole sections (2000 resamples, percentile interval) from a fixed
   seed, so the same view always has the same band. It needs no toolbox. The summary names the
@@ -242,7 +252,10 @@ B.setComparison("difference", "Treatment", reference = "Vehicle", within = "Atla
 B.setTiling("AtlasPlate");
 B.setFilter("Condition", "Trained");
 B.setFilter("AtlasPlate", ["28" "29" "30"]);      % values are given as text
+B.setFilter("Treatment", none = true);           % keep no value: an empty view
+B.setFilter("Treatment");                        % no condition on Treatment again
 B.setNormalization("% of baseline", [800 1500]);
+B.setNormalization("% of baseline", [800 Inf]);   % either end can be open
 B.DepthMinField.Value = 0; B.DepthMaxField.Value = 2000;
 B.refresh();
 
@@ -262,7 +275,7 @@ B.setGroupStyle("Hemisphere", "Right", Marker = "s", LineStyle = ":");
 ```
 
 After setting a control's `.Value` directly, call `B.refresh()`. `B.resetView()` puts the browser
-back to the view it opened on.
+back to the view it opened on. Figures already popped out keep their colors and styles.
 
 ## Statistics in R
 
@@ -278,7 +291,9 @@ This writes two flat CSVs from the first table in the `.mat` file:
 `<name>` is the `.mat` file's name without a trailing ` - full`, so
 `ECM Projects - GM6001 - full.mat` gives `ECM Projects - GM6001`. `BaseName` sets it instead.
 `SectionRow`, the last column of both files, is the row of the table; it tells apart several ROIs
-under one `Stem`.
+under one `Stem`. `ecm_analysis.R` takes one profile per section and stops, naming the sections,
+when a `Stem` has more than one. Keep one row per `Stem` in the table (`ROIKey` names the ROI),
+save it and export again.
 
 Both carry `SurfaceDistance`: the browser's surface mark on the `Distance` axis, placed the same
 way `ecm_prepare_analysis_data` places it. It is `NaN` for a section with no mark. A table with

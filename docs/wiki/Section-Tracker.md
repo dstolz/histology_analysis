@@ -106,26 +106,32 @@ row was copied, are listed: clear the copy's `Row UID` and prepare again.
 |---|---|
 | `Row UID` | A stable ID for each row that survives sorting, filtering and edits. Managed by the browser; don't edit by hand. |
 | `Last Updated` | UTC timestamp of the browser's last write to the row. Managed by the browser. |
-| `Measured` | `yes` or blank. You set it in the browser with **Ctrl+M**. |
+| `Measured` | `yes` or blank. You set it in the browser with **Ctrl+M**. `y`, `true`, `1`, `x` and `done` also read as yes. Other text, `no` and `FALSE` included, is treated as a note, and the browser asks before replacing it. |
 
 ### How writes stay safe
 
 - **Rows are found by `Row UID`, never by row number.** Row numbers change when someone sorts or
   inserts rows.
-- **Every write reads the tab first**, then writes, then reads it back and checks what each row
-  holds. If the tab was sorted or changed in between, you get `SectionTracker:WriteMisplaced`:
-  cells written over are put back where that can be done safely, and the rest are named.
-  `SectionTracker:WriteUnconfirmed` means the write was sent but could not be confirmed: load
-  again.
-- **The browser asks before overwriting** a review that was changed in the sheet since you loaded.
+- **Every write to a row reads the tab twice first**, and is not sent if the rows or cells to be
+  written changed in between (`SectionTracker:ChangedBeforeWrite`). It then reads the tab back and
+  checks what each row holds and that the columns have not moved. If values landed in the wrong
+  cells you get `SectionTracker:WriteMisplaced`: the cells written over are put back once to what
+  they held at the time given (UTC), checked by row identity, and any that could not be are named.
+  Only values are put back, not formatting, links or formulas. `SectionTracker:WriteUnconfirmed`
+  means the write was sent but could not be confirmed: load again. A script that passes
+  `verify = false` gets one read before the write and no check after it.
+- **The browser asks before overwriting** a review changed in the sheet since you loaded, and any
+  text in `Measured` other than a yes. The question quotes the text.
 - **Writes stop, rather than guess,** when:
   - criteria match nothing, or not the number of rows you said with `expected`;
   - a UID is missing or duplicated;
   - the row now belongs to another `Image Filename`;
   - you try to write to `Row UID`, `Last Updated`, or a column that doesn't exist;
-  - the value is a number. Pass text.
-- **Sections that cannot be written to are skipped:** those the tracker has no row for, and those
-  several rows match. The status bar says how many were skipped and why.
+  - the value is a number. Pass text;
+  - another write is still going (`SectionTracker:Busy`).
+- **Sections that cannot be written to are skipped:** those with no tracker row, those whose row
+  has no identifier (run **Prepare Sheet for Writing**, then load again), and those several rows
+  match. The status bar says how many and why.
 
 ### From the command line
 
@@ -149,5 +155,8 @@ tracker.updateRows( ...
 - **Tokens.** Access tokens last an hour and are cached in memory.
 - **JVM.** Signing uses Java (`java.security`), so MATLAB must not be started with `-nojvm`. The
   GUI needs the JVM anyway.
+- **Waiting for Google.** When Google's per-minute limit is reached while a write is being
+  checked, the browser waits 5 and then 15 seconds, or as long as Google asks if that is no more
+  than 30. The status bar says so.
 - **Everything arrives as text**, from the CSV too. An atlas plate that is not a plain number is
   kept as text and not used as a plate.

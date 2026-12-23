@@ -39,8 +39,8 @@ Earlier versions are in the `.roi_backup` folder beside the files.
 
 **Save ROI asks before writing.**
 It asks when the files changed on disk since you opened the edit (Fiji, or another person), when the
-ROI's own line could not be read, when the section has no projection, or when the ROI's files belong
-to another rendition. **Cancel** changes nothing.
+ROI's own line could not be read, when the section has no projection, or when the ROI's files are
+named for another rendition than the image measured. **Cancel** changes nothing.
 
 **Add ROI says to select exactly one section.**
 Adding an ROI works on one section at a time. Narrow the selection to that section.
@@ -54,6 +54,8 @@ file up.
 Their file names don't follow the built-in convention. They're still browsable, but they have no
 subject, stain, and so on to filter by. Describe your convention under **Dataset > Filename
 Pattern**; see [Use your own filename convention](Recipes#use-your-own-filename-convention).
+A saved pattern that cannot be used is named, with the reason, in a warning when the
+browser starts. It stays saved until you set or clear a pattern.
 
 **Tracker columns (plate, notes) are blank for some sections.**
 The tracker's `Image Filename` value must match the image's file name stem, or be the start of it
@@ -67,8 +69,9 @@ Add the **Pairing** column. It names files that were left out or could not be pa
 
 **The status bar says values file(s) were left out of the combined data, or have no tracker row.**
 A file with other columns than `distance_pixel_index,intensity`, or with no samples, or a second copy
-of one profile, is not combined. A file that no tracker row, or several rows, match is combined with
-blank tracker columns. A custom **Filename Pattern** is used here too.
+of one profile, is not combined. When the preferred copy of a profile is empty or cannot be read,
+the next copy is combined and the diagnostics say so. A file that no tracker row, or several rows,
+match is combined with blank tracker columns. A custom **Filename Pattern** is used here too.
 
 **Ctrl+M doesn't mark anything as measured.**
 Writing back needs the **Sheets API** tracker. The CSV and published-sheet routes are read-only.
@@ -93,16 +96,21 @@ Google caches the published copy for a few minutes. Reload the dataset a little 
 Sheets API route, which is always current.
 
 **`SectionTracker:WriteMisplaced` ("Change May Be In The Wrong Row").**
-Someone sorted, inserted or deleted rows in the sheet while the browser was writing. The write had
-already been sent. The message names the sections it was meant for, and what could be put back.
-Check those rows in the sheet (**File > Version history** shows what changed), then load again.
+Someone sorted, inserted, deleted or moved rows or columns in the sheet while the browser was
+writing. The write had already been sent. The message names the sections it was meant for, what
+could be put back, and what could not, with each such cell. Check them in the sheet (**File >
+Version history** shows what changed), then load again.
 
 **`SectionTracker:WriteUnconfirmed` ("Change Not Confirmed").**
 The write was sent but could not be checked. Load again and see what the sheet holds.
 
-**The browser says the tracker changed since it was loaded.**
-Someone else changed that row's review. **Overwrite** writes yours; **Cancel** leaves the sheet as
-it is. Load again to see it.
+**The browser says the tracker changed since it was loaded, or asks to replace notes in
+`Measured`.**
+Someone changed that row's review, or `Measured` holds a note. The question quotes it.
+**Overwrite** replaces it; **Cancel** leaves the sheet as it is. Load again to see it.
+
+**`Google refused the request (400): invalid_grant`.**
+Check that the computer's clock is right and that the key has not been deleted or replaced.
 
 **Detect won't place a surface.**
 It refuses traces that don't show a clear background-to-tissue step. Examples are a line lying
@@ -144,8 +152,9 @@ Check, in order:
 A group needs at least two sections; the status line says so. No toolbox is needed.
 
 **"Nothing to compare".**
-Comparisons only pair sections that share every **Pair within** field, plus the tile and the
-color. Loosen **Pair within**, or check that both levels exist within each match.
+Comparisons only pair sections that share every **Pair within** field, plus the tile, the color,
+the marker and the line style. A section with no value in a **Pair within** or **Tile by** field is
+not matched. Loosen **Pair within**, or check that both levels exist within each match.
 
 **The surface in the ECM app doesn't match the mark I placed in the browser.**
 `ecm_prepare_analysis_data` aligns on your mark by default (`surfaceMarks = "prefer"`) and detects
@@ -192,5 +201,6 @@ includes:
 - recent status messages.
 
 **Review the text before submitting, because the tracker is public.** Links to the section tracker,
-and preferences whose names look like secrets, are withheld automatically. Nothing is sent from
+and preferences whose names look like secrets, are withheld automatically. So are the key file's
+path and the service account's address in the recent status messages. Nothing is sent from
 MATLAB; you submit the issue yourself on GitHub.
