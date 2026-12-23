@@ -26,7 +26,9 @@ function S = combine_values_csv(rootPath, options)
 %   options.outCSV: Optional path to write the combined table. A file
 %     written there keeps its provenance in a .provenance folder beside it
 %     (histdb.Run, "histology_analysis/combine_values_csv"): the values files
-%     combined and the tracker CSV, with their SHA-256, and the file written.
+%     combined and the tracker CSV, with their SHA-256, the file written, how
+%     many files were combined and how many were not (the counts in summary),
+%     and the path and message of each that could not be read.
 %     A combine that stopped before the last file (cancelled, or an error
 %     with continueOnError = false) is recorded as failed, with how many
 %     files the written table holds. Without outCSV nothing is recorded.
@@ -223,8 +225,16 @@ else
 end
 
 if resolvedOptions.outCSV ~= ""
-    write_combined(run, combined, resolvedOptions, metadataInfo, fileRows, nFiles, ...
-        nSucceeded, nFailed, nCancelled, nDuplicate + nEmpty);
+    counts = struct( ...
+        "nDiscovered", nFiles, ...
+        "nCombined", nSucceeded, ...
+        "nFailed", nFailed, ...
+        "nCancelled", nCancelled, ...
+        "nDuplicate", nDuplicate, ...
+        "nEmpty", nEmpty, ...
+        "nUntracked", nUntracked, ...
+        "nAmbiguous", nAmbiguous);
+    write_combined(run, combined, resolvedOptions, metadataInfo, fileRows, counts);
 end
 
 S.combined = combined;
@@ -248,10 +258,12 @@ S.summary.nCombinedRows = height(combined);
 
 end
 
-function write_combined(run, combined, options, metadataInfo, fileRows, nFiles, nSucceeded, nFailed, nCancelled, nSetAside)
+function write_combined(run, combined, options, metadataInfo, fileRows, counts)
 %WRITE_COMBINED Write the combined table to outCSV and keep the provenance of the run.
 % The inputs are the values files that are in the table, hashed now that
 % they have been read, and the tracker CSV when the metadata came from one.
+% The files that could not be read are named with the reason, so the record
+% alone says what the table lacks.
 
 combinedFiles = string([fileRows([fileRows.Status] == "ok").FilePath]);
 run.input(combinedFiles, Kind = "line_profile");
@@ -260,7 +272,20 @@ if metadataInfo.source == "csv"
     run.input(options.metadataCSV, Role = "other", Kind = "section_tracker");
 end
 
+for name = string(fieldnames(counts))'
+    run.note(name, counts.(name));
+end
+
+unread = fileRows([fileRows.Status] == "error");
+
+if ~isempty(unread)
+    % A cell, so that one file is written as a list too.
+    run.note("files_not_combined", num2cell(struct( ...
+        "path", {unread.FilePath}, "message", {unread.Message})));
+end
+
 run.willWrite(options.outCSV);
+run.output(options.outCSV, Role = "derived", Kind = "combined_profiles");
 
 try
     writetable(blank_missing_text(combined), options.outCSV);
@@ -269,16 +294,16 @@ catch ME
     rethrow(ME);
 end
 
-run.output(options.outCSV, Role = "derived", Kind = "combined_profiles");
+nTried = counts.nCombined + counts.nFailed + counts.nDuplicate + counts.nEmpty;
 
-if nCancelled > 0
+if counts.nCancelled > 0
     run.finish(Status = "failed", Error = sprintf( ...
         "Cancelled by request after %d of %d values files; the table written holds the %d combined.", ...
-        nSucceeded + nFailed + nSetAside, nFiles, nSucceeded));
-elseif nFailed > 0 && ~options.continueOnError
+        nTried, counts.nDiscovered, counts.nCombined));
+elseif counts.nFailed > 0 && ~options.continueOnError
     run.finish(Status = "failed", Error = sprintf( ...
         "Stopped at a values file that could not be read (continueOnError = false) after %d of %d " + ...
-        "values files; the table written holds the %d combined.", nSucceeded + nFailed + nSetAside, nFiles, nSucceeded));
+        "values files; the table written holds the %d combined.", nTried, counts.nDiscovered, counts.nCombined));
 else
     run.finish();
 end

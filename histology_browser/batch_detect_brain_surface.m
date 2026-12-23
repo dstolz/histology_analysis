@@ -21,6 +21,11 @@ function T = batch_detect_brain_surface(rootPath, options)
 % detector placed and fills in missing ones, but leaves marks placed by hand
 % alone, since those are a person's correction of the detector.
 %
+% A mark made against an earlier line (READ_SURFACE_MARK, isStale) says nothing
+% about the line as it is now, so its offset is never reported as this ROI's
+% surface. The file is still somebody's work: Overwrite decides about it as
+% about any other mark, and the Reason of one that is kept says it is stale.
+%
 % Progress is printed one line per ROI, and the returned table (optionally
 % written to CSV) carries, for every ROI, what was done and the surface's
 % distance from the line's top point -- the endpoint with the smaller image y,
@@ -33,10 +38,10 @@ function T = batch_detect_brain_surface(rootPath, options)
 %   options.Overwrite: Which existing marks may be replaced.
 %       "auto" (default): missing marks and marks with source "auto".
 %       "all": every mark, including manual ones.
-%       "none": only ROIs that have no mark.
-%   options.DryRun: Detect and report, but write no sidecar. A dry run is a
-%       preview: it keeps no provenance record and nothing is recorded in
-%       the lab database.
+%       "none": only ROIs that have no mark, not even a stale one.
+%   options.DryRun: Detect and report, but write no sidecar. The results table
+%       is still written to OutputCsv. A dry run is a preview: it keeps no
+%       provenance record and nothing is recorded in the lab database.
 %   options.WriteLowConfidence: Write marks the detector reports as low
 %       confidence. True matches the browser, which marks them too.
 %   options.OutputCsv: Where to write the results table. "" writes none.
@@ -48,7 +53,8 @@ function T = batch_detect_brain_surface(rootPath, options)
 %      - Stem, RoiKey, RoiPath, ImagePath
 %      - Action: "written", "would write" (dry run), "kept", or "skipped".
 %      - Reason: Why a mark was kept or skipped, or the detector's warning.
-%      - PreviousSource, PreviousOffsetPx: The mark on disk before this run.
+%      - PreviousSource, PreviousOffsetPx: The mark on disk before this run,
+%        stale or not.
 %      - Confidence: "high", "low", or "none".
 %      - Contrast: Height of the step at the surface, in noise sigmas.
 %      - OffsetPx: Surface distance from the line's start point (x1,y1), px.
@@ -59,6 +65,9 @@ function T = batch_detect_brain_surface(rootPath, options)
 %      - FromTop: Same, in the image's calibrated unit; NaN if uncalibrated.
 %      - Unit: The unit of FromTop, as the image states it.
 %      - FromTopPercent: FromTopPx as a percentage of the line length.
+%      - PreviousIsStale: True when the mark on disk before this run belongs
+%        to an earlier line. Where it was kept, OffsetPx and the distances
+%        are NaN.
 %
 % See also DETECT_BRAIN_SURFACE, IMAGE_BACKGROUND, MEASURE_LINE_PROFILE,
 % WRITE_SURFACE_MARK, BUILD_HISTOLOGY_IMAGE_CATALOG.
@@ -83,19 +92,25 @@ nJobs = numel(jobs);
 
 fprintf("Found %d line ROI file(s) on %d section(s).\n", nJobs, height(C));
 
-if options.DryRun
-    fprintf("Dry run: nothing will be written.\n");
-end
-
 T = empty_results(nJobs);
 
 if nJobs == 0
     return
 end
 
+if options.DryRun
+    if options.OutputCsv == ""
+        fprintf("Dry run: nothing will be written.\n");
+    else
+        fprintf("Dry run: no surface mark will be written. The results table will be, to %s\n", ...
+            options.OutputCsv);
+    end
+end
+
 % The batch's provenance (histdb.Run): the ROI files and images it read, the
 % marks and report it wrote, the settings and the code version, kept beside
-% the report (or in the fallback folder). Keeping it never changes what the
+% the report. When the report cannot be written the batch is recorded as
+% failed, beside the marks it wrote. Keeping the record never changes what the
 % batch writes. Sending to the lab database waits until the batch is done.
 % A dry run is a preview, and a preview is not recorded: it has no run.
 quiet = histdb.suspend(); %#ok<NASGU>
@@ -109,7 +124,7 @@ if ~options.DryRun
         "Overwrite", options.Overwrite, ...
         "WriteLowConfidence", options.WriteLowConfidence, ...
         "FilenamePattern", options.FilenamePattern));
-    run.willWrite(markPaths);
+    run.willWrite([markPaths; options.OutputCsv]);
 end
 
 % Every ROI of a section is measured off the same page, so it is read once per
@@ -138,19 +153,30 @@ end
 
 print_summary(T, toc(tStart));
 
+% The marks are on disk by now, so they are named before the report is written:
+% a report that fails does not lose them. The report is named first, because the
+% record is kept beside the first output.
+if ~isempty(run)
+    run.output(options.OutputCsv, Kind = "surface_detection_report");
+    run.output(markPaths(T.Action == "written"), Kind = "surface_mark");
+    processed = T.Action ~= "skipped" | T.Confidence ~= "none";
+    run.input(T.RoiPath(processed), Kind = "roi");
+    run.input(T.ImagePath(processed & T.ImagePath ~= ""), Kind = "projection_image", Hash = false);
+end
+
 if options.OutputCsv ~= ""
-    writetable(T, options.OutputCsv);
+    try
+        writetable(T, options.OutputCsv);
+    catch ME
+        if ~isempty(run)
+            run.fail(ME);
+        end
+        rethrow(ME);
+    end
     fprintf("Results written to %s\n", options.OutputCsv);
 end
 
 if ~isempty(run)
-    if options.OutputCsv ~= ""
-        run.output(options.OutputCsv, Kind = "surface_detection_report");
-    end
-    processed = T.Action ~= "skipped" | T.Confidence ~= "none";
-    run.input(T.RoiPath(processed), Kind = "roi");
-    run.input(T.ImagePath(processed & T.ImagePath ~= ""), Kind = "projection_image", Hash = false);
-    run.output(markPaths(T.Action == "written"), Kind = "surface_mark");
     run.finish();
 end
 
@@ -186,11 +212,11 @@ text = strings(n, 1);
 number = NaN(n, 1);
 
 T = table(text, text, text, text, text, text, text, number, text, number, ...
-    number, number, text, number, number, number, number, text, number, ...
+    number, number, text, number, number, number, number, text, number, false(n, 1), ...
     VariableNames = ["Stem", "RoiKey", "RoiPath", "ImagePath", "Action", ...
     "Reason", "PreviousSource", "PreviousOffsetPx", "Confidence", "Contrast", ...
     "OffsetPx", "LineLengthPx", "TopEnd", "TopX", "TopY", "FromTopPx", ...
-    "FromTop", "Unit", "FromTopPercent"]);
+    "FromTop", "Unit", "FromTopPercent", "PreviousIsStale"]);
 
 T.Confidence(:) = "none";
 
@@ -223,11 +249,12 @@ if ~(lineLength >= 1)
 end
 
 markPath = surface_mark_path(job.roiPath);
-previous = read_surface_mark(markPath);
+previous = read_surface_mark(markPath, roi = R);
 
-if previous.isValid
+if previous.isValid || previous.isStale
     r.PreviousSource = previous.source;
     r.PreviousOffsetPx = previous.offset;
+    r.PreviousIsStale = previous.isStale;
 end
 
 imagePath = measure_image_path(row);
@@ -247,7 +274,14 @@ if ~allowed
         calibration = imagej_pixel_size(imagePath);
     end
 
-    r = fill_distances(r, R, previous.offset, calibration);
+    % A stale mark's offset is a place on another line, not on this one.
+    offset = previous.offset;
+
+    if previous.isStale
+        offset = NaN;
+    end
+
+    r = fill_distances(r, R, offset, calibration);
     return
 end
 
@@ -307,12 +341,21 @@ end
 
 function [allowed, reason] = may_overwrite(previous, policy)
 %MAY_OVERWRITE Decide whether an existing mark may be replaced.
+% A stale mark is decided on like any other, but the reason says that it is
+% stale: a person has to look at it, or ask for it to be replaced.
 
 allowed = true;
 reason = "";
 
-if ~previous.isValid
+if ~previous.isValid && ~previous.isStale
     return
+end
+
+existing = "existing " + describe_source(previous.source) + " mark";
+
+if previous.isStale
+    existing = "stale " + describe_source(previous.source) + " mark, not used and left as it is: " ...
+        + previous.message;
 end
 
 switch policy
@@ -324,10 +367,10 @@ switch policy
         end
 
         allowed = false;
-        reason = "existing " + describe_source(previous.source) + " mark";
+        reason = existing;
     case "none"
         allowed = false;
-        reason = "existing " + describe_source(previous.source) + " mark";
+        reason = existing;
 end
 
 end
@@ -480,5 +523,10 @@ end
 
 fprintf("\nLow-confidence marks written or pending: %d\n", ...
     nnz(ismember(T.Action, ["written", "would write"]) & T.Confidence == "low"));
+
+if any(T.PreviousIsStale)
+    fprintf("Stale marks, made on an earlier line: %d, of which left as they are: %d\n", ...
+        nnz(T.PreviousIsStale), nnz(T.PreviousIsStale & ismember(T.Action, ["kept", "skipped"])));
+end
 
 end

@@ -40,6 +40,7 @@ function outFiles = ecm_export_for_r(matFile, outDir, options)
 % The run's provenance (the .mat read, the two CSVs written, the code version)
 % is recorded beside the CSVs (histdb.Run, "histology_analysis/ecm_export_for_r",
 % a .provenance folder); recording never changes the files or stops the export.
+% An export that fails half way is recorded as failed, naming the CSVs it changed.
 
 arguments
     matFile (1,1) string = "D:/GM6001_HISTOLOGY/ECM Projects - GM6001 - full.mat"
@@ -81,12 +82,12 @@ sectFile = fullfile(outDir, baseName + " - sections.csv");
 run = histdb.Run("histology_analysis/ecm_export_for_r");
 run.input(matFile, Kind = "ecm_sections");
 run.willWrite([sectFile; profFile]);
+run.output([sectFile; profFile], Kind = "ecm_r_export");
 
 try
     sections = meta;
     sections.SectionRow = (1:height(T))';
     writetable(sections, sectFile);
-    run.output(sectFile, Kind = "ecm_r_export");
 
     % Long profiles: repeat each section's metadata across its samples. Sections
     % differ in sample count, so build per section and stack.
@@ -104,7 +105,6 @@ try
     end
     long = vertcat(parts{:});
     writetable(long, profFile);
-    run.output(profFile, Kind = "ecm_r_export");
 catch ME
     run.fail(ME);
     rethrow(ME);

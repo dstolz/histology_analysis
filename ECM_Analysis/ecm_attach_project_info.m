@@ -58,9 +58,13 @@ arguments
     options.InputFiles string = strings(0, 1)
 end
 
+sheetAsRead = [];
 if istable(project)
     P = project;
 else
+    if options.SaveTo ~= ""
+        sheetAsRead = histdb.fingerprint(string(project));   % recorded as it was read
+    end
     P = readtable(string(project), "TextType", "string");
 end
 
@@ -159,16 +163,16 @@ if options.SaveTo ~= ""
         Parameters = struct("ControlCannulaPlate", options.ControlCannulaPlate));
     run.input(options.InputFiles, Kind = "histology_sections");
     if ~istable(project)
-        run.input(string(project), Role = "other", Kind = "project_sheet");
+        run.input(string(project), Role = "other", Kind = "project_sheet", Snapshot = sheetAsRead);
     end
     run.willWrite(options.SaveTo);
+    run.output(options.SaveTo, Kind = "ecm_sections");
     try
         save(options.SaveTo, "histology");
     catch ME
         run.fail(ME);
         rethrow(ME);
     end
-    run.output(options.SaveTo, Kind = "ecm_sections");
     run.finish();
 end
 

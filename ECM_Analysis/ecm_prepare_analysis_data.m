@@ -93,7 +93,10 @@ function A = ecm_prepare_analysis_data(T, options)
 %   options.sourceFiles: The files T was loaded from (e.g. the saved sections
 %       .mat). Nothing here reads them; they are kept in A.options so what is
 %       saved from the analysis later (the ECM Browser's plots and data) can
-%       name them in its provenance record.
+%       name them in its provenance record. What they are now (size, time,
+%       SHA-256; histdb.fingerprint) is kept with them as
+%       A.options.sourceSnapshots, because they can be rewritten while the
+%       analysis is open.
 %
 % Returns
 %   A: Struct with fields
@@ -147,6 +150,8 @@ arguments
     options.verbose (1,1) logical = true
     options.sourceFiles (:,1) string = strings(0, 1)
 end
+
+options.sourceSnapshots = histdb.fingerprint(options.sourceFiles);
 
 vars = resolve_variables(T, options);
 
