@@ -2,6 +2,7 @@ function varargout = test_histology_browser(rootPath, options)
 % test_histology_browser
 %   test_histology_browser()
 %   nFailed = test_histology_browser()
+%   [nFailed, nSkipped] = test_histology_browser()
 %   test_histology_browser(rootPath, metadataCSV = trackerPath)
 %
 % Smoke test for the histology browser and its helper functions. The filename
@@ -31,6 +32,9 @@ function varargout = test_histology_browser(rootPath, options)
 %
 % Returns
 %   nFailed: How many checks failed, when asked for.
+%   nSkipped: How many checks were skipped, when asked for. A check is skipped
+%       when the installation lacks what it needs, or when a dataset passed in
+%       lacks the data it needs.
 
 arguments
     rootPath (1,1) string = ""
@@ -65,28 +69,31 @@ restorePreferences = preserve_preferences(); %#ok<NASGU>  Restores on the way ou
 % checked against a stand-in fetch instead.
 clear_preferences();
 
-nFailed = 0;
+% On the generated dataset, data a check cannot find is a failure, not a skip.
+synthetic_run(rootPath == "");
 
-nFailed = nFailed + run_case("filename parser", @check_filename_parser);
-nFailed = nFailed + run_case("ROI keys", @check_roi_keys);
-nFailed = nFailed + run_case("multi-ROI catalog", @check_multi_roi_catalog);
-nFailed = nFailed + run_case("macro ROI pairing", @check_macro_roi_pairing);
-nFailed = nFailed + run_case("ImageJ ROI decoder", @check_roi_decoder);
-nFailed = nFailed + run_case("ImageJ ROI encoder", @check_roi_encoder);
-nFailed = nFailed + run_case("line profile measurement", @check_profile_measurement);
-nFailed = nFailed + run_case("profile normalization", @check_profile_normalization);
-nFailed = nFailed + run_case("contrast and gamma arithmetic", @check_contrast_math);
-nFailed = nFailed + run_case("brain surface detection", @check_surface_detection);
-nFailed = nFailed + run_case("image background level", @check_image_background);
-nFailed = nFailed + run_case("brain surface sidecar", @check_surface_mark_files);
-nFailed = nFailed + run_case("crop to an ROI", @check_roi_crop);
-nFailed = nFailed + run_case("missing metadata labels", @check_missing_metadata);
-nFailed = nFailed + run_case("published sheet URLs", @check_published_url);
-nFailed = nFailed + run_case("published sheet settings", @check_published_settings);
-nFailed = nFailed + run_case("tracker table joins without a CSV", @check_metadata_table_option);
-nFailed = nFailed + run_case("sheet tracker settings", @check_sheet_settings);
-nFailed = nFailed + run_case("review writes to the tracker", @check_review_writes);
-nFailed = nFailed + run_case("review target follows the selection", @check_review_target);
+tally = [0 0];  % Checks failed, checks skipped.
+
+tally = tally + run_case("filename parser", @check_filename_parser);
+tally = tally + run_case("ROI keys", @check_roi_keys);
+tally = tally + run_case("multi-ROI catalog", @check_multi_roi_catalog);
+tally = tally + run_case("macro ROI pairing", @check_macro_roi_pairing);
+tally = tally + run_case("ImageJ ROI decoder", @check_roi_decoder);
+tally = tally + run_case("ImageJ ROI encoder", @check_roi_encoder);
+tally = tally + run_case("line profile measurement", @check_profile_measurement);
+tally = tally + run_case("profile normalization", @check_profile_normalization);
+tally = tally + run_case("contrast and gamma arithmetic", @check_contrast_math);
+tally = tally + run_case("brain surface detection", @check_surface_detection);
+tally = tally + run_case("image background level", @check_image_background);
+tally = tally + run_case("brain surface sidecar", @check_surface_mark_files);
+tally = tally + run_case("crop to an ROI", @check_roi_crop);
+tally = tally + run_case("missing metadata labels", @check_missing_metadata);
+tally = tally + run_case("published sheet URLs", @check_published_url);
+tally = tally + run_case("published sheet settings", @check_published_settings);
+tally = tally + run_case("tracker table joins without a CSV", @check_metadata_table_option);
+tally = tally + run_case("sheet tracker settings", @check_sheet_settings);
+tally = tally + run_case("review writes to the tracker", @check_review_writes);
+tally = tally + run_case("review target follows the selection", @check_review_target);
 
 % With nothing to point at, the catalog and GUI checks run against a dataset
 % generated for this run rather than being skipped, so the browser is covered
@@ -101,40 +108,47 @@ end
 if ~isfolder(rootPath)
     fprintf("- Skipping catalog and GUI checks (%s is not a folder).\n", rootPath);
 else
-    nFailed = nFailed + run_case("image catalog", @() check_catalog(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("browser GUI", @() check_gui(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("profiles of every channel", ...
+    tally = tally + run_case("image catalog", @() check_catalog(rootPath, options.metadataCSV));
+    tally = tally + run_case("browser GUI", @() check_gui(rootPath, options.metadataCSV));
+    tally = tally + run_case("profiles of every channel", ...
         @() check_profile_channels(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("channels side by side, and stepping through them", ...
+    tally = tally + run_case("channels side by side, and stepping through them", ...
         @() check_channel_views(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("export to workspace", ...
+    tally = tally + run_case("export to workspace", ...
         @() check_workspace_export(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("ROI edit grid", ...
+    tally = tally + run_case("ROI edit grid", ...
         @() check_roi_edit_grid(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("adding an ROI keeps the ones on disk", ...
+    tally = tally + run_case("adding an ROI keeps the ones on disk", ...
         @check_add_roi_keeps_files);
-    nFailed = nFailed + run_case("editing one ROI of two leaves the other alone", ...
+    tally = tally + run_case("editing one ROI of two leaves the other alone", ...
         @check_roi_scope);
-    nFailed = nFailed + run_case("brain surface marking", ...
+    tally = tally + run_case("brain surface marking", ...
         @() check_surface_marking(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("custom filename pattern", ...
+    tally = tally + run_case("custom filename pattern", ...
         @() check_filename_pattern(rootPath));
-    nFailed = nFailed + run_case("incremental overlay redraw", ...
+    tally = tally + run_case("incremental overlay redraw", ...
         @() check_incremental_redraw(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("plot context menus", ...
+    tally = tally + run_case("plot context menus", ...
         @() check_plot_context_menus(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("contrast on composites, and the Adjust Contrast window", ...
+    tally = tally + run_case("contrast on composites, and the Adjust Contrast window", ...
         @() check_contrast_window(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("sections table sorting and columns", ...
+    tally = tally + run_case("sections table sorting and columns", ...
         @() check_catalog_table(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("load without the published tracker", ...
+    tally = tally + run_case("load without the published tracker", ...
         @() check_tracker_download_failure(rootPath, options.metadataCSV));
 end
 
-if nFailed == 0
+nFailed = tally(1);
+nSkipped = tally(2);
+
+if nFailed == 0 && nSkipped == 0
     fprintf("All checks passed.\n");
-else
+elseif nFailed == 0
+    fprintf("All checks passed; %d skipped.\n", nSkipped);
+elseif nSkipped == 0
     fprintf(2, "%d check(s) failed.\n", nFailed);
+else
+    fprintf(2, "%d check(s) failed; %d skipped.\n", nFailed, nSkipped);
 end
 
 % Handed back only when asked for, so a run from the command line still
@@ -143,19 +157,85 @@ if nargout > 0
     varargout{1} = nFailed;
 end
 
+if nargout > 1
+    varargout{2} = nSkipped;
 end
 
-function nFailed = run_case(name, fcn)
-%RUN_CASE Run one check and report the outcome.
+end
 
-nFailed = 0;
+function outcome = run_case(name, fcn)
+%RUN_CASE Run one check and report the outcome as [failed, skipped].
+
+outcome = [0 0];
 
 try
     fcn();
     fprintf("PASS  %s\n", name);
 catch ME
-    nFailed = 1;
-    fprintf(2, "FAIL  %s: %s\n", name, ME.message);
+    if ME.identifier == "test_histology_browser:Skip"
+        outcome = [0 1];
+        fprintf("SKIP  %s: %s\n", name, ME.message);
+    else
+        outcome = [1 0];
+        fprintf(2, "FAIL  %s: %s\n", name, ME.message);
+    end
+end
+
+end
+
+function skip_check(reason)
+%SKIP_CHECK Leave a check without passing or failing it.
+
+error("test_histology_browser:Skip", "%s", reason);
+
+end
+
+function require_data(found, missing)
+%REQUIRE_DATA Go on only when the dataset holds what a check needs.
+% The generated dataset holds all of it, so there its absence is a failure.
+
+if found
+    return
+end
+
+assert(~synthetic_run(), "The synthetic dataset has %s", missing);
+skip_check("The dataset has " + missing);
+
+end
+
+function tf = synthetic_run(value)
+%SYNTHETIC_RUN Whether this run is on the dataset it generated, set once per run.
+
+persistent flag
+
+if nargin > 0
+    flag = value;
+end
+
+tf = isequal(flag, true);
+
+end
+
+function skipped = run_part(skipped, name, fcn)
+%RUN_PART Run one part of a check, noting a skip so that the later parts still run.
+
+try
+    fcn();
+catch ME
+    if ME.identifier ~= "test_histology_browser:Skip"
+        rethrow(ME);
+    end
+
+    skipped(end + 1, 1) = name + ": " + ME.message;
+end
+
+end
+
+function skip_parts(skipped)
+%SKIP_PARTS Report a check as skipped when any part of it was.
+
+if ~isempty(skipped)
+    skip_check(join(skipped, "; "));
 end
 
 end
@@ -1578,9 +1658,8 @@ closeApp = onCleanup(@() close_browser(app)); %#ok<NASGU>
 
 editable = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath), 1);
 
-if isempty(editable)
-    return
-end
+require_data(~isempty(editable), ...
+    "no section with a line ROI file on disk");
 
 app.MaxTilesField.Value = 1;
 app.ShowSurfaceCheck.Value = true;
@@ -1817,10 +1896,13 @@ assert(height(app.Catalog) > 0, "Browser loaded an empty catalog");
 assert(height(app.View) == height(app.Catalog), "Filters were active on load");
 assert(~isempty(app.Selection), "Nothing was selected after loading");
 
+skipped = strings(0, 1);
+
 check_dataset_menu(app, rootPath, metadataCSV);
 check_open_root_button(app, rootPath);
 check_button_icons(app);
-check_toolbar(app);
+skipped = run_part(skipped, "toolbar", ...
+    @() check_toolbar(app));
 
 % Filtering to a single subject must narrow the view.
 subject = app.Catalog.SubjectID(find(app.Catalog.SubjectID ~= "", 1));
@@ -1855,13 +1937,21 @@ rows = app.selectedRows();
 P = app.readProfile(rows(1, :));
 assert(P.hasData, "No profile data for a section that reports one");
 
-check_unannotated_section_renders(app);
-check_profile_layouts(app);
-check_open_in_figure(app);
-check_profile_normalization_plot(app);
-check_stain_colormap(app);
+skipped = run_part(skipped, "unannotated section", ...
+    @() check_unannotated_section_renders(app));
+skipped = run_part(skipped, "profile layouts", ...
+    @() check_profile_layouts(app));
+skipped = run_part(skipped, "open in figure", ...
+    @() check_open_in_figure(app));
+skipped = run_part(skipped, "profile normalization", ...
+    @() check_profile_normalization_plot(app));
+skipped = run_part(skipped, "stain colormap", ...
+    @() check_stain_colormap(app));
 check_roi_names(app);
-check_roi_editing(app);
+skipped = run_part(skipped, "ROI editing", ...
+    @() check_roi_editing(app));
+
+skip_parts(skipped);
 
 end
 
@@ -2000,9 +2090,8 @@ app.onResetFilters();
 
 stains = unique(app.View.Stain(app.View.Stain ~= ""));
 
-if isempty(stains)
-    return
-end
+require_data(~isempty(stains), ...
+    "no section with a stain");
 
 choices = string(app.ColormapDropDown.Items);
 rows = find(app.View.Stain == stains(1));
@@ -2020,9 +2109,8 @@ assert(string(app.ColormapDropDown.Value) == choices(1), ...
     "Stain %s came back in %s rather than %s", stains(1), ...
     string(app.ColormapDropDown.Value), choices(1));
 
-if numel(stains) < 2
-    return
-end
+require_data(numel(stains) >= 2, ...
+    "fewer than two stains");
 
 % A second stain keeps its own choice rather than inheriting the first.
 other = find(app.View.Stain == stains(2), 1);
@@ -2065,9 +2153,8 @@ app.onResetFilters();
 
 editable = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath), 1);
 
-if isempty(editable)
-    return
-end
+require_data(~isempty(editable), ...
+    "no section with a line ROI file on disk");
 
 app.MaxTilesField.Value = 1;
 app.CatalogTable.Selection = editable;
@@ -2113,7 +2200,7 @@ function check_add_roi_keeps_files()
 % was measured on. This check writes, so it has a dataset of its own.
 
 if exist("images.roi.Line", "class") ~= 8
-    return
+    skip_check("images.roi.Line needs the Image Processing Toolbox");
 end
 
 [rootPath, metadataCSV] = make_test_dataset(string(tempname));
@@ -2197,7 +2284,7 @@ function check_roi_scope()
 % own with a second one added.
 
 if exist("images.roi.Line", "class") ~= 8
-    return
+    skip_check("images.roi.Line needs the Image Processing Toolbox");
 end
 
 [rootPath, metadataCSV] = make_test_dataset(string(tempname));
@@ -2283,9 +2370,8 @@ app.onResetFilters();
 app.ProfileOnlyCheck.Value = true;
 app.applyFilters();
 
-if height(app.View) == 0
-    return
-end
+require_data(height(app.View) > 0, ...
+    "no section with a profile");
 
 app.MaxTilesField.Value = 1;
 app.CatalogTable.Selection = 1;
@@ -2427,9 +2513,8 @@ assert(save.Enable == app.SaveRoiButton.Enable, "The Save tool is not greyed wit
 
 editable = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath), 1);
 
-if isempty(editable)
-    return
-end
+require_data(~isempty(editable), ...
+    "no section with a line ROI file on disk");
 
 app.CatalogTable.Selection = editable;
 app.onSelectionChanged();
@@ -2481,9 +2566,8 @@ app.onResetFilters();
 app.ProfileOnlyCheck.Value = true;
 app.applyFilters();
 
-if height(app.View) == 0
-    return
-end
+require_data(height(app.View) > 0, ...
+    "no section with a profile");
 
 nWanted = min(2, height(app.View));
 app.MaxTilesField.Value = nWanted;
@@ -2632,9 +2716,8 @@ app.onResetFilters();
 app.ProfileOnlyCheck.Value = true;
 app.applyFilters();
 
-if height(app.View) == 0
-    return
-end
+require_data(height(app.View) > 0, ...
+    "no section with a profile");
 
 % The saved layout this app opened with may not show the profile plot at all,
 % so the check puts it back on screen rather than depending on a preference.
@@ -2649,9 +2732,8 @@ app.MaxTilesField.Value = min(2, height(app.View));
 app.CatalogTable.Selection = 1:app.MaxTilesField.Value;
 app.onSelectionChanged();
 
-if isempty(profile_traces(app))
-    return
-end
+require_data(~isempty(profile_traces(app)), ...
+    "no profile trace for the selected sections");
 
 layoutBefore = app.ImageLayout;
 
@@ -2753,9 +2835,8 @@ app.onResetFilters();
 
 bare = find(isnan(app.View.AtlasPlate) | app.View.NProfiles == 0, 1);
 
-if isempty(bare)
-    return
-end
+require_data(~isempty(bare), ...
+    "no section without an atlas plate or a profile");
 
 app.MaxTilesField.Value = 1;
 app.CatalogTable.Selection = bare;
@@ -3396,9 +3477,8 @@ closeApp = onCleanup(@() close_browser(app));
 
 editable = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath), 1);
 
-if isempty(editable)
-    return
-end
+require_data(~isempty(editable), ...
+    "no section with a line ROI file on disk");
 
 app.MaxTilesField.Value = 1;
 app.CatalogTable.Selection = editable;
@@ -3799,9 +3879,16 @@ app.onColormapChanged();
 assert(~any(isvalid(images)), "Changing the colormap reused the images already drawn");
 assert(isvalid(app.ImageLayout), "Changing the colormap left the view with no tiles");
 
-check_editor_survives_toggle(app);
-check_roi_edit_keeps_images(app);
-check_active_tile_is_marked(app);
+skipped = strings(0, 1);
+
+skipped = run_part(skipped, "editor survives a toggle", ...
+    @() check_editor_survives_toggle(app));
+skipped = run_part(skipped, "ROI edit keeps images", ...
+    @() check_roi_edit_keeps_images(app));
+skipped = run_part(skipped, "ROI target mark", ...
+    @() check_active_tile_is_marked(app));
+
+skip_parts(skipped);
 
 end
 
@@ -4499,14 +4586,13 @@ function check_roi_edit_keeps_images(app)
 % same handles at the end as at the start.
 
 if exist("images.roi.Line", "class") ~= 8
-    return
+    skip_check("images.roi.Line needs the Image Processing Toolbox");
 end
 
 editable = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath), 1);
 
-if isempty(editable)
-    return
-end
+require_data(~isempty(editable), ...
+    "no section with a line ROI file on disk");
 
 % Two tiles wherever the dataset allows it, because the section that is not
 % being edited is the one with something to lose by a full redraw.
@@ -4578,9 +4664,8 @@ function check_active_tile_is_marked(app)
 
 nWanted = min(3, height(app.View));
 
-if nWanted < 2
-    return
-end
+require_data(nWanted >= 2, ...
+    "fewer than two sections");
 
 app.MaxTilesField.Value = nWanted;
 app.CatalogTable.Selection = 1:nWanted;
@@ -4666,14 +4751,13 @@ function check_editor_survives_toggle(app)
 % of the shading rather than underneath it.
 
 if exist("images.roi.Line", "class") ~= 8
-    return
+    skip_check("images.roi.Line needs the Image Processing Toolbox");
 end
 
 editable = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath), 1);
 
-if isempty(editable)
-    return
-end
+require_data(~isempty(editable), ...
+    "no section with a line ROI file on disk");
 
 app.MaxTilesField.Value = 1;
 app.CatalogTable.Selection = editable;
@@ -4746,10 +4830,16 @@ app.onDisplayOptionChanged();
 
 check_tiles_carry_menu(app, menu);
 
-check_click_moves_roi_target(app);
-check_context_targets_clicked_tile(app, menu);
+skipped = strings(0, 1);
+
+skipped = run_part(skipped, "click moves the ROI target", ...
+    @() check_click_moves_roi_target(app));
+skipped = run_part(skipped, "menu targets the clicked tile", ...
+    @() check_context_targets_clicked_tile(app, menu));
 check_context_item_writes_panel(app, menu);
 check_stranded_menu_is_rebuilt(app);
+
+skip_parts(skipped);
 
 end
 
@@ -4850,9 +4940,8 @@ function check_click_moves_roi_target(app)
 
 rows = app.selectedRows();
 
-if height(rows) < 2
-    return
-end
+require_data(height(rows) >= 2, ...
+    "fewer than two selected sections");
 
 before = app.Selection;
 wanted = string(rows.Stem(2));
@@ -4887,14 +4976,13 @@ function check_context_targets_clicked_tile(app, menu)
 % selection on screen while it does.
 
 if exist("images.roi.Line", "class") ~= 8
-    return
+    skip_check("images.roi.Line needs the Image Processing Toolbox");
 end
 
 rows = app.selectedRows();
 
-if height(rows) < 2
-    return
-end
+require_data(height(rows) >= 2, ...
+    "fewer than two selected sections");
 
 % Handed back to the browser's own choice first, so this check exercises the
 % menu moving the target rather than finding it already moved by the click
@@ -5285,9 +5373,8 @@ assert(~contains(status, newline), ...
 assert(contains(status, "Plate") && contains(status, "Notes"), ...
     "The status bar does not name the columns that went blank: %s", status);
 
-if metadataCSV == ""
-    return
-end
+require_data(metadataCSV ~= "", ...
+    "no tracker CSV to fall back to");
 
 % With a CSV configured as well, the load is worth running against it rather
 % than against nothing: it is the same tracker, exported by hand.

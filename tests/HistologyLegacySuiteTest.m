@@ -11,6 +11,8 @@ classdef HistologyLegacySuiteTest < matlab.unittest.TestCase
     %   printed the line it ends on, "All checks passed." or "N check(s)
     %   failed.", since an empty log would otherwise count as no failure.
     %
+    %   A check a suite skipped ("SKIP  " lines) leaves the test incomplete.
+    %
     %   See also RUN_HISTOLOGY_TESTS.
 
     properties (TestParameter)
@@ -21,15 +23,21 @@ classdef HistologyLegacySuiteTest < matlab.unittest.TestCase
 
     methods (Test)
         function suitePasses(testCase, Suite)
-            [nFailed, failures] = HistologyLegacySuiteTest.runSuite(Suite);
+            [nFailed, failures, skipped] = HistologyLegacySuiteTest.runSuite(Suite);
             testCase.verifyEqual(nFailed, 0, sprintf("%s: %d check(s) failed:\n%s", ...
                 Suite, nFailed, strjoin(failures, newline)));
+
+            if ~isempty(skipped)
+                testCase.assumeFail(sprintf("%s: %d check(s) skipped:\n%s", ...
+                    Suite, numel(skipped), strjoin(skipped, newline)));
+            end
         end
     end
 
     methods (Static)
-        function [nFailed, failures] = runSuite(name)
-            %RUNSUITE Run function-style suite NAME; the count and lines of its failed checks.
+        function [nFailed, failures, skipped] = runSuite(name)
+            %RUNSUITE Run function-style suite NAME; the count and lines of its failed checks,
+            %   and the lines of its skipped ones.
             name = string(name);
             logFile = string(tempname) + ".log";
             cleanLog = onCleanup(@() HistologyLegacySuiteTest.dropFile(logFile));
@@ -50,8 +58,10 @@ classdef HistologyLegacySuiteTest < matlab.unittest.TestCase
             end
             lines = splitlines(text);
             failures = strtrim(lines(startsWith(lines, "FAIL  ")));
+            skipped = strtrim(lines(startsWith(lines, "SKIP  ")));
             if isnan(nFailed)
-                if ~contains(text, ["All checks passed.", "check(s) failed."])
+                if ~contains(text, ["All checks passed.", "All checks passed;", ...
+                        "check(s) failed.", "check(s) failed;"])
                     error("HistologyLegacySuiteTest:NoOutcome", ...
                         "%s returned no count of failed checks, and its log does not say it ran to the end.", name);
                 end
