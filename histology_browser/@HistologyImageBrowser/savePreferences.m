@@ -4,18 +4,18 @@ function savePreferences(obj)
 group = char(obj.PrefGroup);
 
 setpref(group, "LastRootPath", obj.RootPath);
-setpref(group, "LastMetadataPath", obj.MetadataPath);
+save_source(obj, group, "LastMetadataPath", obj.MetadataPath);
 
 % The published URL is a link to a document, not a secret: anyone who has it
 % can read the published tab, which is what publishing it means.
-setpref(group, "PublishedUrl", obj.PublishedUrl);
+save_source(obj, group, "PublishedUrl", obj.PublishedUrl);
 setpref(group, "FijiPath", obj.FijiPath);
 
 % Where the tracker is, not what is in it. The key file is named rather than
 % read, so nothing secret is written to the preference store.
-setpref(group, "SheetUrl", obj.SheetUrl);
-setpref(group, "SheetTab", obj.SheetTab);
-setpref(group, "SheetCredentials", obj.SheetCredentials);
+save_source(obj, group, "SheetUrl", obj.SheetUrl);
+save_source(obj, group, "SheetTab", obj.SheetTab);
+save_source(obj, group, "SheetCredentials", obj.SheetCredentials);
 setpref(group, "Variant", obj.VariantDropDown.Value);
 setpref(group, "Colormap", obj.ColormapDropDown.Value);
 setpref(group, "LowPercentile", obj.LowPercentileField.Value);
@@ -79,6 +79,19 @@ setpref(group, "RoiNameKeys", obj.RoiNameKeys);
 setpref(group, "RoiNameLabels", obj.RoiNameLabels);
 
 save_figure_geometry(obj, group);
+
+end
+
+function save_source(obj, group, name, value)
+%SAVE_SOURCE Save one tracker setting, unless the constructor call decided it.
+% A source named on the call is for that session, so the saved one stays as it
+% was until the setting is changed from inside the browser.
+
+if isfield(obj.SessionSources, name) && isequal(obj.SessionSources.(name), value)
+    return
+end
+
+setpref(group, name, value);
 
 end
 

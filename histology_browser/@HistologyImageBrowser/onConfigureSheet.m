@@ -75,7 +75,7 @@ obj.refreshDatasetMenu();
 obj.savePreferences();
 
 if obj.SheetUrl == ""
-    obj.setStatus("No sheet configured. The tracker CSV will be used instead.");
+    obj.setStatus("No Google Sheet configured. " + obj.nextLoadHint());
 else
     obj.setStatus("Sheet tracker set to tab '%s'. Load again to apply it.", obj.SheetTab);
 end

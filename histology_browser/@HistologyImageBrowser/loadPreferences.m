@@ -5,24 +5,28 @@ function loadPreferences(obj)
 
 group = char(obj.PrefGroup);
 
-rootPath = read_pref(group, "LastRootPath", "");
+% Kept when it cannot be reached. A drive that is not mounted yet is an
+% ordinary reason for a path to be missing, and a path dropped here would be
+% saved as blank when the window closes. The constructor says what was not
+% found, and a load says it again.
+rootPath = read_text(group, "LastRootPath", "");
 
-if rootPath ~= "" && isfolder(rootPath)
+if rootPath ~= ""
     obj.RootPath = rootPath;
 end
 
-metadataPath = read_pref(group, "LastMetadataPath", "");
+metadataPath = read_text(group, "LastMetadataPath", "");
 
-if metadataPath ~= "" && isfile(metadataPath)
+if metadataPath ~= ""
     obj.MetadataPath = metadataPath;
 end
 
-apply_filename_pattern(obj, read_pref(group, "FilenamePattern", ""));
+apply_filename_pattern(obj, read_text(group, "FilenamePattern", ""));
 
 % Restored without being read. A saved URL is checked when it is set and again
 % at every load, and opening the browser should not wait on the network to find
 % out something the next load will say anyway.
-publishedUrl = read_pref(group, "PublishedUrl", "");
+publishedUrl = read_text(group, "PublishedUrl", "");
 
 if publishedUrl ~= "" && contains(publishedUrl, "/spreadsheets/d/e/")
     obj.PublishedUrl = publishedUrl;
@@ -30,7 +34,7 @@ end
 
 % A launcher that has since gone is dropped, so the next Open in Fiji searches
 % for it again rather than failing on a path that no longer exists.
-fijiPath = read_pref(group, "FijiPath", "");
+fijiPath = read_text(group, "FijiPath", "");
 
 if fijiPath ~= "" && isfile(fijiPath)
     obj.FijiPath = fijiPath;
@@ -38,8 +42,8 @@ end
 
 apply_sheet_settings(obj, group);
 
-apply_dropdown(obj.VariantDropDown, read_pref(group, "Variant", ""));
-apply_dropdown(obj.ColormapDropDown, read_pref(group, "Colormap", ""));
+apply_dropdown(obj.VariantDropDown, read_text(group, "Variant", ""));
+apply_dropdown(obj.ColormapDropDown, read_text(group, "Colormap", ""));
 apply_stain_colormaps(obj, group);
 apply_catalog_columns(obj, group);
 apply_roi_names(obj, group);
@@ -61,10 +65,10 @@ apply_numeric(obj.ProfileSizeField, read_pref(group, "ProfileSize", []));
 % normalization that has been renamed or withdrawn comes back as the setting
 % that changes nothing rather than leaving the dropdown showing a choice
 % NORMALIZEPROFILES would then have to fall back from on every redraw.
-apply_dropdown(obj.ProfileNormDropDown, read_pref(group, "ProfileNorm", ""));
-apply_dropdown(obj.ProfileScopeDropDown, read_pref(group, "ProfileScope", ""));
-apply_dropdown(obj.ProfileDistanceDropDown, read_pref(group, "ProfileDistance", ""));
-apply_dropdown(obj.ProfileChannelsDropDown, read_pref(group, "ProfileChannels", ""));
+apply_dropdown(obj.ProfileNormDropDown, read_text(group, "ProfileNorm", ""));
+apply_dropdown(obj.ProfileScopeDropDown, read_text(group, "ProfileScope", ""));
+apply_dropdown(obj.ProfileDistanceDropDown, read_text(group, "ProfileDistance", ""));
+apply_dropdown(obj.ProfileChannelsDropDown, read_text(group, "ProfileChannels", ""));
 apply_numeric(obj.RoiWidthField, read_pref(group, "RoiWidth", []));
 apply_background(obj, read_pref(group, "ImageBackground", []));
 apply_figure_geometry(obj, group);
@@ -105,11 +109,10 @@ end
 
 function apply_sheet_settings(obj, group)
 %APPLY_SHEET_SETTINGS Restore which sheet the tracker is read from.
-% A key file that has since been moved or deleted is dropped, but the sheet
-% itself is kept: naming a new key file is a smaller thing to ask than naming
-% the spreadsheet again, and the sheet is still readable with one.
+% A key file that cannot be found is kept like any other path: the drive it is
+% on may only be away, and a load that needs it says it could not be read.
 
-sheetUrl = read_pref(group, "SheetUrl", "");
+sheetUrl = read_text(group, "SheetUrl", "");
 
 if sheetUrl == ""
     return
@@ -123,15 +126,15 @@ end
 
 obj.SheetUrl = sheetUrl;
 
-sheetTab = read_pref(group, "SheetTab", "");
+sheetTab = read_text(group, "SheetTab", "");
 
 if sheetTab ~= ""
     obj.SheetTab = sheetTab;
 end
 
-credentials = read_pref(group, "SheetCredentials", "");
+credentials = read_text(group, "SheetCredentials", "");
 
-if credentials ~= "" && isfile(credentials)
+if credentials ~= ""
     obj.SheetCredentials = credentials;
 end
 
@@ -142,7 +145,7 @@ function apply_figure_geometry(obj, group)
 
 apply_figure_position(obj, read_pref(group, "FigurePosition", []));
 
-state = read_pref(group, "FigureWindowState", "");
+state = read_text(group, "FigureWindowState", "");
 
 if ismember(state, ["maximized", "fullscreen"])
     obj.Fig.WindowState = state;
@@ -290,7 +293,7 @@ end
 function code = profile_layout_pref(group)
 %PROFILE_LAYOUT_PREF Read the saved layout, honoring the older on/off flag.
 
-code = read_pref(group, "ProfileLayout", "");
+code = read_text(group, "ProfileLayout", "");
 
 if code ~= ""
     return
@@ -300,7 +303,7 @@ end
 % profile plot was shown at all.
 wasShown = read_pref(group, "ShowProfile", []);
 
-if ~isempty(wasShown) && (islogical(wasShown) || isnumeric(wasShown)) && ~logical(wasShown(1))
+if ~isempty(wasShown) && (islogical(wasShown) || isnumeric(wasShown)) && wasShown(1) == 0
     code = "hidden";
 end
 
@@ -312,17 +315,14 @@ function apply_stain_colormaps(obj, group)
 % in length, or when a saved colormap is no longer offered, so a stale
 % preference cannot name a colormap the dropdown does not have.
 
-stains = string(read_pref(group, "ColormapStains", strings(0, 1)));
-choices = string(read_pref(group, "ColormapChoices", strings(0, 1)));
-
-stains = stains(:);
-choices = choices(:);
+stains = read_text_list(group, "ColormapStains");
+choices = read_text_list(group, "ColormapChoices");
 
 if isempty(stains) || numel(stains) ~= numel(choices)
     return
 end
 
-keep = stains ~= "" & ismember(choices, string(obj.ColormapDropDown.Items));
+keep = stains ~= "" & ~ismissing(stains) & ismember(choices, string(obj.ColormapDropDown.Items));
 
 obj.ColormapStains = stains(keep);
 obj.ColormapChoices = choices(keep);
@@ -352,8 +352,8 @@ end
 % nothing comes back as the default rather than as whatever the property held.
 obj.applyCatalogColumns(string(columns(:))', persist = false);
 
-column = read_pref(group, "CatalogSortColumn", "");
-direction = read_pref(group, "CatalogSortDirection", "ascend");
+column = read_text(group, "CatalogSortColumn", "");
+direction = read_text(group, "CatalogSortDirection", "ascend");
 
 % Cleared before the saved sort is judged, rather than only once one has been
 % accepted. Preferences can be reloaded onto a browser that is already sorted,
@@ -365,16 +365,16 @@ obj.CatalogSortColumn = "";
 obj.CatalogSortDirection = "ascend";
 obj.CatalogSortPreset = "";
 
-if ~is_text(column) || ~isscalar(string(column)) || ~ismember(string(column), obj.CatalogColumns)
+if ~ismember(column, obj.CatalogColumns)
     return
 end
 
-if ~is_text(direction) || ~ismember(string(direction), ["ascend", "descend"])
+if ~ismember(direction, ["ascend", "descend"])
     direction = "ascend";
 end
 
-obj.CatalogSortColumn = string(column);
-obj.CatalogSortDirection = string(direction);
+obj.CatalogSortColumn = column;
+obj.CatalogSortDirection = direction;
 
 % APPLYFILTERS clears the column sort when the Sort by preset has moved since
 % the sort was made, and a restored sort was made under whatever the preset now
@@ -401,11 +401,8 @@ function apply_roi_names(obj, group)
 % here is checked against a list of what is offered, because a key is whatever
 % the filenames on disk turn out to hold.
 
-keys = string(read_pref(group, "RoiNameKeys", strings(0, 1)));
-labels = string(read_pref(group, "RoiNameLabels", strings(0, 1)));
-
-keys = keys(:);
-labels = labels(:);
+keys = read_text_list(group, "RoiNameKeys");
+labels = read_text_list(group, "RoiNameLabels");
 
 if isempty(keys) || numel(keys) ~= numel(labels)
     return
@@ -436,6 +433,34 @@ end
 if ischar(value)
     value = string(value);
 end
+
+end
+
+function value = read_text(group, name, defaultValue)
+%READ_TEXT Read one preference that has to be a single piece of text.
+% A preference file can be edited by hand or left half-written, and one value
+% of the wrong type would otherwise stop the browser from opening at all.
+
+value = read_pref(group, name, defaultValue);
+
+if ~isstring(value) || ~isscalar(value) || ismissing(value)
+    value = defaultValue;
+end
+
+end
+
+function values = read_text_list(group, name)
+%READ_TEXT_LIST Read one preference that has to be a list of text, as a column.
+
+values = read_pref(group, name, strings(0, 1));
+
+if ~is_text(values)
+    values = strings(0, 1);
+    return
+end
+
+values = string(values);
+values = values(:);
 
 end
 
@@ -481,7 +506,7 @@ end
 function apply_checkbox(control, value)
 %APPLY_CHECKBOX Apply a saved checkbox state.
 
-if isempty(value) || ~(islogical(value) || isnumeric(value)) || ~isscalar(value)
+if isempty(value) || ~(islogical(value) || isnumeric(value)) || ~isscalar(value) || isnan(value)
     return
 end
 

@@ -411,9 +411,26 @@ classdef HistologyImageBrowser < handle
         ConfirmFcn = []
 
         MeasureImage = []           % Full resolution page profiles are measured from.
-        MeasureKey string = ""      % Image path the cached page came from.
+        MeasureKey string = ""      % MEASUREKEY of the file the cached page came from.
         MeasurePixelSize double = NaN
         MeasurePixelSizeSource string = ""
+
+        % True while ONLOADDATA is running. A shortcut can reach it while the
+        % progress dialog is up, and a second load inside the first would be
+        % replaced by it when the first one finished.
+        Loading logical = false
+
+        % Asked beside the progress dialog's Cancel button when set: a
+        % function handle called with "values" while the values files are
+        % read and "images" once the images are cataloged, returning true to
+        % cancel. For tests and scripts, which cannot press the button.
+        LoadCancelFcn = []
+
+        % Tracker settings the constructor call decided, by the name of the
+        % preference each one is saved under. They hold for this session:
+        % SAVEPREFERENCES leaves a saved preference alone for as long as the
+        % setting still has the value recorded here.
+        SessionSources struct = struct()
 
         % What READCHANNELPROFILES measured from the channels the values files
         % do not hold, by image and line, and the pages it last read. The
@@ -634,7 +651,6 @@ classdef HistologyImageBrowser < handle
 
             obj.ImageCache = containers.Map("KeyType", "char", "ValueType", "any");
             obj.ChannelProfileCache = containers.Map("KeyType", "char", "ValueType", "any");
-            obj.RootPath = string(pwd);
 
             obj.buildUI();
             obj.loadPreferences();
@@ -644,36 +660,14 @@ classdef HistologyImageBrowser < handle
                 obj.RootPath = rootPath;
             end
 
-            if options.metadataCSV ~= ""
-                obj.MetadataPath = options.metadataCSV;
-            end
-
-            % Named on the call rather than restored from preferences, so a
-            % script can point one session at a different sheet without
-            % changing what the next one opens on.
-            if options.publishedUrl ~= ""
-                obj.PublishedUrl = options.publishedUrl;
-            end
-
-            if options.sheetUrl ~= ""
-                obj.SheetUrl = options.sheetUrl;
-                obj.Tracker = [];
-            end
-
-            if options.sheetTab ~= ""
-                obj.SheetTab = options.sheetTab;
-                obj.Tracker = [];
-            end
-
-            if options.sheetCredentials ~= ""
-                obj.SheetCredentials = options.sheetCredentials;
-                obj.Tracker = [];
-            end
+            obj.useNamedSources(options);
 
             obj.refreshDatasetMenu();
 
             if rootPath ~= ""
                 obj.onLoadData();
+            else
+                obj.announceStart();
             end
 
             if nargout == 0
@@ -944,7 +938,14 @@ classdef HistologyImageBrowser < handle
             obj.RootPath = string(selected);
             obj.refreshDatasetMenu();
             obj.savePreferences();
-            obj.setStatus("Root folder set to %s. Choose Dataset > Load Dataset.", obj.RootPath);
+
+            message = "Root folder set to " + obj.RootPath + ". Press Load (Ctrl+L) to read it.";
+
+            if obj.showsAnotherRoot()
+                message = message + " The sections shown are still from the previous folder.";
+            end
+
+            obj.setStatus(message);
         end
 
         function onBrowseMetadata(obj)
@@ -956,9 +957,10 @@ classdef HistologyImageBrowser < handle
             end
 
             obj.MetadataPath = string(fullfile(p, f));
+            obj.keepSource("LastMetadataPath");
             obj.refreshDatasetMenu();
             obj.savePreferences();
-            obj.setStatus("Tracker CSV set to %s. Load again to apply it.", obj.MetadataPath);
+            obj.setStatus("Tracker CSV set to " + obj.MetadataPath + ". " + obj.sourceSetHint("csv"));
         end
 
         function onClearMetadata(obj)
@@ -970,7 +972,7 @@ classdef HistologyImageBrowser < handle
             obj.MetadataPath = "";
             obj.refreshDatasetMenu();
             obj.savePreferences();
-            obj.setStatus("Tracker CSV cleared. Load again to drop its annotations.");
+            obj.setStatus("Tracker CSV cleared. " + obj.nextLoadHint());
         end
 
         function onSetPublishedSheet(obj)
@@ -1009,9 +1011,10 @@ classdef HistologyImageBrowser < handle
             end
 
             obj.PublishedUrl = url;
+            obj.keepSource("PublishedUrl");
             obj.refreshDatasetMenu();
             obj.savePreferences();
-            obj.setSuccess("Published sheet set. Load again to apply it.");
+            obj.setSuccess("Published sheet set. " + obj.sourceSetHint("published"));
         end
 
         function onClearPublishedSheet(obj)
@@ -1023,7 +1026,7 @@ classdef HistologyImageBrowser < handle
             obj.PublishedUrl = "";
             obj.refreshDatasetMenu();
             obj.savePreferences();
-            obj.setStatus("Published sheet cleared. Load again to drop its annotations.");
+            obj.setStatus("Published sheet cleared. " + obj.nextLoadHint());
         end
 
         function onClearSheet(obj)
@@ -1036,7 +1039,160 @@ classdef HistologyImageBrowser < handle
             obj.Tracker = [];
             obj.refreshDatasetMenu();
             obj.savePreferences();
-            obj.setStatus("Sheet tracker cleared. The sheet itself was not changed.");
+            obj.setStatus("Sheet tracker cleared. The sheet itself was not changed. " ...
+                + obj.nextLoadHint());
+        end
+
+        function [source, label] = trackerInUse(obj)
+            % Which tracker source the next load reads first: "sheet",
+            % "published", "csv" or "none", and what to call it on screen.
+            % ONLOADDATA takes its order from here, so what the status bar
+            % says about the next load and what the load does agree.
+
+            if obj.SheetUrl ~= ""
+                source = "sheet";
+                label = "the Google Sheet";
+            elseif obj.PublishedUrl ~= ""
+                source = "published";
+                label = "the published sheet";
+            elseif strtrim(obj.MetadataPath) ~= ""
+                source = "csv";
+                label = "the tracker CSV";
+            else
+                source = "none";
+                label = "no tracker";
+            end
+        end
+
+        function text = nextLoadHint(obj)
+            % Say which tracker the next load reads.
+            [~, label] = obj.trackerInUse();
+            text = "The next load reads " + label + ".";
+        end
+
+        function text = sourceSetHint(obj, source)
+            % Say what setting SOURCE changes: the next load, or nothing yet
+            % because a source that comes before it is set as well.
+            [inUse, label] = obj.trackerInUse();
+
+            if inUse == source
+                text = "Load again to apply it.";
+                return
+            end
+
+            text = "The next load still reads " + label + ", which comes first. " + ...
+                "Clear that one under Dataset to use this one.";
+        end
+
+        function useNamedSources(obj, options)
+            % Take the tracker sources named on the constructor call.
+            %
+            % Named on the call rather than restored from preferences, so a
+            % script can point one session at a different sheet without
+            % changing what the next one opens on. A saved source that would
+            % be read before the one named is set aside for the session, or
+            % the one named would never be read. One read after it stays, as
+            % the fallback it always is.
+
+            % A tab or a key file names the saved sheet, when there is one.
+            namesSheet = options.sheetUrl ~= "" || (obj.SheetUrl ~= "" ...
+                && (options.sheetTab ~= "" || options.sheetCredentials ~= ""));
+            namesPublished = options.publishedUrl ~= "";
+            namesCsv = options.metadataCSV ~= "";
+
+            if (namesCsv || namesPublished) && ~namesSheet
+                obj.SheetUrl = "";
+                obj.SessionSources.SheetUrl = "";
+            end
+
+            if namesCsv && ~namesPublished && ~namesSheet
+                obj.PublishedUrl = "";
+                obj.SessionSources.PublishedUrl = "";
+            end
+
+            if namesCsv
+                obj.MetadataPath = options.metadataCSV;
+                obj.SessionSources.LastMetadataPath = obj.MetadataPath;
+            end
+
+            if namesPublished
+                obj.PublishedUrl = options.publishedUrl;
+                obj.SessionSources.PublishedUrl = obj.PublishedUrl;
+            end
+
+            if options.sheetUrl ~= ""
+                obj.SheetUrl = options.sheetUrl;
+                obj.SessionSources.SheetUrl = obj.SheetUrl;
+            end
+
+            if options.sheetTab ~= ""
+                obj.SheetTab = options.sheetTab;
+                obj.SessionSources.SheetTab = obj.SheetTab;
+            end
+
+            if options.sheetCredentials ~= ""
+                obj.SheetCredentials = options.sheetCredentials;
+                obj.SessionSources.SheetCredentials = obj.SheetCredentials;
+            end
+
+            obj.Tracker = [];
+        end
+
+        function keepSource(obj, name)
+            % Save a tracker setting again. Choosing one from the menu is the
+            % user's own choice, even when it is the one the call named.
+            if isfield(obj.SessionSources, name)
+                obj.SessionSources = rmfield(obj.SessionSources, name);
+            end
+        end
+
+        function announceStart(obj)
+            % Say what the browser opened on: last time's folder, nothing
+            % yet, or saved paths that cannot be reached just now.
+
+            notFound = obj.missingSources();
+
+            if ~isempty(notFound)
+                obj.setWarning("Not found: " + join(notFound, "; ") ...
+                    + ". Reconnect the drive, or choose again under Dataset.");
+                return
+            end
+
+            if obj.RootPath == ""
+                obj.setStatus("Choose the folder that holds your sections first: " + ...
+                    "Dataset > Root Folder. Then press Load (Ctrl+L).");
+                return
+            end
+
+            obj.setStatus("Last folder: " + obj.RootPath + ". Press Load (Ctrl+L) to open it, " + ...
+                "or choose another under Dataset > Root Folder.");
+        end
+
+        function notFound = missingSources(obj)
+            % Name each configured path that is not there, as a row of text.
+            % The key file only matters while there is a sheet to read with it.
+
+            notFound = strings(1, 0);
+
+            if obj.RootPath ~= "" && ~isfolder(obj.RootPath)
+                notFound(end + 1) = "root folder " + obj.RootPath;
+            end
+
+            if obj.MetadataPath ~= "" && ~isfile(obj.MetadataPath)
+                notFound(end + 1) = "tracker CSV " + obj.MetadataPath;
+            end
+
+            if obj.SheetUrl ~= "" && obj.SheetCredentials ~= "" && ~isfile(obj.SheetCredentials)
+                notFound(end + 1) = "service account key file " + obj.SheetCredentials;
+            end
+        end
+
+        function tf = showsAnotherRoot(obj)
+            % True when the sections on screen were loaded from another folder
+            % than the one now set.
+
+            tf = height(obj.Catalog) > 0 && isfield(obj.Data, "summary") ...
+                && string(obj.Data.summary.rootPath) ~= strtrim(obj.RootPath);
         end
 
         function tracker = sheetTracker(obj)
@@ -2670,7 +2826,8 @@ classdef HistologyImageBrowser < handle
 
             % Reading the page sets this already; only an edit that has not
             % measured anything yet has to go back to the file header.
-            if obj.MeasureKey == imagePath && isfinite(obj.MeasurePixelSize)
+            if isfinite(obj.MeasurePixelSize) ...
+                    && obj.MeasureKey == HistologyImageBrowser.measureKey(imagePath)
                 pixelSize = obj.MeasurePixelSize;
                 return
             end
@@ -3084,6 +3241,59 @@ classdef HistologyImageBrowser < handle
         bindings = keyBindings()        % Every keyboard shortcut, in one table.
 
         style = roiStateStyle(state, tileColor)  % Aesthetics for one ROI save state.
+
+        function key = measureKey(imagePath)
+            % Name one state of an image file: its path, size and time of
+            % change. A projection exported again under the same name is a
+            % different image, so the path alone does not say which pixels a
+            % cached page holds.
+
+            arguments
+                imagePath (1,1) string
+            end
+
+            key = imagePath;
+            info = dir(imagePath);
+
+            if isscalar(info)
+                key = key + "|" + sprintf("%d|%.10f", info.bytes, info.datenum);
+            end
+        end
+
+        function [level, text] = issueOutcome(kind, fitsLink, copied, savedPath)
+            % What to say once the issue form has been opened.
+            %
+            % Parameters
+            %   kind: "bug" or "feature".
+            %   fitsLink: True when the link carried the report to the form.
+            %   copied: True when the report reached the clipboard.
+            %   savedPath: File the report was written to, or "" when none was.
+
+            level = "warning";
+
+            if ~fitsLink
+                text = "The report is too long for a link";
+
+                if copied
+                    text = text + ", so paste it from the clipboard into the issue.";
+                elseif savedPath ~= ""
+                    text = text + " and could not be copied. It was saved to " ...
+                        + savedPath + "; copy it from there into the issue.";
+                else
+                    text = text + " and could be neither copied nor saved, so describe " ...
+                        + "the problem in the issue by hand.";
+                end
+
+                return
+            end
+
+            level = "success";
+            text = "Opened a new " + kind + " issue.";
+
+            if copied
+                text = text + " A copy of the report is on your clipboard.";
+            end
+        end
 
         function openInFileBrowser(folder)
             % Show a folder in the platform's file browser. Shared by Open

@@ -3,7 +3,8 @@ function M = loadMeasureImage(obj, row)
 % Measurements come from the first channel of the image MEASUREIMAGEPATH
 % picks, the same pixels MACRO_Batch_LineMeasure profiled. The page is kept in
 % memory because remeasuring on every drag would otherwise reread tens of
-% megabytes.
+% megabytes. It is kept for the file as it was read: a projection exported
+% again under the same name is read again (MEASUREKEY).
 %
 % Returns
 %   M: Struct with fields hasImage, img, imagePath, pixelSize,
@@ -26,7 +27,11 @@ end
 
 M.imagePath = imagePath;
 
-if obj.MeasureKey == imagePath && ~isempty(obj.MeasureImage)
+% Taken before the page is read, so a file that changes during the read is
+% read again next time rather than kept under its new name.
+key = HistologyImageBrowser.measureKey(imagePath);
+
+if obj.MeasureKey == key && ~isempty(obj.MeasureImage)
     M.img = obj.MeasureImage;
     M.pixelSize = obj.MeasurePixelSize;
     M.pixelSizeSource = obj.MeasurePixelSizeSource;
@@ -53,7 +58,7 @@ end
 [pixelSize, pixelSizeSource] = resolve_pixel_size(imagePath, row);
 
 obj.MeasureImage = img;
-obj.MeasureKey = imagePath;
+obj.MeasureKey = key;
 obj.MeasurePixelSize = pixelSize;
 obj.MeasurePixelSizeSource = pixelSizeSource;
 
