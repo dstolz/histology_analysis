@@ -14,9 +14,11 @@ function info = parse_histology_filename(filename, options)
 %
 % Recognized trailing variant markers: _proj, _mid, _composite, and the
 % _values / _proj_<ROI>values / _roi / _proj_<ROI>_roi suffixes written by the
-% Fiji line-measure macro and by the browser's own ROI editor. The ROI label
-% may follow any of the three markers and may hold any characters. A name
-% ending in _roiCropped, as CROP_ROI_IMAGE writes, is reported as a crop.
+% Fiji line-measure macro and by the browser's own ROI editor. The projections
+% MAKE_CZI_PROJECTIONS writes name their method, _proj-max, _proj-sum and so on,
+% and so do sidecars measured from one of them (_proj-max_values). The ROI label
+% may follow any of these markers and may hold any characters. A name ending in
+% _roiCropped, as CROP_ROI_IMAGE writes, is reported as a crop.
 %
 % Only .tif, .tiff, .png, .czi, .roi and .csv are taken off as extensions, so
 % a stem with a dot in it ("Z2.5") reads the same with and without one.
@@ -50,7 +52,9 @@ function info = parse_histology_filename(filename, options)
 %   info: Struct with fields
 %      - isValid: True when the stem matched the expected pattern.
 %      - stem: Base name with extension and variant markers removed.
-%      - variant: One of raw, proj, mid, composite, or crop.
+%      - variant: One of raw, proj, mid, composite, or crop, or proj-<method>
+%        (max, min, mean, median, sum, std) for a projection that names its
+%        method.
 %      - roi: ROI label recovered from a values or .roi filename, when
 %        present. A section's first ROI carries no label, so this is "" for
 %        it; HISTOLOGY_ROI_KEY turns that into the key it is filed under.
@@ -208,7 +212,8 @@ function [stem, variant, roi] = strip_markers(stem, pattern)
 %   <base>_proj_roi.roi / <base>_proj_<ROI>_roi.roi
 %   <base>_values / <base>_proj_values
 %   <base>_proj_<ROI>_values / <base>_proj_<ROI>values   (macro omits the "_")
-% and the crops CROP_ROI_IMAGE writes beside an image:
+% the <base>_proj-<method> of MAKE_CZI_PROJECTIONS in place of <base>_proj, and
+% the crops CROP_ROI_IMAGE writes beside an image:
 %   <base>_proj_roiCropped.tif / <base>_proj_<ROI>_roiCropped.tif
 
 roi = "";
@@ -252,7 +257,7 @@ if endsWith(stem, "_roi")
     stem = extractBefore(stem, strlength(stem) - 3);
 end
 
-markers = ["proj", "mid", "composite"];
+markers = ["proj", "mid", "composite", "proj-" + projection_methods()];
 
 for iMarker = 1:numel(markers)
     thisMarker = markers(iMarker);
@@ -282,13 +287,15 @@ base = body;
 marker = "";
 label = "";
 
-expression = "_(proj|mid|composite)(?=_|$)";
+named = "proj-(?:" + join(projection_methods(), "|") + ")";
+expression = "_(" + named + "|proj|mid|composite)(?=_|$)";
 
 % The macro's suffix prompt may be answered without a leading "_", which runs
 % the label into the marker ("_projACx_values"). Read only for the built-in
-% convention: another scheme may use words that begin with "proj".
+% convention: another scheme may use words that begin with "proj". A "-" after
+% it names a method, and one that is not known here is not taken for _proj.
 if pattern == ""
-    expression = "_(proj|(?:mid|composite)(?=_|$))";
+    expression = "_((?:" + named + "|mid|composite)(?=_|$)|proj(?!-))";
 end
 
 [starts, stops, tokens] = regexp(body, expression, "start", "end", "tokens");
@@ -304,7 +311,7 @@ for iMatch = 1:numel(starts)
         continue
     end
 
-    isProj = string(tokens{iMatch}(1)) == "proj";
+    isProj = startsWith(string(tokens{iMatch}(1)), "proj");
 
     if isProj || ~choseProj
         chosen = iMatch;
@@ -323,12 +330,20 @@ if chosen > 0
     return
 end
 
-start = regexp(body, "_proj(?=_|$)", "start", "once");
+[start, stop, token] = regexp(body, "_(" + named + "|proj)(?=_|$)", ...
+    "start", "end", "tokens", "once");
 
 if ~isempty(start)
     base = string(text(1:start - 1));
-    marker = "proj";
-    label = regexprep(string(text(start + 5:end)), "^_", "");
+    marker = string(token(1));
+    label = regexprep(string(text(stop + 1:end)), "^_", "");
 end
+
+end
+
+function methods = projection_methods()
+%PROJECTION_METHODS The methods MAKE_CZI_PROJECTIONS names its files for.
+
+methods = ["max", "min", "mean", "median", "sum", "std"];
 
 end

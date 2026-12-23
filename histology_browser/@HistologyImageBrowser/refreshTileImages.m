@@ -90,6 +90,11 @@ for iTile = 1:numel(tiles)
     end
 
     picture.CData = img;
+
+    % Another channel comes with a colormap of its own.
+    if channelMoved
+        colormap(ax, obj.tileColormap(page));
+    end
 end
 
 end

@@ -38,7 +38,7 @@ if isKey(obj.ImageCache, key)
 end
 
 try
-    [raw, imageSize] = read_image_page(imagePath, page);
+    [raw, imageSize, pixelSize] = read_image_page(imagePath, page);
 catch ME
     reason = string(ME.message);
     return
@@ -52,6 +52,11 @@ end
 [img, centers] = downsample_for_display(raw, obj.MaxDisplayEdge);
 img = double(img);
 
+% Kept while it is known: opening a .czi again only to ask costs seconds.
+if isfinite(pixelSize)
+    obj.PixelSizes(char(HistologyImageBrowser.measureKey(imagePath))) = pixelSize;
+end
+
 obj.ImageCache(key) = struct("img", img, "imageSize", imageSize, "centers", centers);
 obj.CacheOrder(end + 1) = string(key);
 
@@ -59,15 +64,19 @@ evict_stale_entries(obj);
 
 end
 
-function [raw, imageSize] = read_image_page(imagePath, page)
+function [raw, imageSize, pixelSize] = read_image_page(imagePath, page)
 %READ_IMAGE_PAGE Read one page from a TIFF, PNG, or Bio-Formats file.
+% The pixel size is in microns, and only read here for a .czi; TILEPIXELSIZE reads
+% it from the header of anything else.
+
+pixelSize = NaN;
 
 [~, ~, ext] = fileparts(imagePath);
 ext = lower(string(ext));
 page = max(round(page), 1);
 
 if ext == ".czi"
-    raw = read_with_bioformats(imagePath, page);
+    [raw, pixelSize] = read_with_bioformats(imagePath, page);
     imageSize = [size(raw, 1), size(raw, 2)];
     return
 end
@@ -108,7 +117,7 @@ error("HistologyImageBrowser:NoSuchChannel", ...
 
 end
 
-function raw = read_with_bioformats(imagePath, page)
+function [raw, pixelSize] = read_with_bioformats(imagePath, page)
 %READ_WITH_BIOFORMATS Read one channel of a .czi through Bio-Formats.
 % Only the requested plane is read. A .czi carries every focal plane, every
 % channel, and the slide overview images, so pulling the whole file in to show
@@ -124,45 +133,18 @@ plane = reader.getIndex(0, page - 1, 0) + 1;
 
 raw = bfGetPlane(reader, plane);
 
+pixelSize = NaN;
+
+try
+    width = reader.getMetadataStore().getPixelsPhysicalSizeX(0);
+    pixelSize = double(width.value(ome.units.UNITS.MICROMETER));
+catch
+    % A file with no calibration still has a picture worth showing.
 end
 
-function ensure_bioformats()
-%ENSURE_BIOFORMATS Put Bio-Formats on the path, looking in the usual places.
-% The MATLAB path is easily lost — a startup.m calling RESTOREDEFAULTPATH is
-% enough — and losing it turns every .czi that read yesterday into an
-% unreadable file. So look beside this toolbox before giving up.
-%
-% The toolbox is a folder inside the histology_analysis checkout, so a bfmatlab
-% checked out next to that repository sits two levels up rather than one.
-
-if exist("bfGetReader", "file") == 2
-    return
+if isempty(pixelSize)
+    pixelSize = NaN;
 end
-
-toolboxRoot = fileparts(fileparts(mfilename("fullpath")));
-repositoryRoot = fileparts(toolboxRoot);
-
-candidates = [ ...
-    string(getenv("BFMATLAB_PATH")), ...
-    string(fullfile(toolboxRoot, "bfmatlab")), ...
-    string(fullfile(repositoryRoot, "bfmatlab")), ...
-    string(fullfile(fileparts(repositoryRoot), "bfmatlab")), ...
-    string(fullfile(userpath, "bfmatlab"))];
-
-for iCandidate = 1:numel(candidates)
-    candidate = candidates(iCandidate);
-
-    if candidate ~= "" && isfile(fullfile(candidate, "bfGetReader.m"))
-        addpath(char(candidate));
-        return
-    end
-end
-
-error("HistologyImageBrowser:BioFormatsMissing", ...
-    "reading .czi needs the Bio-Formats bfmatlab folder on the MATLAB path. " + ...
-    "Add it with addpath, put it beside this toolbox or the " + ...
-    "histology_analysis checkout, or point the " + ...
-    "BFMATLAB_PATH environment variable at it.")
 
 end
 

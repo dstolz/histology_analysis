@@ -26,8 +26,9 @@ function targeted = setRoiTarget(obj, stem, page)
 %       stem outside the selection, or past the Max tiles cap, is declined
 %       rather than quietly accepted and then ignored by ACTIVEROISTEM.
 %   page: Channel of the tile, when the channels are side by side. The ROI
-%       handles go on that tile, moving there if an edit is already open. NaN
-%       leaves them where they are.
+%       handles go on that tile, moving there if an edit is already open, and
+%       the colormap and contrast controls act on that channel. NaN leaves
+%       them where they are.
 %
 % Returns
 %   targeted: True when the ROI controls now act on this section, including
@@ -63,6 +64,7 @@ end
 if obj.activeRoiStem() == stem
     obj.RoiTargetStem = stem;
     move_handles(obj, stem, page);
+    point_contrast(obj, page);
     targeted = true;
 
     return
@@ -91,6 +93,8 @@ if edited ~= ""
 end
 
 obj.markRoiTarget();
+obj.syncContrastControls();
+point_contrast(obj, page);
 
 % The hint under the buttons names the target, so it is reworded with the mark
 % rather than waiting for the next thing that happens to refresh it.
@@ -112,6 +116,10 @@ if isnan(page) || isequal(page, obj.RoiTargetPage)
 end
 
 obj.RoiTargetPage = page;
+
+% The Colormap list and the percentiles act on the channel that was clicked.
+obj.syncColormapControls();
+obj.syncContrastControls();
 
 tiles = obj.sectionTiles(stem);
 
@@ -135,6 +143,25 @@ obj.attachSurfaceEditor(ax, row);
 
 % The tile that has the handles draws no line of its own, and the rest do.
 obj.refreshRoiOverlay();
+
+end
+
+function point_contrast(obj, page)
+%POINT_CONTRAST Choose the clicked channel in the Adjust Contrast window.
+
+if isnan(page) || isempty(obj.ContrastWindow) || ~isvalid(obj.ContrastWindow)
+    return
+end
+
+series = obj.ContrastUi.Series;
+series = series([series.Page] == page);
+
+if isempty(series) || any([series.Key] == obj.ContrastUi.Channel)
+    return
+end
+
+obj.ContrastUi.Channel = series(1).Key;
+obj.syncContrastDialog();
 
 end
 

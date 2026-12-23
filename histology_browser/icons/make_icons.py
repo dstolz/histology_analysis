@@ -11,7 +11,8 @@ Each icon is drawn on a 24-unit grid with 2-unit round strokes and shown at
 16 px, so every icon has the same weight. INK draws the object; one accent
 colour says what kind of act it is: blue moves or shows, green adds or keeps,
 red takes away, amber is the line ROI (the colour it is drawn in on the tiles),
-teal is the brain surface.
+teal is the brain surface. The one exception is white, for an icon on the
+filled blue of the Load button.
 """
 import os, sys
 
@@ -77,6 +78,9 @@ ICONS = {
 
     # -- the dataset -----------------------------------------------------
     "reload": [s("M20 12a8 8 0 1 1-2.34-5.66", BLUE), s("M20 4v4h-4", BLUE)],
+    # reload again in white, for the filled Load button.
+    "reload-light": [s("M20 12a8 8 0 1 1-2.34-5.66", "#ffffff", 2.6),
+                     s("M20 4v4h-4", "#ffffff", 2.6)],
     "folder-choose": folder(dot(8, 13, 1.3), dot(12, 13, 1.3), dot(16, 13, 1.3)),
     "folder-open": folder(s("M9.5 16l5-5", BLUE), s("M10.5 11h4v4", BLUE)),
     "folder-root": folder(s("M8.5 13.2L12 10.2l3.5 3", BLUE), s("M9.8 12.4V16.5h4.4v-4.1", BLUE)),
@@ -139,6 +143,9 @@ ICONS = {
     "ov-grid": [s(BAND, AMBER, 1.6), s("M6 18L18 6", AMBER, 2.2),
                 s("M7.2 11.2l5.6 5.6M11.2 7.2l5.6 5.6", INK, 1.3),
                 s("M5.2 13.2L13.2 5.2M10.8 18.8L18.8 10.8", INK, 1.1, ' stroke-dasharray="1.5 1.5"')],
+
+    "ov-scale": [s("M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"),
+                 s("M10 16.5h7", BLUE, 3, cap="butt")],
 
     "contrast": [f("M12 3a9 9 0 0 1 0 18z", INK), ring(12, 12, 9)],
 
