@@ -41,6 +41,15 @@ classdef (Abstract) EcmBrowserTestCase < matlab.unittest.TestCase
     end
 
     methods (TestMethodSetup)
+        function keepRecordsOutOfTheFallbackFolder(testCase)
+            % A run that fails before it changes a file keeps its record in the
+            % provenance fallback folder, which is a person's own: a test that
+            % makes a save fail would leave its record there for a later
+            % backfill to send.
+            fallback = histdb_test_fallback();
+            testCase.addTeardown(@() delete(fallback));
+        end
+
         function startWithNothingSaved(~)
             % Each test starts with no saved configuration of an earlier one.
             group = EcmBrowserTestCase.PrefGroup;

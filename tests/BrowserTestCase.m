@@ -2,8 +2,9 @@ classdef (Abstract) BrowserTestCase < matlab.unittest.TestCase
     %BROWSERTESTCASE Base class for tests that open the histology browser.
     %   A test class that derives from this one gets, for the length of the
     %   class: the repository on the path, the lab database client isolated
-    %   (histdb.isolate), and the browser's preference group emptied before
-    %   each test, then put back as it was. openBrowser gives a test a synthetic
+    %   (histdb.isolate), the provenance fallback folder a temporary one for
+    %   each test, and the browser's preference group emptied before each test,
+    %   then put back as it was. openBrowser gives a test a synthetic
     %   dataset of its own (make_test_dataset) and a browser loaded with it; both
     %   go when the test ends, so a test may write ROI, values and surface files
     %   freely.
@@ -38,6 +39,15 @@ classdef (Abstract) BrowserTestCase < matlab.unittest.TestCase
     end
 
     methods (TestMethodSetup)
+        function keepRecordsOutOfTheFallbackFolder(testCase)
+            % A run that fails before it changes a file keeps its record in the
+            % provenance fallback folder, which is a person's own: a test that
+            % makes a save fail would leave its record there for a later
+            % backfill to send.
+            fallback = histdb_test_fallback();
+            testCase.addTeardown(@() delete(fallback));
+        end
+
         function startFromDefaults(~)
             % A browser saves its display settings as they change, and the next
             % one opens with them: each test starts with none saved.

@@ -58,6 +58,12 @@ arguments
     options.sheetCredentials (1,1) string = ""
 end
 
+% The browser's status bar asks the +histdb package, at the repository root, for
+% the lab database lamp; with only this folder on the path it is not found.
+if isempty(which("histdb.lamp"))
+    addpath(fileparts(fileparts(mfilename("fullpath"))), "-end");
+end
+
 app = HistologyImageBrowser(rootPath, ...
     metadataCSV = options.metadataCSV, ...
     publishedUrl = options.publishedUrl, ...
