@@ -3,6 +3,14 @@ function updateRoiPreview(obj)
 % The preview is what the profile plot and the ROI shading show while a line
 % is being moved, and it is what gets written when the edit is saved, so the
 % picture on screen and the file on disk cannot disagree.
+%
+% It is measured on the image the ROI's files are named for (EDITED_ROI_IMAGE),
+% as the save is.
+%
+% It carries the line it was measured under (measuredLine: both endpoints and
+% the width) and the image it was measured from (imagePath and fingerprint), so
+% a save can tell whether it is the profile it would write, and
+% record the image as it was when this was measured.
 
 obj.RoiPreview = struct();
 
@@ -19,7 +27,8 @@ if ~M.hasImage
     return
 end
 
-P = measure_line_profile(M.img, obj.RoiEditGeom, pixelSize = M.pixelSize);
+geometry = obj.RoiEditGeom;
+P = measure_line_profile(M.img, geometry, pixelSize = M.pixelSize);
 
 if ~P.hasData
     obj.setWarning("Cannot remeasure %s: %s", row.Stem, P.message);
@@ -27,6 +36,9 @@ if ~P.hasData
 end
 
 P.pixelSizeSource = M.pixelSizeSource;
+P.measuredLine = [geometry.x1, geometry.y1, geometry.x2, geometry.y2, geometry.strokeWidth];
+P.imagePath = M.imagePath;
+P.fingerprint = M.fingerprint;
 obj.RoiPreview = P;
 
 end

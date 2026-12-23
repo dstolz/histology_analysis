@@ -37,7 +37,7 @@ function C = crop_roi_image(imagePath, roi, options)
 % (and the line, when it was given as a struct), the code version and the
 % file written. When the lab database is set up on this computer the record
 % also goes to its outbox. Keeping it never changes the crop or stops it
-% being written.
+% being written. A crop whose file could not be written is recorded as failed.
 %
 % Parameters
 %   imagePath: The image the ROI was drawn against. ROI coordinates are pixels
@@ -48,6 +48,8 @@ function C = crop_roi_image(imagePath, roi, options)
 %       there is one, or a struct with x1, y1, x2, y2 (1-based pixels) and
 %       strokeWidth, and optionally surface (pixels along the line from its
 %       start), as returned by READ_IMAGEJ_ROI or HistologyImageBrowser.roiForRow.
+%       A sidecar left from an earlier line (READ_SURFACE_MARK, isStale) is not
+%       used, with a warning.
 %   options.rotate: Resample so the line runs top to bottom from its surface
 %       end. false by default.
 %   options.surfaceAt: "start" or "end", the end of the line that is the brain
@@ -58,6 +60,8 @@ function C = crop_roi_image(imagePath, roi, options)
 %   options.fillValue: Written where a rotated crop reaches past the image
 %       edge. The count of such pixels is returned in C.nOutside.
 %   options.suffix: Appended to the original's name. "_roiCropped" by default.
+%       "" is only allowed with another output folder: the original is never
+%       replaced, whatever overwrite says.
 %   options.outputFolder: Where the crop is written. "" means the original's
 %       folder.
 %   options.overwrite: Replace an existing file of the same name. false by
@@ -72,7 +76,7 @@ function C = crop_roi_image(imagePath, roi, options)
 %      - lineAngle: Direction of the line from its surface end, in degrees in
 %        image coordinates (0 points right, 90 points down).
 %      - surfacePoint: [x y] of the brain surface mark in the crop's pixels,
-%        [NaN NaN] when the ROI has none.
+%        [NaN NaN] when the ROI has none, or one left from an earlier line.
 %      - rowStep: Distance along the line between rows of a rotated crop, in
 %        image pixels (1 to within 1/length), NaN without rotation.
 %      - nOutside: Pixels of a rotated crop that lay outside the image and
@@ -112,7 +116,7 @@ end
 
 outputPath = fullfile(outFolder, name + options.suffix + ext);
 
-if outputPath == imagePath
+if is_same_file(outputPath, imagePath)
     error("crop_roi_image:wouldOverwriteSource", ...
         "The crop would replace the original image. Give a suffix or an output folder.")
 end
@@ -146,12 +150,15 @@ if isstring(roi) || ischar(roi)
     run.input(string(roi), Kind = "roi");
     markPath = string(surface_mark_path(string(roi)));
 
-    if isfile(markPath)
+    if L.staleMark ~= ""
+        run.note("surface_mark_not_used", struct("path", markPath, "message", L.staleMark));
+    elseif isfile(markPath)
         run.input(markPath, Kind = "surface_mark");
     end
 end
 
 run.willWrite(outputPath);
+run.output(outputPath, Role = "derived", Kind = "roi_crop");
 
 pages = cell(nPages, 1);
 nOutside = 0;
@@ -166,18 +173,33 @@ for iPage = 1:nPages
     end
 end
 
+% Written under a temporary name and moved into place once it is whole, so a
+% write that fails leaves an earlier crop as it was.
+partialPath = string(tempname(char(outFolder))) + ext;
+dropPartial = onCleanup(@() delete_if_there(partialPath));
+
 try
     if strcmp(format, "tiff")
-        write_tiff(outputPath, pages, info);
+        write_tiff(partialPath, pages, info);
     else
-        imwrite(pages{1}, outputPath);
+        imwrite(pages{1}, partialPath);
+    end
+
+    % MOVEFILE would put the file inside a folder of that name and report success.
+    if isfolder(outputPath)
+        error("crop_roi_image:cannotWrite", "Cannot write %s: a folder has that name.", outputPath)
+    end
+
+    [moved, reason] = movefile(partialPath, outputPath, "f");
+
+    if ~moved
+        error("crop_roi_image:cannotWrite", "Cannot write %s: %s", outputPath, reason)
     end
 catch ME
     run.fail(ME);
     rethrow(ME);
 end
 
-run.output(outputPath, Role = "derived", Kind = "roi_crop");
 run.finish();
 
 C = struct( ...
@@ -194,6 +216,75 @@ C = struct( ...
 
 if options.rotate
     C.rowStep = G.step;
+end
+
+end
+
+function tf = is_same_file(pathA, pathB)
+%IS_SAME_FILE True when two paths lead to one file, however they are spelled.
+% The folders are resolved before they are compared. A mapped drive and the
+% share behind it still resolve to two names, so a file of the same name, size,
+% and time is taken for the same one as well: refusing a crop costs a suffix,
+% and writing over the original costs the original.
+
+[folderA, nameA, extA] = fileparts(pathA);
+[folderB, nameB, extB] = fileparts(pathB);
+
+if ispc || ismac
+    sameText = @strcmpi;
+else
+    sameText = @strcmp;
+end
+
+tf = false;
+
+if ~sameText(nameA + extA, nameB + extB)
+    return
+end
+
+if sameText(resolved_folder(folderA), resolved_folder(folderB))
+    tf = true;
+    return
+end
+
+a = dir(pathA);
+b = dir(pathB);
+
+tf = isscalar(a) && isscalar(b) && a.bytes == b.bytes && a.datenum == b.datenum;
+
+end
+
+function folder = resolved_folder(folder)
+%RESOLVED_FOLDER The one full name of a folder, with links and dots resolved.
+
+if folder == ""
+    folder = string(pwd);
+end
+
+[found, attributes] = fileattrib(char(folder));
+
+if found
+    folder = string(attributes(1).Name);
+end
+
+if usejava("jvm")
+    try
+        file = java.io.File(char(folder));
+        folder = string(char(file.getCanonicalPath()));
+    catch
+        % The name above stands.
+    end
+end
+
+folder = regexprep(folder, "[\\/]+$", "");
+
+end
+
+function delete_if_there(filePath)
+%DELETE_IF_THERE Remove a file a failed write may have left behind.
+
+if isfile(filePath)
+    delete(filePath);
 end
 
 end
@@ -247,9 +338,11 @@ end
 function L = resolve_line(roi, surfaceAt)
 %RESOLVE_LINE Read the line, its width, and its surface mark.
 % Returned running from the surface end, with the mark measured from that end,
-% so nothing downstream has to know which way the line was drawn.
+% so nothing downstream has to know which way the line was drawn. A mark made
+% against another line is no mark of this one; staleMark then says why.
 
 surface = NaN;
+staleMark = "";
 
 if isstring(roi) || ischar(roi)
     roiPath = string(roi);
@@ -259,10 +352,13 @@ if isstring(roi) || ischar(roi)
         error("crop_roi_image:badRoi", "%s", R.message)
     end
 
-    M = read_surface_mark(surface_mark_path(roiPath));
+    M = read_surface_mark(surface_mark_path(roiPath), roi = R);
 
     if M.isValid
         surface = M.offset;
+    elseif M.isStale
+        staleMark = M.message;
+        warning("crop_roi_image:staleSurfaceMark", "%s It is not used: %s", M.message, M.markPath)
     end
 elseif isstruct(roi) && isscalar(roi)
     R = roi;
@@ -310,7 +406,8 @@ L = struct( ...
     "u", (p2 - p1) / lineLength, ...
     "length", lineLength, ...
     "strokeWidth", strokeWidth, ...
-    "surface", surface);
+    "surface", surface, ...
+    "staleMark", staleMark);
 
 end
 

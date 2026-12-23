@@ -26,8 +26,8 @@ function onOpenInFiji(obj)
 row = obj.rowForStem(obj.activeRoiStem());
 
 if height(row) ~= 1
-    obj.setWarning("Select an image first.");
-    uialert(obj.Fig, "Select an image first.", "Nothing Selected");
+    obj.setWarning("Select a section first.");
+    uialert(obj.Fig, "Select a section first.", "Nothing Selected");
     return
 end
 

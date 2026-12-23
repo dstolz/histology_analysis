@@ -17,6 +17,12 @@ function onMarkSurface(obj)
 %
 % See also ONDRAWROI, ONDETECTSURFACE, ONCLEARSURFACE, ONSURFACEEDITCHANGED.
 
+% A second placement would take the mouse from the one that is waiting for it.
+if obj.RoiPlacing
+    obj.setWarning("Finish or cancel (Esc) the line or point being placed before marking the surface.");
+    return
+end
+
 if exist("drawpoint", "file") == 0
     obj.setError("Marking the brain surface needs the Image Processing Toolbox.");
     uialert(obj.Fig, ...
@@ -39,6 +45,14 @@ if isempty(ax)
     return
 end
 
+% A click is only a place on the line where the tile is in the pixels of the
+% image the line is measured on.
+if ~HistologyImageBrowser.tileStamp(ax, "Measured", true)
+    obj.setWarning("The image on screen is not the shape of the one %s is measured on. " + ...
+        "Set Image to Projection to mark its brain surface.", obj.RoiEditStem);
+    return
+end
+
 geometry = obj.RoiEditGeom;
 
 if hypot(geometry.x2 - geometry.x1, geometry.y2 - geometry.y1) < 1
@@ -50,6 +64,11 @@ end
 % and would swallow the click, so both go away for the duration and are put
 % back from the new geometry afterwards.
 delete_editors(obj);
+
+% Whose surface this is going to be. The controls stay live while the click is
+% waited for, so it is checked again before the point is taken.
+stem = obj.RoiEditStem;
+key = obj.RoiEditKey;
 
 page = HistologyImageBrowser.tilePage(ax);
 where = "";
@@ -74,6 +93,10 @@ placing = onCleanup(@() set_placing(obj, false));
 try
     drawn = drawpoint(ax, Color = style.Color, MarkerSize = 8);
 catch ME
+    if ~isvalid(obj) || isempty(obj.Fig) || ~isvalid(obj.Fig)
+        return
+    end
+
     obj.setError("Could not start marking: %s", ME.message);
     obj.refreshRoiEdit();
 
@@ -89,6 +112,11 @@ end
 
 clear placing
 
+% The window can be closed while the click is waited for.
+if ~isvalid(obj) || isempty(obj.Fig) || ~isvalid(obj.Fig)
+    return
+end
+
 if ~isequal(size(position), [1 2]) || any(~isfinite(position))
     obj.setWarning("No point was placed; the brain surface mark is unchanged.");
     obj.refreshRoiEdit();
@@ -96,18 +124,7 @@ if ~isequal(size(position), [1 2]) || any(~isfinite(position))
     return
 end
 
-geometry.surface = HistologyImageBrowser.projectOntoLine(geometry, position);
-geometry.surfaceSource = "manual";
-
-obj.RoiEditGeom = geometry;
-obj.RoiEditDirty = true;
-obj.RoiSavedStem = "";
-
-obj.updateRoiEditControls();
-obj.refreshRoiEdit();
-
-obj.setStatus("Marked the brain surface for %s %s. Save ROI writes it beside the .roi file.", ...
-    obj.RoiEditStem, obj.describeSurface(geometry));
+obj.applySurfaceClick(stem, key, position);
 
 end
 
@@ -140,5 +157,9 @@ if ~isempty(obj.RoiEditor) && isvalid(obj.RoiEditor)
 end
 
 obj.RoiEditor = [];
+
+obj.RoiEditDragging = false;
+obj.RoiDragFrom = [];
+obj.SurfaceEditDragging = false;
 
 end

@@ -1,4 +1,4 @@
-function drawTiles(obj, layout, rows, activeStem)
+function drawTiles(obj, layout, rows, activeStem, options)
 %DRAWTILES Draw a tile per section, or one per channel of each section.
 % The channels of one section are linked: they are the same field of view, so
 % zooming or panning one of them moves the others with it. Sections are not
@@ -10,6 +10,9 @@ function drawTiles(obj, layout, rows, activeStem)
 %   layout: Layout TILELAYOUT made for the same rows.
 %   rows: Catalog rows to draw, in tile order.
 %   activeStem: Section to mark as the ROI target, or "" to mark none.
+%   options.Editable: False for tiles drawn outside the browser. They get no
+%       draggable handles, of which there is one set and it stays in the
+%       browser; a line being edited is drawn on them as a plain one.
 %
 % See also TILELAYOUT, FITCHANNELBLOCKS, DRAWIMAGETILE, RENDERSELECTION, ONOPENINFIGURE.
 
@@ -18,6 +21,7 @@ arguments
     layout
     rows table
     activeStem (1,1) string = ""
+    options.Editable (1,1) logical = true
 end
 
 colors = HistologyImageBrowser.tileColors(height(rows));
@@ -26,7 +30,7 @@ if ~obj.channelsSplit()
     for iRow = 1:height(rows)
         ax = nexttile(layout);
         obj.drawImageTile(ax, rows(iRow, :), colors(iRow, :), ...
-            string(rows.Stem(iRow)) == activeStem);
+            string(rows.Stem(iRow)) == activeStem, Handles = options.Editable);
     end
 
     return
@@ -60,7 +64,7 @@ for iRow = 1:height(rows)
 
         obj.drawImageTile(ax, row, colors(iRow, :), string(row.Stem) == activeStem, ...
             Page = page, ChannelName = names(iPage), ...
-            Handles = page == obj.handlePage(pages));
+            Handles = options.Editable && page == obj.handlePage(pages));
 
         % A tile with no picture on it is not in image coordinates.
         if ~isempty(HistologyImageBrowser.tileStamp(ax, "ImageSize", []))

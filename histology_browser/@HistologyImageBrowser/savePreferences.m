@@ -4,18 +4,18 @@ function savePreferences(obj)
 group = char(obj.PrefGroup);
 
 setpref(group, "LastRootPath", obj.RootPath);
-setpref(group, "LastMetadataPath", obj.MetadataPath);
+save_source(obj, group, "LastMetadataPath", obj.MetadataPath);
 
 % The published URL is a link to a document, not a secret: anyone who has it
 % can read the published tab, which is what publishing it means.
-setpref(group, "PublishedUrl", obj.PublishedUrl);
+save_source(obj, group, "PublishedUrl", obj.PublishedUrl);
 setpref(group, "FijiPath", obj.FijiPath);
 
 % Where the tracker is, not what is in it. The key file is named rather than
 % read, so nothing secret is written to the preference store.
-setpref(group, "SheetUrl", obj.SheetUrl);
-setpref(group, "SheetTab", obj.SheetTab);
-setpref(group, "SheetCredentials", obj.SheetCredentials);
+save_source(obj, group, "SheetUrl", obj.SheetUrl);
+save_source(obj, group, "SheetTab", obj.SheetTab);
+save_source(obj, group, "SheetCredentials", obj.SheetCredentials);
 setpref(group, "Variant", obj.VariantDropDown.Value);
 setpref(group, "Colormap", join(obj.Colormaps, ","));
 setpref(group, "LowPercentile", obj.ContrastPercentiles(1));
@@ -47,14 +47,22 @@ setpref(group, "ProfileChannels", obj.ProfileChannelsDropDown.Value);
 setpref(group, "ImageBackground", obj.ImageBackground);
 
 % The band width is a property of how the study samples cortex, not of one
-% sitting with the browser, so it carries over to the next session.
-setpref(group, "RoiWidth", obj.RoiWidthField.Value);
+% sitting with the browser, so it carries over to the next session. The field
+% shows the width of the ROI being edited while there is one, which is not it.
+setpref(group, "RoiWidth", obj.NewLineWidth);
 
 % How a lab names its files is a property of the lab, not of one sitting, so
 % the pattern carries over. It is written as the plain string the parser takes
 % rather than as the dialog's mode plus its fields, because that is the only
-% form anything outside the dialog has to understand.
-setpref(group, "FilenamePattern", obj.FilenamePattern);
+% form anything outside the dialog has to understand. A saved pattern that could
+% not be used stays saved until the user sets or clears the pattern.
+pattern = obj.FilenamePattern;
+
+if pattern == ""
+    pattern = obj.UnusableFilenamePattern;
+end
+
+setpref(group, "FilenamePattern", pattern);
 
 % Which colormap reads best is a property of the stain rather than of one
 % sitting, so the per-stain choices carry over too. They are written as two
@@ -81,6 +89,19 @@ setpref(group, "RoiNameKeys", obj.RoiNameKeys);
 setpref(group, "RoiNameLabels", obj.RoiNameLabels);
 
 save_figure_geometry(obj, group);
+
+end
+
+function save_source(obj, group, name, value)
+%SAVE_SOURCE Save one tracker setting, unless the constructor call decided it.
+% A source named on the call is for that session, so the saved one stays as it
+% was until the setting is changed from inside the browser.
+
+if isfield(obj.SessionSources, name) && isequal(obj.SessionSources.(name), value)
+    return
+end
+
+setpref(group, name, value);
 
 end
 

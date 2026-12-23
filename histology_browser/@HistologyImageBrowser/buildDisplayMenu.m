@@ -73,6 +73,8 @@ build_roi_submenu(obj);
 % -- Output ---------------------------------------------------------------
 action(obj, obj.DisplayMenu, "Open in Figure", "openInFigure", Separator = true);
 action(obj, obj.DisplayMenu, "Export View", "exportView");
+action(obj, obj.DisplayMenu, "Export Data...", "exportWorkspace");
+action(obj, obj.DisplayMenu, "Open in Fiji", "openInFiji");
 
 % The panel is built before the menu is, so its state is already there to be
 % read and the menu opens agreeing with it.
@@ -99,7 +101,10 @@ action(obj, menu, "Name ROIs...", "editRoiNames");
 toggle(obj, menu, obj.EditRoiButton, "Edit ROI", "toggleEditRoi", Separator = true);
 action(obj, menu, "Draw Line", "drawRoi");
 action(obj, menu, "Save ROI", "saveRoi", Mirror = obj.SaveRoiButton);
+action(obj, menu, "Save and Next", "saveAndNext", Mirror = obj.SaveRoiButton);
 action(obj, menu, "Revert", "revertRoi", Mirror = obj.RevertRoiButton);
+action(obj, menu, "Undo Last Save", "undoLastSave");
+action(obj, menu, "Remove ROI...", "removeRoi");
 
 % A property of the band rather than an action taken on it, so it sits apart
 % below the separator.
@@ -118,6 +123,8 @@ action(obj, menu, "Mark Brain Surface", "markSurface", Mirror = obj.MarkSurfaceB
 % through RUNSHORTCUT to an action KEYBINDINGS does not carry.
 press(obj, menu, "Clear Brain Surface", obj.ClearSurfaceButton, ...
     @() obj.onClearSurface());
+
+action(obj, menu, "Next ROI", "nextRoi", Separator = true);
 
 end
 

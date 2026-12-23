@@ -7,6 +7,7 @@ function [tf, message] = checkFilenamePattern(pattern)
 % can be well formed while naming no tokens, which matches filenames without
 % extracting anything. Both are caught here rather than where they would
 % otherwise be noticed, which is a catalog full of blank columns.
+% A token named after one of the parser's own fields is refused as well.
 %
 % MATLAB is remarkably forgiving about malformed patterns: REGEXP does not
 % raise on an unclosed group, it quietly stops reading the pattern where it
@@ -56,6 +57,17 @@ end
 % One group means one token per match, and a string subject gives string
 % tokens, so the nested cells flatten straight into a list of names.
 declared = [declared{:}];
+
+% PARSE_HISTOLOGY_FILENAME returns its own bookkeeping under these names, and
+% ignores a token that takes one of them. Field names are case sensitive, so a
+% token named ROI is an ordinary one.
+reserved = declared(ismember(declared, ["isValid", "stem", "variant", "roi"]));
+
+if ~isempty(reserved)
+    message = "the token name """ + reserved(1) + """ is reserved for what the parser " + ...
+        "reports about the file; choose another name, such as Region";
+    return
+end
 
 try
     probe = regexp("SUBJ-ID-1174IHC_ECM26A260608S1_1A_L_WFA-PV_Z3_260616_1", ...

@@ -14,9 +14,13 @@ function pairs = pairsInMatch(obj, rows, level, inMatch, levels, reference)
     % averaged before the comparison is taken, so a match holding two
     % sections on one side and one on the other is one comparison and
     % not two that share a profile.
+    %
+    % A section with no value of the compared field is on neither side:
+    % it may well hold the very value it would be measured against.
 
     pairs = struct("A", {}, "B", {}, "AName", {}, "BName", {});
 
+    inMatch = inMatch & level ~= obj.MissingText;
     present = levels(ismember(levels, level(inMatch)));
 
     switch reference

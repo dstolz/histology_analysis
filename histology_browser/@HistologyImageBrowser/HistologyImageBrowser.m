@@ -73,6 +73,7 @@ classdef HistologyImageBrowser < handle
         StainList matlab.ui.control.ListBox
         PlateList matlab.ui.control.ListBox
         ProfileOnlyCheck matlab.ui.control.CheckBox
+        ShowDropDown matlab.ui.control.DropDown
         SortDropDown matlab.ui.control.DropDown
         ResetFiltersButton matlab.ui.control.Button
         OpenRootButton matlab.ui.control.Button
@@ -167,6 +168,10 @@ classdef HistologyImageBrowser < handle
         % has configured catalogs exactly as it always did.
         FilenamePattern string = ""
 
+        % A saved pattern this release cannot use, "" when there is none. It
+        % reads no names, and is kept so that the preference is not lost.
+        UnusableFilenamePattern string = ""
+
         % The tracker can come from three places, and ONLOADDATA reads them in
         % the order they are declared here: the Sheets API first, then the
         % published copy, then the CSV. The order runs from the most current
@@ -195,7 +200,8 @@ classdef HistologyImageBrowser < handle
         FijiPath string = ""
 
 
-        Data struct = struct()      % Structured output from COMBINE_VALUES_CSV.
+        Data struct = struct()      % Structured output from COMBINE_VALUES_CSV, and
+                                    % lastRoiSave, what ONUNDOLASTSAVE can undo.
         Catalog table = table()     % One row per image stem.
         View table = table()        % Catalog rows passing the active filters.
         Selection double = []       % Row indices into View.
@@ -220,6 +226,11 @@ classdef HistologyImageBrowser < handle
         % callback of its own.
         CatalogSortPreset string = ""
 
+        % Values of the filter controls the view was last made with, in the
+        % order APPLYFILTERS lists the controls. It puts them back when a
+        % filter would hide a section whose ROI edit the user keeps.
+        AppliedFilters cell = {}
+
         % True while WRITECATALOGTABLE is assigning the table's Data. The
         % assignment is what ONCATALOGDISPLAYCHANGED reacts to, so without this
         % the handler could answer its own write.
@@ -230,7 +241,7 @@ classdef HistologyImageBrowser < handle
         % Microns per pixel of each image file asked about, NaN for one that
         % does not say. TILEPIXELSIZE reads it, and LOADDISPLAYIMAGE writes the
         % one it finds while it has a .czi open.
-        PixelSizes = []             % containers.Map, by image path.
+        PixelSizes = []             % containers.Map, by MEASUREKEY.
 
         % Colormap of each channel, by page. SETCOLORMAP is the one writer
         % while the app runs, and PAGECOLORMAP the reader: a page past the end
@@ -382,13 +393,28 @@ classdef HistologyImageBrowser < handle
         % channels are side by side: the one last clicked, or NaN for the first.
         RoiTargetPage double = NaN
 
-        RoiEditGeom struct = struct()   % Unsaved x1, y1, x2, y2, strokeWidth, name.
+        RoiEditGeom struct = struct()   % Unsaved line; see INITIALROIGEOMETRY.
         RoiEditDirty logical = false    % True when the edit differs from the file.
 
         % True when the ROI had no files when this edit session opened. Such a
         % line is saved as soon as it is placed or drawn, so adding an ROI
-        % creates its data without a separate Save.
+        % creates its data without a separate Save, until the user saves it.
         RoiEditCreated logical = false
+
+        % The ROI's files as they were when the edit opened or last saved
+        % (ROIFILESTAMPS). A save compares them with what is there by then.
+        RoiEditFiles struct = struct("path", {}, "bytes", {}, "datenum", {})
+
+        % The geometry a line drag started from, [] between drags. The brain
+        % surface is carried from this one on every move, so the steps of a
+        % drag cannot add up to a shift.
+        RoiDragFrom = []
+
+        % Band width a new line is drawn at, in pixels. It is the user's
+        % setting, kept between sessions, and is changed only by typing in the
+        % Width field with no edit open; during an edit that field shows the
+        % width of the ROI being edited.
+        NewLineWidth double = HistologyImageBrowser.DefaultRoiWidth
         RoiPreview struct = struct()    % Profile measured from the unsaved geometry.
         RoiEditor = []              % images.roi.Line drawn on the edited tile.
 
@@ -423,10 +449,34 @@ classdef HistologyImageBrowser < handle
         RoiSavedStem string = ""
         RoiSavedKey string = ""
 
+        % Answers CONFIRM in place of its dialog when set: a function handle
+        % called with (message, title, options, defaultOption, cancelOption)
+        % that returns one of the options. For tests and scripts, which cannot
+        % answer a dialog.
+        ConfirmFcn = []
+
         MeasureImage = []           % Full resolution page profiles are measured from.
-        MeasureKey string = ""      % Image path the cached page came from.
+        MeasureKey string = ""      % MEASUREKEY of the file the cached page came from.
+        MeasureFingerprint = []     % That file as it was when read (HISTDB.FINGERPRINT).
         MeasurePixelSize double = NaN
         MeasurePixelSizeSource string = ""
+
+        % True while ONLOADDATA is running. A shortcut can reach it while the
+        % progress dialog is up, and a second load inside the first would be
+        % replaced by it when the first one finished.
+        Loading logical = false
+
+        % Asked beside the progress dialog's Cancel button when set: a
+        % function handle called with "values" while the values files are
+        % read and "images" once the images are cataloged, returning true to
+        % cancel. For tests and scripts, which cannot press the button.
+        LoadCancelFcn = []
+
+        % Tracker settings the constructor call decided, by the name of the
+        % preference each one is saved under. They hold for this session:
+        % SAVEPREFERENCES leaves a saved preference alone for as long as the
+        % setting still has the value recorded here.
+        SessionSources struct = struct()
 
         % What READCHANNELPROFILES measured from the channels the values files
         % do not hold, by image and line, and the pages it last read. The
@@ -597,19 +647,29 @@ classdef HistologyImageBrowser < handle
             "Protocol", "Series", "ZPlane", "DateCode", "ImageNumber", "ROI", ...
             "NVariants", "NameParsed", "InTracker", "Measured", "Content", ...
             "Slide", "SliceID", "ImageDate", "LaserPower", "Notes", ...
-            "ProcessingID", "Folder"]
+            "ProcessingID", "Folder", "NSurfaceMarks", "PairingNote", ...
+            "TrackerMatch"]
         CatalogColumnHeadings = ["Subject", "Section", "Hemi", "Stain", ...
             "Plate", "Prof", "Images", "Status", "Stem", "Sample", ...
             "Protocol", "Series", "ZPlane", "Date", "ImageNum", "ROI", ...
             "NImages", "Parsed", "Tracked", "Meas", "Content", ...
             "Slide", "Slice", "Acquired", "Laser", "Notes", ...
-            "Processing", "Folder"]
+            "Processing", "Folder", "Surf", "Pairing", ...
+            "TrackerRow"]
         CatalogColumnWidths = ["70", "60", "45", "70", ...
             "45", "40", "auto", "auto", "220", "70", ...
             "70", "55", "55", "70", "60", "90", ...
             "45", "50", "55", "40", "90", ...
             "50", "55", "80", "55", "auto", ...
-            "80", "240"]
+            "80", "240", "40", "auto", ...
+            "auto"]
+
+        % Columns whose text is ordered by the size of the numbers in it, so
+        % that 2B comes before 10A, by a header sort and a preset alike.
+        NaturalSortColumns = ["SubjectID", "SectionID", "Slide", "ImageNumber"]
+
+        % Entry of a filter list that stands for the sections with no value.
+        NoValueLabel = "(none)"
 
         % The arrangement an app nobody has configured opens with: the eight
         % columns the table showed before it could be rearranged, plus ROI.
@@ -653,7 +713,6 @@ classdef HistologyImageBrowser < handle
             obj.ImageCache = containers.Map("KeyType", "char", "ValueType", "any");
             obj.PixelSizes = containers.Map("KeyType", "char", "ValueType", "double");
             obj.ChannelProfileCache = containers.Map("KeyType", "char", "ValueType", "any");
-            obj.RootPath = string(pwd);
 
             obj.buildUI();
             obj.loadPreferences();
@@ -663,36 +722,23 @@ classdef HistologyImageBrowser < handle
                 obj.RootPath = rootPath;
             end
 
-            if options.metadataCSV ~= ""
-                obj.MetadataPath = options.metadataCSV;
-            end
-
-            % Named on the call rather than restored from preferences, so a
-            % script can point one session at a different sheet without
-            % changing what the next one opens on.
-            if options.publishedUrl ~= ""
-                obj.PublishedUrl = options.publishedUrl;
-            end
-
-            if options.sheetUrl ~= ""
-                obj.SheetUrl = options.sheetUrl;
-                obj.Tracker = [];
-            end
-
-            if options.sheetTab ~= ""
-                obj.SheetTab = options.sheetTab;
-                obj.Tracker = [];
-            end
-
-            if options.sheetCredentials ~= ""
-                obj.SheetCredentials = options.sheetCredentials;
-                obj.Tracker = [];
-            end
+            obj.useNamedSources(options);
 
             obj.refreshDatasetMenu();
 
+            % Says how to start, until something is loaded.
+            obj.renderProfilePlot();
+
             if rootPath ~= ""
+                % Said before the load, whose own message comes after it. Both
+                % are in the status bar's tooltip.
+                if obj.UnusableFilenamePattern ~= ""
+                    obj.setWarning(obj.unusablePatternMessage());
+                end
+
                 obj.onLoadData();
+            else
+                obj.announceStart();
             end
 
             if nargout == 0
@@ -742,11 +788,11 @@ classdef HistologyImageBrowser < handle
 
         applyFilters(obj)               % Filter the catalog and refresh the table.
 
-        refreshCatalogTable(obj)        % Push the filtered view into the table.
+        refreshCatalogTable(obj, stems) % Push the filtered view into the table.
 
         writeCatalogTable(obj)          % Put the view into the table widget, row for row.
 
-        onCatalogDisplayChanged(obj)    % Follow a header sort by reordering the view.
+        onCatalogDisplayChanged(obj, event)  % Follow a header sort by reordering the view.
 
         applyCatalogColumns(obj, columns, options)  % Adopt a column arrangement.
 
@@ -766,9 +812,11 @@ classdef HistologyImageBrowser < handle
 
         layout = tileLayout(obj, parent, rows)  % Make the grid the tiles go in.
 
-        drawTiles(obj, layout, rows, activeStem)  % Draw every tile into that grid.
+        drawTiles(obj, layout, rows, activeStem, options)  % Draw every tile into that grid.
 
         drawImageTile(obj, ax, row, tileColor, isActive, options)  % Draw one image with its overlay.
+
+        [title, label] = tileHeading(obj, row, imagePath, page, channelName)  % What a tile's title says.
 
         drawRoiOverlay(obj, ax, row, tileColor) % Draw every line ROI and sampling band.
 
@@ -786,9 +834,9 @@ classdef HistologyImageBrowser < handle
 
         updateProfileControls(obj)      % Enable the profile options that apply now.
 
-        [img, imageSize, reason] = loadDisplayImage(obj, imagePath, page)  % Load and cache one image.
+        [img, imageSize, reason, centers] = loadDisplayImage(obj, imagePath, page)  % Load and cache one image.
 
-        [img, imageSize, reason] = tilePixels(obj, imagePath, channel)  % One tile's pixels, stretched.
+        [img, imageSize, reason, centers] = tilePixels(obj, imagePath, channel)  % One tile's pixels, stretched.
 
         limits = pageContrastLimits(obj, page, raw, settings)  % Black and white for one page.
 
@@ -834,7 +882,11 @@ classdef HistologyImageBrowser < handle
 
         onDrawRoi(obj)                  % Draw a new line ROI on the image.
 
+        used = applyDrawnLine(obj, stem, key, position, width)  % Take the line just drawn.
+
         onMarkSurface(obj)              % Click on the image to place the surface mark.
+
+        used = applySurfaceClick(obj, stem, key, position)  % Take the point just clicked.
 
         onDetectSurface(obj)            % Find the surface from the profile, and mark it.
 
@@ -846,7 +898,7 @@ classdef HistologyImageBrowser < handle
 
         onSurfaceEditChanged(obj, position, isFinal)  % Take a dragged surface position.
 
-        imagePath = measureImagePath(obj, row)  % Image a profile is measured from.
+        imagePath = measureImagePath(obj, row, key)  % Image a section or an ROI is measured on.
 
         refreshRoiOverlay(obj)          % Redraw just the edited tile's overlay.
 
@@ -856,9 +908,19 @@ classdef HistologyImageBrowser < handle
 
         M = loadMeasureImage(obj, row)  % Load the page profiles are measured from.
 
-        onSaveRoiEdits(obj)             % Write the ROI and its profile back to disk.
+        [caution, wrote] = onSaveRoiEdits(obj, options)  % Write the ROI and its profile back to disk.
+
+        stamps = roiFileStamps(obj, row, key)   % Size and time of one ROI's files on disk.
 
         onRevertRoiEdits(obj)           % Go back to the ROI on disk.
+
+        onSaveAndNext(obj)              % Save, then open the same ROI on the next section.
+
+        onUndoLastSave(obj)             % Put back the files the last ROI save replaced.
+
+        onRemoveRoi(obj, options)       % Move one ROI's files out of the dataset.
+
+        forgetRoiFiles(obj, stem, key, files)  % Take files that are gone out of the catalog.
 
         updateRoiEditControls(obj)      % Enable the ROI controls that apply now.
 
@@ -866,12 +928,15 @@ classdef HistologyImageBrowser < handle
 
         rows = selectedRows(obj)        % Return the catalog rows currently selected.
 
-        onExportView(obj)               % Export the current view to an image file.
+        onExportView(obj, target)       % Export the current view to an image file.
+
         name = exportViewName(obj)      % Default file name for Export View.
 
         onExportWorkspace(obj, variableName, scope)  % Export the selection, or every section, to a base workspace table.
 
         fig = onOpenInFigure(obj)       % Redraw the current view in a normal figure.
+
+        fig = buildViewFigure(obj, rows, options)  % Compose the tiles and the plot in one figure.
 
         onOpenInFiji(obj)               % Open the marked section's image and ROIs in Fiji.
 
@@ -891,12 +956,55 @@ classdef HistologyImageBrowser < handle
 
         text = diagnosticsReport(obj)   % Describe the build, machine, and settings.
 
+        function choice = confirm(obj, message, title, options, defaultOption, cancelOption)
+            % Ask the user to choose one of OPTIONS; the answer, as a string.
+            % Every question asked before something is written or discarded
+            % goes through here, so ConfirmFcn can answer it.
+
+            arguments
+                obj
+                message (1,1) string
+                title (1,1) string
+                options (1,:) string
+                defaultOption (1,1) string
+                cancelOption (1,1) string
+            end
+
+            if ~isempty(obj.ConfirmFcn)
+                choice = string(obj.ConfirmFcn(message, title, options, defaultOption, cancelOption));
+                return
+            end
+
+            choice = string(uiconfirm(obj.Fig, message, title, ...
+                Options = options, ...
+                DefaultOption = defaultOption, ...
+                CancelOption = cancelOption));
+        end
+
         function onCloseRequest(obj)
             % Record where the window sits, then close it.
             % Preferences are written from here rather than from a destructor
             % so the geometry is read while the window is still on screen. A
             % failure to write them must not leave a window that will not
             % close, so the save is allowed to fail quietly.
+            %
+            % An unsaved ROI edit is asked about first, and the window stays
+            % when the user stays with it or its save failed. MATLAB started
+            % with -batch has nobody to ask, so there it closes, and so does a
+            % window whose question could not be asked at all.
+
+            canAsk = ~isempty(obj.ConfirmFcn) || ~batchStartupOptionUsed();
+
+            try
+                stays = canAsk && obj.RoiEditStem ~= "" && obj.RoiEditDirty ...
+                    && ~obj.exitRoiEdit(true);
+            catch
+                stays = false;
+            end
+
+            if stays
+                return
+            end
 
             try
                 obj.savePreferences();
@@ -923,7 +1031,14 @@ classdef HistologyImageBrowser < handle
             obj.RootPath = string(selected);
             obj.refreshDatasetMenu();
             obj.savePreferences();
-            obj.setStatus("Root folder set to %s. Choose Dataset > Load Dataset.", obj.RootPath);
+
+            message = "Root folder set to " + obj.RootPath + ". Press Load (Ctrl+L) to read it.";
+
+            if obj.showsAnotherRoot()
+                message = message + " The sections shown are still from the previous folder.";
+            end
+
+            obj.setStatus(message);
         end
 
         function onBrowseMetadata(obj)
@@ -935,9 +1050,10 @@ classdef HistologyImageBrowser < handle
             end
 
             obj.MetadataPath = string(fullfile(p, f));
+            obj.keepSource("LastMetadataPath");
             obj.refreshDatasetMenu();
             obj.savePreferences();
-            obj.setStatus("Tracker CSV set to %s. Load again to apply it.", obj.MetadataPath);
+            obj.setStatus("Tracker CSV set to " + obj.MetadataPath + ". " + obj.sourceSetHint("csv"));
         end
 
         function onClearMetadata(obj)
@@ -949,7 +1065,7 @@ classdef HistologyImageBrowser < handle
             obj.MetadataPath = "";
             obj.refreshDatasetMenu();
             obj.savePreferences();
-            obj.setStatus("Tracker CSV cleared. Load again to drop its annotations.");
+            obj.setStatus("Tracker CSV cleared. " + obj.nextLoadHint());
         end
 
         function onSetPublishedSheet(obj)
@@ -988,9 +1104,10 @@ classdef HistologyImageBrowser < handle
             end
 
             obj.PublishedUrl = url;
+            obj.keepSource("PublishedUrl");
             obj.refreshDatasetMenu();
             obj.savePreferences();
-            obj.setSuccess("Published sheet set. Load again to apply it.");
+            obj.setSuccess("Published sheet set. " + obj.sourceSetHint("published"));
         end
 
         function onClearPublishedSheet(obj)
@@ -1002,7 +1119,7 @@ classdef HistologyImageBrowser < handle
             obj.PublishedUrl = "";
             obj.refreshDatasetMenu();
             obj.savePreferences();
-            obj.setStatus("Published sheet cleared. Load again to drop its annotations.");
+            obj.setStatus("Published sheet cleared. " + obj.nextLoadHint());
         end
 
         function onClearSheet(obj)
@@ -1015,7 +1132,180 @@ classdef HistologyImageBrowser < handle
             obj.Tracker = [];
             obj.refreshDatasetMenu();
             obj.savePreferences();
-            obj.setStatus("Sheet tracker cleared. The sheet itself was not changed.");
+            obj.setStatus("Sheet tracker cleared. The sheet itself was not changed. " ...
+                + obj.nextLoadHint());
+        end
+
+        function [source, label] = trackerInUse(obj)
+            % Which tracker source the next load reads first: "sheet",
+            % "published", "csv" or "none", and what to call it on screen.
+            % ONLOADDATA takes its order from here, so what the status bar
+            % says about the next load and what the load does agree.
+
+            if obj.SheetUrl ~= ""
+                source = "sheet";
+                label = "the Google Sheet";
+            elseif obj.PublishedUrl ~= ""
+                source = "published";
+                label = "the published sheet";
+            elseif strtrim(obj.MetadataPath) ~= ""
+                source = "csv";
+                label = "the tracker CSV";
+            else
+                source = "none";
+                label = "no tracker";
+            end
+        end
+
+        function text = nextLoadHint(obj)
+            % Say which tracker the next load reads.
+            [~, label] = obj.trackerInUse();
+            text = "The next load reads " + label + ".";
+        end
+
+        function text = sourceSetHint(obj, source)
+            % Say what setting SOURCE changes: the next load, or nothing yet
+            % because a source that comes before it is set as well.
+            [inUse, label] = obj.trackerInUse();
+
+            if inUse == source
+                text = "Load again to apply it.";
+                return
+            end
+
+            text = "The next load still reads " + label + ", which comes first. " + ...
+                "Clear that one under Dataset to use this one.";
+        end
+
+        function useNamedSources(obj, options)
+            % Take the tracker sources named on the constructor call.
+            %
+            % Named on the call rather than restored from preferences, so a
+            % script can point one session at a different sheet without
+            % changing what the next one opens on. A saved source that would
+            % be read before the one named is set aside for the session, or
+            % the one named would never be read. One read after it stays, as
+            % the fallback it always is.
+
+            % A tab or a key file names the saved sheet, when there is one.
+            namesSheet = options.sheetUrl ~= "" || (obj.SheetUrl ~= "" ...
+                && (options.sheetTab ~= "" || options.sheetCredentials ~= ""));
+            namesPublished = options.publishedUrl ~= "";
+            namesCsv = options.metadataCSV ~= "";
+
+            if (namesCsv || namesPublished) && ~namesSheet
+                obj.SheetUrl = "";
+                obj.SessionSources.SheetUrl = "";
+            end
+
+            if namesCsv && ~namesPublished && ~namesSheet
+                obj.PublishedUrl = "";
+                obj.SessionSources.PublishedUrl = "";
+            end
+
+            if namesCsv
+                obj.MetadataPath = options.metadataCSV;
+                obj.SessionSources.LastMetadataPath = obj.MetadataPath;
+            end
+
+            if namesPublished
+                obj.PublishedUrl = options.publishedUrl;
+                obj.SessionSources.PublishedUrl = obj.PublishedUrl;
+            end
+
+            if options.sheetUrl ~= ""
+                obj.SheetUrl = options.sheetUrl;
+                obj.SessionSources.SheetUrl = obj.SheetUrl;
+            end
+
+            if options.sheetTab ~= ""
+                obj.SheetTab = options.sheetTab;
+                obj.SessionSources.SheetTab = obj.SheetTab;
+            end
+
+            if options.sheetCredentials ~= ""
+                obj.SheetCredentials = options.sheetCredentials;
+                obj.SessionSources.SheetCredentials = obj.SheetCredentials;
+            end
+
+            obj.Tracker = [];
+        end
+
+        function keepSource(obj, name)
+            % Save a tracker setting again. Choosing one from the menu is the
+            % user's own choice, even when it is the one the call named.
+            if isfield(obj.SessionSources, name)
+                obj.SessionSources = rmfield(obj.SessionSources, name);
+            end
+        end
+
+        function announceStart(obj)
+            % Say what the browser opened on: last time's folder, nothing
+            % yet, or saved paths that cannot be reached and a saved filename
+            % pattern that cannot be used.
+
+            notFound = obj.missingSources();
+            warnings = strings(1, 0);
+
+            if ~isempty(notFound)
+                warnings(end + 1) = "Not found: " + join(notFound, "; ") ...
+                    + ". Reconnect the drive, or choose again under Dataset.";
+            end
+
+            if obj.UnusableFilenamePattern ~= ""
+                warnings(end + 1) = obj.unusablePatternMessage();
+            end
+
+            if ~isempty(warnings)
+                obj.setWarning(join(warnings, " "));
+                return
+            end
+
+            if obj.RootPath == ""
+                obj.setStatus("Choose the folder that holds your sections first: " + ...
+                    "Dataset > Root Folder. Then press Load (Ctrl+L).");
+                return
+            end
+
+            obj.setStatus("Last folder: " + obj.RootPath + ". Press Load (Ctrl+L) to open it, " + ...
+                "or choose another under Dataset > Root Folder.");
+        end
+
+        function message = unusablePatternMessage(obj)
+            % Name the saved filename pattern that is not in force, and why.
+
+            [~, why] = HistologyImageBrowser.checkFilenamePattern(obj.UnusableFilenamePattern);
+
+            message = "The saved filename pattern cannot be used, so names are read by the " + ...
+                "built-in convention: " + obj.UnusableFilenamePattern + " (" + why + "). " + ...
+                "It stays saved until you set or clear it under Dataset > Filename Pattern.";
+        end
+
+        function notFound = missingSources(obj)
+            % Name each configured path that is not there, as a row of text.
+            % The key file only matters while there is a sheet to read with it.
+
+            notFound = strings(1, 0);
+
+            if obj.RootPath ~= "" && ~isfolder(obj.RootPath)
+                notFound(end + 1) = "root folder " + obj.RootPath;
+            end
+
+            if obj.MetadataPath ~= "" && ~isfile(obj.MetadataPath)
+                notFound(end + 1) = "tracker CSV " + obj.MetadataPath;
+            end
+
+            if obj.SheetUrl ~= "" && obj.SheetCredentials ~= "" && ~isfile(obj.SheetCredentials)
+                notFound(end + 1) = "service account key file " + obj.SheetCredentials;
+            end
+        end
+
+        function tf = showsAnotherRoot(obj)
+            % True when the sections on screen were loaded from another folder
+            % than the one now set.
+
+            tf = height(obj.Catalog) > 0 && isfield(obj.Data, "summary") ...
+                && string(obj.Data.summary.rootPath) ~= strtrim(obj.RootPath);
         end
 
         function tracker = sheetTracker(obj)
@@ -1070,13 +1360,31 @@ classdef HistologyImageBrowser < handle
 
             obj.refreshTrackerLink();
 
-            if obj.RootPath == ""
-                obj.Fig.Name = "Histology Image Browser";
-            else
-                obj.Fig.Name = "Histology Image Browser  -  " + obj.RootPath;
-            end
+            obj.refreshWindowTitle();
 
             obj.refreshOpenRootButton();
+        end
+
+        function refreshWindowTitle(obj)
+            % Name the root folder in the window title, after a "* " while an
+            % ROI edit has unsaved changes. Every change of the title after
+            % the window is built comes through here.
+
+            if isempty(obj.Fig) || ~isvalid(obj.Fig)
+                return
+            end
+
+            title = "Histology Image Browser";
+
+            if obj.RootPath ~= ""
+                title = title + "  -  " + obj.RootPath;
+            end
+
+            if obj.RoiEditStem ~= "" && obj.RoiEditDirty
+                title = "* " + title;
+            end
+
+            obj.Fig.Name = title;
         end
 
         function refreshOpenRootButton(obj)
@@ -1221,6 +1529,7 @@ classdef HistologyImageBrowser < handle
             obj.StainList.Value = {};
             obj.PlateList.Value = {};
             obj.ProfileOnlyCheck.Value = false;
+            obj.ShowDropDown.Value = "all";
             obj.SortDropDown.Value = "section";
 
             % A header sort is an ordering the user asked for just as the
@@ -1672,13 +1981,28 @@ classdef HistologyImageBrowser < handle
         function text = describeContrast(obj)
             % Say in a few words how the tiles are stretched, for the status
             % bar and for the tooltip of the Contrast button: channel by
-            % channel for the marked tile once any has settings of its own.
+            % channel for the marked tile once any has settings of its own. A
+            % channel on screen that is set to a fixed range and has none is
+            % named, because each tile stretches it by the percentiles while
+            % the others hold still.
 
             S = obj.contrastSettings();
             [~, channels] = obj.contrastChannel();
 
             if isempty(fieldnames(S.Channels)) || isempty(channels)
-                text = HistologyImageBrowser.describeSettings(S);
+                note = "";
+
+                % With no range at all the text says auto, which is all of it.
+                if ~isempty(fieldnames(S.Ranges))
+                    note = obj.autoStretchNote(S);
+                end
+
+                text = HistologyImageBrowser.describeSettings(S, note ~= "");
+
+                if note ~= ""
+                    text = text + "; " + note;
+                end
+
                 return
             end
 
@@ -1686,6 +2010,7 @@ classdef HistologyImageBrowser < handle
             owners = arrayfun(@(k) HistologyImageBrowser.contrastKey(k), keys);
             shown = unique(owners, "stable");
             parts = strings(1, numel(shown));
+            saidAuto = strings(1, 0);
 
             for iKey = 1:numel(shown)
                 C = HistologyImageBrowser.channelSettings(S, shown(iKey));
@@ -1695,13 +2020,18 @@ classdef HistologyImageBrowser < handle
                 C.Ranges = rmfield(C.Ranges, others);
                 parts(iKey) = HistologyImageBrowser.describeSettings(C);
 
+                if isempty(fieldnames(C.Ranges))
+                    saidAuto = [saidAuto, keys(owners == shown(iKey))]; %#ok<AGROW>
+                end
+
                 if ~isscalar(shown)
                     parts(iKey) = HistologyImageBrowser.channelKeyName(shown(iKey)) ...
                         + ": " + parts(iKey);
                 end
             end
 
-            text = join(parts, "; ");
+            note = obj.autoStretchNote(S, saidAuto);
+            text = join([parts, note(note ~= "")], "; ");
         end
 
         function syncContrastControls(obj)
@@ -1709,6 +2039,93 @@ classdef HistologyImageBrowser < handle
             % them, to the channel they now act on.
             obj.updateContrastControls();
             obj.syncDisplayMenu();
+        end
+
+        function note = autoStretchNote(obj, S, saidAuto)
+            % Which channels on screen are set to a fixed range and have none,
+            % and what they are stretched by instead; "" when there are none.
+            % PAGECONTRASTLIMITS stretches exactly these by the percentiles,
+            % so they do not share a scale the way the rest do. SAIDAUTO names
+            % the channels a caller has already said that of.
+
+            arguments
+                obj
+                S (1,1) struct
+                saidAuto (1,:) string = strings(1, 0)
+            end
+
+            note = "";
+
+            modes = S.Mode;
+
+            for key = string(fieldnames(S.Channels))'
+                modes(end + 1) = HistologyImageBrowser.channelSettings(S, key).Mode; %#ok<AGROW>
+            end
+
+            if ~any(modes == "fixed")
+                return
+            end
+
+            stems = obj.drawnStems();
+
+            if isempty(stems) || ~obj.showImages()
+                return
+            end
+
+            keys = strings(1, 0);
+
+            for iStem = 1:numel(stems)
+                row = obj.rowForStem(stems(iStem));
+
+                if height(row) ~= 1
+                    continue
+                end
+
+                channels = obj.tileChannels(obj.resolveImagePath(row), S);
+
+                for iChannel = 1:numel(channels)
+                    keys(end + 1) = channels(iChannel).Key; %#ok<AGROW>
+                end
+            end
+
+            keys = unique(keys, "stable");
+            keys = keys(~ismember(keys, saidAuto));
+            autoTexts = strings(1, numel(keys));
+
+            for iKey = 1:numel(keys)
+                own = HistologyImageBrowser.channelSettings(S, keys(iKey));
+                hasRange = isfield(S.Ranges, keys(iKey)) ...
+                    && HistologyImageBrowser.isContrastRange(S.Ranges.(keys(iKey)));
+
+                if own.Mode == "fixed" && ~hasRange
+                    autoTexts(iKey) = HistologyImageBrowser.percentileText(own);
+                end
+            end
+
+            keys = keys(autoTexts ~= "");
+            autoTexts = autoTexts(autoTexts ~= "");
+
+            if isempty(keys)
+                return
+            end
+
+            % Channels with percentiles of their own are said apart.
+            [groups, ~, groupOf] = unique(autoTexts, "stable");
+            notes = strings(1, numel(groups));
+
+            for iGroup = 1:numel(groups)
+                names = arrayfun(@(key) HistologyImageBrowser.channelKeyName(key), ...
+                    keys(groupOf == iGroup));
+
+                if isscalar(names)
+                    notes(iGroup) = names + " has no fixed range and is auto-stretched, ";
+                else
+                    notes(iGroup) = join(names, " and ") ...
+                        + " have no fixed range and are auto-stretched, ";
+                end
+            end
+
+            note = join(notes + groups, "; ");
         end
 
         function updateContrastControls(obj)
@@ -2178,6 +2595,17 @@ classdef HistologyImageBrowser < handle
             obj.syncToolbar();
         end
 
+        function noteTextEntry(obj, field)
+            % Record that the caret was put in FIELD without a click, so
+            % KEYTARGETISTEXTENTRY answers for it as it does after one. The
+            % next click anywhere moves CurrentObject on by itself.
+
+            try
+                obj.Fig.CurrentObject = field;
+            catch
+            end
+        end
+
         function tf = keyTargetIsTextEntry(obj)
             % True when the last thing clicked was somewhere text is typed.
             %
@@ -2427,6 +2855,14 @@ classdef HistologyImageBrowser < handle
             else
                 text = sprintf("Not remembered for a stain: these sections are of %d stains.", ...
                     numel(stains));
+            end
+
+            % The window's Method can say Fixed range for a channel that has
+            % none, so that one is named here.
+            note = obj.autoStretchNote(obj.contrastSettings());
+
+            if note ~= ""
+                text = upper(extractBefore(note, 2)) + extractAfter(note, 1) + ". " + text;
             end
         end
 
@@ -2788,12 +3224,17 @@ classdef HistologyImageBrowser < handle
         end
 
         function pixelSize = roiEditPixelSize(obj)
-            % Pixel size of the image the edited profile is measured from.
-            % NaN when the image carries no calibration, in which case
+            % Pixel size of the image the edited profile is measured from, or
+            % would be: with no edit open it is the section the ROI buttons
+            % act on. NaN when the image carries no calibration, in which case
             % distances are only ever reported in pixels.
             pixelSize = NaN;
 
-            row = obj.editedRow();
+            if obj.RoiEditStem ~= ""
+                row = obj.editedRow();
+            else
+                row = obj.rowForStem(obj.activeRoiStem());
+            end
 
             if height(row) ~= 1
                 return
@@ -2807,7 +3248,8 @@ classdef HistologyImageBrowser < handle
 
             % Reading the page sets this already; only an edit that has not
             % measured anything yet has to go back to the file header.
-            if obj.MeasureKey == imagePath && isfinite(obj.MeasurePixelSize)
+            if isfinite(obj.MeasurePixelSize) ...
+                    && obj.MeasureKey == HistologyImageBrowser.measureKey(imagePath)
                 pixelSize = obj.MeasurePixelSize;
                 return
             end
@@ -2876,7 +3318,19 @@ classdef HistologyImageBrowser < handle
 
         function row = editedRow(obj)
             % Return the row being edited, or an empty table when idle.
+            % The catalog answers when the view no longer holds the section, so
+            % an open edit can always be saved.
             row = obj.rowForStem(obj.RoiEditStem);
+
+            if height(row) == 1 || obj.RoiEditStem == "" || height(obj.Catalog) == 0
+                return
+            end
+
+            index = find(string(obj.Catalog.Stem) == obj.RoiEditStem, 1);
+
+            if ~isempty(index)
+                row = obj.Catalog(index, :);
+            end
         end
 
         function row = rowForStem(obj, stem)
@@ -3047,8 +3501,8 @@ classdef HistologyImageBrowser < handle
             row = obj.rowForStem(obj.activeRoiStem());
 
             if height(row) ~= 1
-                obj.setWarning("Select an image first.");
-                uialert(obj.Fig, "Select an image first.", "Nothing Selected");
+                obj.setWarning("Select a section first.");
+                uialert(obj.Fig, "Select a section first.", "Nothing Selected");
                 return
             end
 
@@ -3210,6 +3664,59 @@ classdef HistologyImageBrowser < handle
 
         style = roiStateStyle(state, tileColor)  % Aesthetics for one ROI save state.
 
+        function key = measureKey(imagePath)
+            % Name one state of an image file: its path, size and time of
+            % change. A projection exported again under the same name is a
+            % different image, so the path alone does not say which pixels a
+            % cached page holds.
+
+            arguments
+                imagePath (1,1) string
+            end
+
+            key = imagePath;
+            info = dir(imagePath);
+
+            if isscalar(info)
+                key = key + "|" + sprintf("%d|%.10f", info.bytes, info.datenum);
+            end
+        end
+
+        function [level, text] = issueOutcome(kind, fitsLink, copied, savedPath)
+            % What to say once the issue form has been opened.
+            %
+            % Parameters
+            %   kind: "bug" or "feature".
+            %   fitsLink: True when the link carried the report to the form.
+            %   copied: True when the report reached the clipboard.
+            %   savedPath: File the report was written to, or "" when none was.
+
+            level = "warning";
+
+            if ~fitsLink
+                text = "The report is too long for a link";
+
+                if copied
+                    text = text + ", so paste it from the clipboard into the issue.";
+                elseif savedPath ~= ""
+                    text = text + " and could not be copied. It was saved to " ...
+                        + savedPath + "; copy it from there into the issue.";
+                else
+                    text = text + " and could be neither copied nor saved, so describe " ...
+                        + "the problem in the issue by hand.";
+                end
+
+                return
+            end
+
+            level = "success";
+            text = "Opened a new " + kind + " issue.";
+
+            if copied
+                text = text + " A copy of the report is on your clipboard.";
+            end
+        end
+
         function openInFileBrowser(folder)
             % Show a folder in the platform's file browser. Shared by Open
             % Folder (one section's folder) and Open Root (the dataset's).
@@ -3334,6 +3841,17 @@ classdef HistologyImageBrowser < handle
                 && ~isempty(regexp(string(key), "^(ch[1-9]\d*|rgb|red|green|blue)$", "once"));
         end
 
+        function text = percentileText(S)
+            % The percentiles in words, with what they are measured over.
+            text = sprintf("%g to %g percentile", S.Percentiles);
+
+            if S.Scope == "all"
+                text = text + " over all tiles together";
+            else
+                text = text + " of each tile";
+            end
+        end
+
         function name = channelKeyName(key)
             % A channel key in words, for the status bar: "channel 2", "RGB".
             name = string(key);
@@ -3379,12 +3897,19 @@ classdef HistologyImageBrowser < handle
             end
         end
 
-        function text = describeSettings(S)
-            % One set of contrast settings in a few words.
+        function text = describeSettings(S, nameRanges)
+            % One set of contrast settings in a few words. A single range goes
+            % without its channel's name unless NAMERANGES is true, for a
+            % caller with something to say about another channel.
+
+            arguments
+                S (1,1) struct
+                nameRanges (1,1) logical = false
+            end
 
             keys = string(fieldnames(S.Ranges))';
 
-            if S.Mode == "fixed" && isscalar(keys)
+            if S.Mode == "fixed" && isscalar(keys) && ~nameRanges
                 text = sprintf("fixed range %g to %g", S.Ranges.(keys));
             elseif S.Mode == "fixed" && ~isempty(keys)
                 ranges = strings(1, numel(keys));
@@ -3396,13 +3921,7 @@ classdef HistologyImageBrowser < handle
 
                 text = "fixed ranges, " + join(ranges, ", ");
             else
-                text = sprintf("auto, %g to %g percentile", S.Percentiles);
-
-                if S.Scope == "all"
-                    text = text + " over all tiles together";
-                else
-                    text = text + " of each tile";
-                end
+                text = "auto, " + HistologyImageBrowser.percentileText(S);
 
                 if S.Rgb == "separate"
                     text = text + ", RGB colors stretched separately";

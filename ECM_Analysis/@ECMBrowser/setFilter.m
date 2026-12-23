@@ -5,6 +5,7 @@ function setFilter(obj, field, values, options)
     %   B.setFilter("Sex", "M", keep = false)   every section but the males
     %   B.setFilter(match = "any")        satisfy one condition, not all
     %   B.setFilter("Sex")                leave Sex unconstrained again
+    %   B.setFilter("Sex", none = true)   keep no value of Sex, so no section
     %   B.setFilter()                     restore every section
     %
     % The same thing the filter controls do, reachable from a script,
@@ -19,7 +20,9 @@ function setFilter(obj, field, values, options)
     % to start from nothing rather than from what is already there.
     %
     % Naming a field with no values drops its condition; naming nothing at
-    % all drops every condition. Either leaves MATCH where it was.
+    % all drops every condition. Either leaves MATCH where it was. NONE =
+    % true is how a condition that names no value is asked for instead, which
+    % is what the panel holds once every value has been taken out of the list.
     %
     % See also SETTILING, SETCOMPARISON, SETNORMALIZATION.
 
@@ -30,6 +33,14 @@ function setFilter(obj, field, values, options)
         options.keep (1,1) logical = true
         options.replace (1,1) logical = false
         options.match (1,1) string = ""
+        options.none (1,1) logical = false
+    end
+
+    clearing = field == "" || field == obj.AllSections;
+
+    if options.none && (clearing || ~isempty(values))
+        error("ECMBrowser:FilterNoneWithValues", ...
+            "NONE goes with the name of a field and with no values.")
     end
 
     % Said in whichever words come to hand: the panel names the rule and
@@ -42,8 +53,6 @@ function setFilter(obj, field, values, options)
     if options.replace
         obj.Filters(:) = [];
     end
-
-    clearing = field == "" || field == obj.AllSections;
 
     % Naming no field is the request to drop every condition -- unless the
     % call was made to change the combining rule, or to clear the list
@@ -59,7 +68,9 @@ function setFilter(obj, field, values, options)
                 "This dataset cannot be filtered by ""%s"".", field)
         end
 
-        if isempty(values)
+        if options.none
+            obj.recordFilter(field, strings(1, 0), options.keep);
+        elseif isempty(values)
             obj.dropFilter(field);
         else
             levels = obj.levelsOf(field);

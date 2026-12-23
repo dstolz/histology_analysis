@@ -19,11 +19,17 @@ function results = run_histology_tests(names, opts)
 %                   stack holds one of MATLAB's dialogs (questdlg, uiconfirm,
 %                   uigetfile, ...) or uiwait / waitfor while a modal window is
 %                   open.
+%     FailOnSkip    a suite with a skipped test counts as failed (default
+%                   false). A test skips where it cannot run (no lab database
+%                   client, no git), so a run meant to cover everything
+%                   (.github/workflows/tests.yml) sets this
 %     ResultsCSV    file to write the results table to ("" = none)
 %     Setup         only set up the path
 %
 %   The run raises an error at the end when any test failed, so it can drive
-%   `matlab -batch` (exit 1). Run it through tools\Run-Tests.ps1, which starts
+%   `matlab -batch` (exit 1). It raises one before running anything when a
+%   *Test.m file in tests\ gives no test, which is what matlab.unittest does
+%   with a file that does not parse. Run it through tools\Run-Tests.ps1, which starts
 %   MATLAB on a desktop of its own so the windows the tests open never come
 %   over yours:
 %
@@ -38,6 +44,7 @@ function results = run_histology_tests(names, opts)
 arguments
     names (1,:) string = string.empty(1, 0)
     opts.DialogWatch (1,1) double {mustBeNonnegative} = 0
+    opts.FailOnSkip (1,1) logical = false
     opts.ResultsCSV (1,1) string = ""
     opts.Setup (1,1) logical = false
 end
@@ -64,9 +71,12 @@ end
 
 suite = TestSuite.fromFolder(char(testsDir));
 group = strings(1, numel(suite));
+classes = strings(1, numel(suite));
 for k = 1:numel(suite)
     group(k) = suiteName(suite(k));
+    classes(k) = string(suite(k).TestClass);
 end
+requireEveryTestFile(testsDir, classes);
 
 if ~isempty(names)
     unknown = names(~ismember(names, group));
@@ -98,15 +108,20 @@ suites = unique(group, "stable");
 n = numel(suites);
 passed = false(n, 1); seconds = zeros(n, 1); nTests = zeros(n, 1);
 nFailed = zeros(n, 1); nSkipped = zeros(n, 1); message = strings(n, 1);
+skipped = strings(1, 0);
 for k = 1:n
     r = R(group == suites(k));
     nTests(k) = numel(r);
     nFailed(k) = nnz([r.Failed]);
-    nSkipped(k) = nnz([r.Incomplete] & ~[r.Failed]);
+    isSkipped = [r.Incomplete] & ~[r.Failed];
+    nSkipped(k) = nnz(isSkipped);
+    skipped = [skipped, string({r(isSkipped).Name})]; %#ok<AGROW>
     seconds(k) = sum([r.Duration]);
-    passed(k) = nFailed(k) == 0;
+    passed(k) = nFailed(k) == 0 && ~(opts.FailOnSkip && nSkipped(k) > 0);
     if nFailed(k) > 0
         message(k) = sprintf("%d of %d test(s) failed", nFailed(k), nTests(k));
+    elseif ~passed(k)
+        message(k) = sprintf("%d of %d test(s) skipped", nSkipped(k), nTests(k));
     end
 end
 results = table(suites(:), passed, seconds, nTests, nFailed, nSkipped, message, ...
@@ -114,6 +129,8 @@ results = table(suites(:), passed, seconds, nTests, nFailed, nSkipped, message, 
 
 fprintf("\n######## Summary ########\n");
 disp(results);
+fprintf("Skipped: %d test(s)\n", numel(skipped));
+if ~isempty(skipped); fprintf("  %s\n", skipped); end
 if opts.ResultsCSV ~= ""
     folder = fileparts(opts.ResultsCSV);
     if folder ~= "" && ~isfolder(folder); mkdir(folder); end
@@ -122,6 +139,23 @@ if opts.ResultsCSV ~= ""
 end
 if ~all(passed)
     error("run_histology_tests:Failures", "%d of %d suites failed.", nnz(~passed), n);
+end
+end
+
+
+function requireEveryTestFile(folder, classes)
+%REQUIREEVERYTESTFILE An error when a *Test.m file in FOLDER gave none of the test CLASSES.
+%   TestSuite.fromFolder leaves out a file that does not parse with no more
+%   than a warning, and the run would pass without it. The base classes are
+%   named *TestCase.m, so they are not looked for.
+d = dir(fullfile(folder, "*Test.m"));
+for k = 1:numel(d)
+    [~, name] = fileparts(string(d(k).name));
+    if ~ismember(name, classes)
+        error("run_histology_tests:NoTests", ...
+            "%s gave no test. A test file that does not parse is left out: open it, or run checkcode on it.", ...
+            fullfile(folder, d(k).name));
+    end
 end
 end
 

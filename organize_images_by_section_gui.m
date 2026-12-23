@@ -104,6 +104,29 @@ function organize_images_by_section_gui(basePath)
             uialert(fig, 'Please select at least one subdirectory.','No Selection');
             return;
         end
+        % Count what would move, and confirm before moving anything.
+        nMove = 0; example = '';
+        for idx = selectedRows'
+            sub = subdirs{idx};
+            files = dir(fullfile(basePath, sub, '*.czi'));
+            for k = 1:numel(files)
+                [~, stem] = fileparts(files(k).name);
+                if strcmpi(sub, stem), continue; end
+                nMove = nMove + 1;
+                if isempty(example)
+                    example = sprintf('%s  ->  %s', fullfile(sub, files(k).name), ...
+                        fullfile(sub, stem, files(k).name));
+                end
+            end
+        end
+        if nMove > 0
+            answer = uiconfirm(fig, ...
+                sprintf('Move %d .czi file(s) into per-file folders?\n\nFor example:\n%s', nMove, example), ...
+                'Confirm Move', 'Options', {'Move','Cancel'}, ...
+                'DefaultOption', 2, 'CancelOption', 2);
+            if ~strcmp(answer, 'Move'), return; end
+        end
+
         for idx = selectedRows'
             sub = subdirs{idx};
             pth = fullfile(basePath, sub);
@@ -119,12 +142,21 @@ function organize_images_by_section_gui(basePath)
                 fname = files(k).name;
                 fprintf(' File %d/%d: %s\n', k, total, fname);
                 [~, stem] = fileparts(fname);
-                destFolder = fullfile(pth, stem);
-                if ~exist(destFolder, 'dir')
-                    mkdir(destFolder);
-                    fprintf('  Created folder %s\n', destFolder);
+                % A file in a folder of its own name is already organised.
+                if strcmpi(sub, stem)
+                    fprintf('  Skipped (already in its own folder).\n');
+                    skipped = skipped + 1;
+                    continue;
                 end
+                destFolder = fullfile(pth, stem);
                 try
+                    if ~exist(destFolder, 'dir')
+                        [ok, msg] = mkdir(destFolder);
+                        if ~ok
+                            error('Could not create folder %s: %s', destFolder, msg);
+                        end
+                        fprintf('  Created folder %s\n', destFolder);
+                    end
                     srcFile = fullfile(pth, fname);
                     dstFile = fullfile(destFolder, fname);
                     if exist(dstFile, 'file')

@@ -1,6 +1,8 @@
-function test_histology_browser(rootPath, options)
+function varargout = test_histology_browser(rootPath, options)
 % test_histology_browser
 %   test_histology_browser()
+%   nFailed = test_histology_browser()
+%   [nFailed, nSkipped] = test_histology_browser()
 %   test_histology_browser(rootPath, metadataCSV = trackerPath)
 %
 % Smoke test for the histology browser and its helper functions. The filename
@@ -10,33 +12,46 @@ function test_histology_browser(rootPath, options)
 % this deletes on the way out, so they run anywhere too.
 %
 % Driving the browser reads and writes its saved preferences, so the run
-% snapshots the whole preference group before the first check and puts it back
-% on the way out. That cannot protect a run from another MATLAB writing the
+% snapshots the whole preference group before the first check, empties it for
+% the length of the run, and puts it back on the way out. That cannot protect a run from another MATLAB writing the
 % same preference file at the same time, and PREFDIR is fixed at startup: give
 % concurrent runs a preference directory of their own by launching them with
 % MATLAB_PREFDIR set to a folder that exists, since a path that does not is
 % ignored and the real preferences are used instead.
 %
-% Nothing here reaches the network. The saved published sheet is unset for the
-% length of the run, and the download itself is checked against a stand-in
-% fetch, so the suite runs offline and gives the same answer every time.
+% Nothing here reaches the network. No saved tracker is in force during the run,
+% and the download itself is checked against a stand-in fetch, so the suite runs
+% offline and gives the same answer every time. The checks that crop or save an
+% ROI keep provenance records, so the lab database client is isolated for the
+% length of the run (histdb.isolate) and none of them reaches a person's outbox.
 %
 % Parameters
 %   rootPath: Optional histology root folder to exercise the GUI against.
 %       A synthetic dataset is generated for the run when it is omitted.
 %   options.metadataCSV: Optional section tracker CSV.
+%
+% Returns
+%   nFailed: How many checks failed, when asked for.
+%   nSkipped: How many checks were skipped, when asked for. A check is skipped
+%       when the installation lacks what it needs, or when a dataset passed in
+%       lacks the data it needs.
 
 arguments
     rootPath (1,1) string = ""
     options.metadataCSV (1,1) string = ""
 end
 
-% Add the repo root (this file lives in tests/, one level down) so the
-% browser and its helpers resolve regardless of where it is checked out, and
-% this folder so the dataset generator and the shared test fixtures beside
-% this file resolve with them.
+% Add the repo root, which holds +histdb, the browser folder (this file lives in
+% its tests/, one level down) so the browser and its helpers resolve regardless
+% of where it is checked out, and this folder so the dataset generator and the
+% shared test fixtures beside this file resolve with them.
+addpath(fileparts(fileparts(fileparts(mfilename("fullpath")))));
 addpath(fileparts(fileparts(mfilename("fullpath"))));
 addpath(fileparts(mfilename("fullpath")));
+
+% Held for the whole run. Inside run_histology_tests it nests in the runner's
+% own, and hands back what was in use before.
+isolated = histdb.isolate(); %#ok<NASGU>  Released on the way out.
 
 % Snapshotted before the first check rather than before the GUI ones, because
 % the browser saves its preferences whenever it loads, redraws, or closes, and
@@ -45,35 +60,40 @@ addpath(fileparts(mfilename("fullpath")));
 % to whatever these checks needed.
 restorePreferences = preserve_preferences(); %#ok<NASGU>  Restores on the way out.
 
-% Taken out of the run's way once the group is safe. A published sheet in the
-% preference file is read by every browser these checks build, which sends
-% each of their loads to the network: minutes of waiting when it answers, and
-% an unrelated check failing on an empty catalog when it does not. What the
-% published sheet path itself does is checked against a stand-in fetch instead.
-clear_published_pref();
+% Emptied once the group is safe, so every check starts from the browser's
+% defaults. A saved tracker, published or read with a key file, is read by every
+% browser these checks build, which sends each of their loads to the network:
+% minutes of waiting when it answers, and an unrelated check failing on an empty
+% catalog when it does not. A saved filename pattern would read the synthetic
+% names wrongly in the same way. What the published sheet path itself does is
+% checked against a stand-in fetch instead.
+clear_preferences();
 
-nFailed = 0;
+% On the generated dataset, data a check cannot find is a failure, not a skip.
+synthetic_run(rootPath == "");
 
-nFailed = nFailed + run_case("filename parser", @check_filename_parser);
-nFailed = nFailed + run_case("ROI keys", @check_roi_keys);
-nFailed = nFailed + run_case("multi-ROI catalog", @check_multi_roi_catalog);
-nFailed = nFailed + run_case("macro ROI pairing", @check_macro_roi_pairing);
-nFailed = nFailed + run_case("ImageJ ROI decoder", @check_roi_decoder);
-nFailed = nFailed + run_case("ImageJ ROI encoder", @check_roi_encoder);
-nFailed = nFailed + run_case("line profile measurement", @check_profile_measurement);
-nFailed = nFailed + run_case("profile normalization", @check_profile_normalization);
-nFailed = nFailed + run_case("contrast and gamma arithmetic", @check_contrast_math);
-nFailed = nFailed + run_case("brain surface detection", @check_surface_detection);
-nFailed = nFailed + run_case("image background level", @check_image_background);
-nFailed = nFailed + run_case("brain surface sidecar", @check_surface_mark_files);
-nFailed = nFailed + run_case("crop to an ROI", @check_roi_crop);
-nFailed = nFailed + run_case("missing metadata labels", @check_missing_metadata);
-nFailed = nFailed + run_case("published sheet URLs", @check_published_url);
-nFailed = nFailed + run_case("published sheet settings", @check_published_settings);
-nFailed = nFailed + run_case("tracker table joins without a CSV", @check_metadata_table_option);
-nFailed = nFailed + run_case("sheet tracker settings", @check_sheet_settings);
-nFailed = nFailed + run_case("review writes to the tracker", @check_review_writes);
-nFailed = nFailed + run_case("review target follows the selection", @check_review_target);
+tally = [0 0];  % Checks failed, checks skipped.
+
+tally = tally + run_case("filename parser", @check_filename_parser);
+tally = tally + run_case("ROI keys", @check_roi_keys);
+tally = tally + run_case("multi-ROI catalog", @check_multi_roi_catalog);
+tally = tally + run_case("macro ROI pairing", @check_macro_roi_pairing);
+tally = tally + run_case("ImageJ ROI decoder", @check_roi_decoder);
+tally = tally + run_case("ImageJ ROI encoder", @check_roi_encoder);
+tally = tally + run_case("line profile measurement", @check_profile_measurement);
+tally = tally + run_case("profile normalization", @check_profile_normalization);
+tally = tally + run_case("contrast and gamma arithmetic", @check_contrast_math);
+tally = tally + run_case("brain surface detection", @check_surface_detection);
+tally = tally + run_case("image background level", @check_image_background);
+tally = tally + run_case("brain surface sidecar", @check_surface_mark_files);
+tally = tally + run_case("crop to an ROI", @check_roi_crop);
+tally = tally + run_case("missing metadata labels", @check_missing_metadata);
+tally = tally + run_case("published sheet URLs", @check_published_url);
+tally = tally + run_case("published sheet settings", @check_published_settings);
+tally = tally + run_case("tracker table joins without a CSV", @check_metadata_table_option);
+tally = tally + run_case("sheet tracker settings", @check_sheet_settings);
+tally = tally + run_case("review writes to the tracker", @check_review_writes);
+tally = tally + run_case("review target follows the selection", @check_review_target);
 
 % With nothing to point at, the catalog and GUI checks run against a dataset
 % generated for this run rather than being skipped, so the browser is covered
@@ -88,58 +108,139 @@ end
 if ~isfolder(rootPath)
     fprintf("- Skipping catalog and GUI checks (%s is not a folder).\n", rootPath);
 else
-    nFailed = nFailed + run_case("image catalog", @() check_catalog(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("browser GUI", @() check_gui(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("profiles of every channel", ...
+    tally = tally + run_case("image catalog", @() check_catalog(rootPath, options.metadataCSV));
+    tally = tally + run_case("browser GUI", @() check_gui(rootPath, options.metadataCSV));
+    tally = tally + run_case("profiles of every channel", ...
         @() check_profile_channels(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("channels side by side, and stepping through them", ...
+    tally = tally + run_case("channels side by side, and stepping through them", ...
         @() check_channel_views(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("contrast of one channel, side by side", ...
+    tally = tally + run_case("contrast of one channel, side by side", ...
         @() check_split_contrast(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("a colormap for each channel", ...
+    tally = tally + run_case("a colormap for each channel", ...
         @() check_channel_colormaps(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("export to workspace", ...
+    tally = tally + run_case("export to workspace", ...
         @() check_workspace_export(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("ROI edit grid", ...
+    tally = tally + run_case("ROI edit grid", ...
         @() check_roi_edit_grid(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("adding an ROI keeps the ones on disk", ...
+    tally = tally + run_case("adding an ROI keeps the ones on disk", ...
         @check_add_roi_keeps_files);
-    nFailed = nFailed + run_case("brain surface marking", ...
+    tally = tally + run_case("editing one ROI of two leaves the other alone", ...
+        @check_roi_scope);
+    tally = tally + run_case("brain surface marking", ...
         @() check_surface_marking(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("custom filename pattern", ...
+    tally = tally + run_case("custom filename pattern", ...
         @() check_filename_pattern(rootPath));
-    nFailed = nFailed + run_case("incremental overlay redraw", ...
+    tally = tally + run_case("incremental overlay redraw", ...
         @() check_incremental_redraw(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("scale bar", @check_scale_bar);
-    nFailed = nFailed + run_case("plot context menus", ...
+    tally = tally + run_case("scale bar", @check_scale_bar);
+    tally = tally + run_case("plot context menus", ...
         @() check_plot_context_menus(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("contrast on composites, and the Adjust Contrast window", ...
+    tally = tally + run_case("contrast on composites, and the Adjust Contrast window", ...
         @() check_contrast_window(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("sections table sorting and columns", ...
+    tally = tally + run_case("sections table sorting and columns", ...
         @() check_catalog_table(rootPath, options.metadataCSV));
-    nFailed = nFailed + run_case("load without the published tracker", ...
+    tally = tally + run_case("load without the published tracker", ...
         @() check_tracker_download_failure(rootPath, options.metadataCSV));
 end
 
-if nFailed == 0
+nFailed = tally(1);
+nSkipped = tally(2);
+
+if nFailed == 0 && nSkipped == 0
     fprintf("All checks passed.\n");
-else
+elseif nFailed == 0
+    fprintf("All checks passed; %d skipped.\n", nSkipped);
+elseif nSkipped == 0
     fprintf(2, "%d check(s) failed.\n", nFailed);
+else
+    fprintf(2, "%d check(s) failed; %d skipped.\n", nFailed, nSkipped);
+end
+
+% Handed back only when asked for, so a run from the command line still
+% prints nothing but the checks.
+if nargout > 0
+    varargout{1} = nFailed;
+end
+
+if nargout > 1
+    varargout{2} = nSkipped;
 end
 
 end
 
-function nFailed = run_case(name, fcn)
-%RUN_CASE Run one check and report the outcome.
+function outcome = run_case(name, fcn)
+%RUN_CASE Run one check and report the outcome as [failed, skipped].
 
-nFailed = 0;
+outcome = [0 0];
 
 try
     fcn();
     fprintf("PASS  %s\n", name);
 catch ME
-    nFailed = 1;
-    fprintf(2, "FAIL  %s: %s\n", name, ME.message);
+    if ME.identifier == "test_histology_browser:Skip"
+        outcome = [0 1];
+        fprintf("SKIP  %s: %s\n", name, ME.message);
+    else
+        outcome = [1 0];
+        fprintf(2, "FAIL  %s: %s\n", name, ME.message);
+    end
+end
+
+end
+
+function skip_check(reason)
+%SKIP_CHECK Leave a check without passing or failing it.
+
+error("test_histology_browser:Skip", "%s", reason);
+
+end
+
+function require_data(found, missing)
+%REQUIRE_DATA Go on only when the dataset holds what a check needs.
+% The generated dataset holds all of it, so there its absence is a failure.
+
+if found
+    return
+end
+
+assert(~synthetic_run(), "The synthetic dataset has %s", missing);
+skip_check("The dataset has " + missing);
+
+end
+
+function tf = synthetic_run(value)
+%SYNTHETIC_RUN Whether this run is on the dataset it generated, set once per run.
+
+persistent flag
+
+if nargin > 0
+    flag = value;
+end
+
+tf = isequal(flag, true);
+
+end
+
+function skipped = run_part(skipped, name, fcn)
+%RUN_PART Run one part of a check, noting a skip so that the later parts still run.
+
+try
+    fcn();
+catch ME
+    if ME.identifier ~= "test_histology_browser:Skip"
+        rethrow(ME);
+    end
+
+    skipped(end + 1, 1) = name + ": " + ME.message;
+end
+
+end
+
+function skip_parts(skipped)
+%SKIP_PARTS Report a check as skipped when any part of it was.
+
+if ~isempty(skipped)
+    skip_check(join(skipped, "; "));
 end
 
 end
@@ -188,15 +289,15 @@ end
 
 end
 
-function clear_published_pref()
-%CLEAR_PUBLISHED_PREF Unset the saved published sheet for the length of a run.
+function clear_preferences()
+%CLEAR_PREFERENCES Empty the browser's preference group for the length of a run.
 % Only safe to call once PRESERVE_PREFERENCES has snapshotted the group, which
-% is what puts the user's sheet back on the way out.
+% is what puts the user's settings back on the way out.
 
 group = char(HistologyImageBrowser.PrefGroup);
 
-if ispref(group, "PublishedUrl")
-    rmpref(group, "PublishedUrl");
+if ispref(group)
+    rmpref(group);
 end
 
 end
@@ -1569,13 +1670,12 @@ function check_surface_marking(rootPath, metadataCSV)
 % the write exactly as CHECK_ROI_EDITING does, and leaves the edit reverted.
 
 app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
-closeApp = onCleanup(@() close(app.Fig)); %#ok<NASGU>
+closeApp = onCleanup(@() close_browser(app)); %#ok<NASGU>
 
 editable = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath), 1);
 
-if isempty(editable)
-    return
-end
+require_data(~isempty(editable), ...
+    "no section with a line ROI file on disk");
 
 app.MaxTilesField.Value = 1;
 app.ShowSurfaceCheck.Value = true;
@@ -1806,16 +1906,19 @@ function check_gui(rootPath, metadataCSV)
 %CHECK_GUI Launch the browser, exercise filtering, and render a selection.
 
 app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
-closeApp = onCleanup(@() close(app.Fig));
+closeApp = onCleanup(@() close_browser(app));
 
 assert(height(app.Catalog) > 0, "Browser loaded an empty catalog");
 assert(height(app.View) == height(app.Catalog), "Filters were active on load");
 assert(~isempty(app.Selection), "Nothing was selected after loading");
 
+skipped = strings(0, 1);
+
 check_dataset_menu(app, rootPath, metadataCSV);
 check_open_root_button(app, rootPath);
 check_button_icons(app);
-check_toolbar(app);
+skipped = run_part(skipped, "toolbar", ...
+    @() check_toolbar(app));
 
 % Filtering to a single subject must narrow the view.
 subject = app.Catalog.SubjectID(find(app.Catalog.SubjectID ~= "", 1));
@@ -1858,13 +1961,21 @@ rows = app.selectedRows();
 P = app.readProfile(rows(1, :));
 assert(P.hasData, "No profile data for a section that reports one");
 
-check_unannotated_section_renders(app);
-check_profile_layouts(app);
-check_open_in_figure(app);
-check_profile_normalization_plot(app);
-check_stain_colormap(app);
+skipped = run_part(skipped, "unannotated section", ...
+    @() check_unannotated_section_renders(app));
+skipped = run_part(skipped, "profile layouts", ...
+    @() check_profile_layouts(app));
+skipped = run_part(skipped, "open in figure", ...
+    @() check_open_in_figure(app));
+skipped = run_part(skipped, "profile normalization", ...
+    @() check_profile_normalization_plot(app));
+skipped = run_part(skipped, "stain colormap", ...
+    @() check_stain_colormap(app));
 check_roi_names(app);
-check_roi_editing(app);
+skipped = run_part(skipped, "ROI editing", ...
+    @() check_roi_editing(app));
+
+skip_parts(skipped);
 
 end
 
@@ -1883,10 +1994,23 @@ restore = onCleanup(@() restore_roi_names(app, savedNames, savedPrefs));
 app.RoiNameKeys = strings(0, 1);
 app.RoiNameLabels = strings(0, 1);
 
-app.setRoiName("A", "ACx");
+% Named on a section that has the key, so the dropdown and the tile both have to
+% show the name. The name is no region key of the dataset, so finding it on
+% screen can only come from the renaming.
+app.onResetFilters();
+index = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath), 1);
+assert(~isempty(index), "The dataset has no section with a line ROI to name");
 
-assert(app.roiName("A") == "ACx", "A was not renamed");
-assert(app.roiName("B") == "B", "An unnamed key stopped standing for itself");
+select_row(app, index);
+row = app.selectedRows();
+keys = app.roiKeysForRow(row);
+key = keys(find(arrayfun(@(k) app.roiForRow(row, k).isLine, keys), 1));
+assert(isscalar(key), "The section with a .roi file has no line that reads");
+
+app.setRoiName(key, "Layer4X");
+
+assert(app.roiName(key) == "Layer4X", "%s was not renamed", key);
+assert(app.roiName(key + "2") == key + "2", "An unnamed key stopped standing for itself");
 
 % Written and read back, because a name belongs to the study rather than to
 % one sitting with the browser.
@@ -1895,30 +2019,28 @@ app.RoiNameKeys = strings(0, 1);
 app.RoiNameLabels = strings(0, 1);
 app.loadPreferences();
 
-assert(app.roiName("A") == "ACx", "The ROI name did not survive preferences");
+assert(app.roiName(key) == "Layer4X", "The ROI name did not survive preferences");
 
 % The dropdown names the ROI and still carries the key, which is what says
 % which files an edit would write.
 app.updateRoiEditControls();
-assert(any(contains(string(app.RoiSelectDropDown.Items), "ACx")), ...
+assert(any(contains(string(app.RoiSelectDropDown.Items), "Layer4X")), ...
     "The renamed ROI was not offered by name: %s", ...
     join(string(app.RoiSelectDropDown.Items), " | "));
 
 % The tile has to carry it too, on the section that is actually on screen.
-select_row(app, 1);
+select_row(app, index);
 captions = string({findobj(app.ImagePanel, Type = "text", Tag = "roiOverlay").String});
 
-if ~isempty(captions) && any(app.roiKeysForRow(app.View(1, :)) == "A")
-    assert(ismember("ACx", captions), ...
-        "The renamed ROI was not captioned on the tile: %s", join(captions, ", "));
-end
+assert(any(captions == "Layer4X"), ...
+    "The renamed ROI was not captioned on the tile, which has %d label(s)", numel(captions));
 
 % Clearing a name puts the key back to standing for itself, and stores
 % nothing rather than storing a blank.
-app.setRoiName("A", "");
+app.setRoiName(key, "");
 
-assert(app.roiName("A") == "A", "Clearing a name did not restore the key");
-assert(~ismember("A", app.RoiNameKeys), "A cleared name was stored as a blank");
+assert(app.roiName(key) == key, "Clearing a name did not restore the key");
+assert(~ismember(key, app.RoiNameKeys), "A cleared name was stored as a blank");
 
 end
 
@@ -1992,9 +2114,8 @@ app.onResetFilters();
 
 stains = unique(app.View.Stain(app.View.Stain ~= ""));
 
-if isempty(stains)
-    return
-end
+require_data(~isempty(stains), ...
+    "no section with a stain");
 
 choices = string(app.ColormapDropDown.Items);
 rows = find(app.View.Stain == stains(1));
@@ -2012,9 +2133,8 @@ assert(string(app.ColormapDropDown.Value) == choices(1), ...
     "Stain %s came back in %s rather than %s", stains(1), ...
     string(app.ColormapDropDown.Value), choices(1));
 
-if numel(stains) < 2
-    return
-end
+require_data(numel(stains) >= 2, ...
+    "fewer than two stains");
 
 % A second stain keeps its own choice rather than inheriting the first.
 other = find(app.View.Stain == stains(2), 1);
@@ -2057,9 +2177,8 @@ app.onResetFilters();
 
 editable = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath), 1);
 
-if isempty(editable)
-    return
-end
+require_data(~isempty(editable), ...
+    "no section with a line ROI file on disk");
 
 app.MaxTilesField.Value = 1;
 app.CatalogTable.Selection = editable;
@@ -2095,8 +2214,6 @@ app.onRevertRoiEdits();
 assert(app.RoiEditGeom.y1 == before.y1, "Revert did not restore the ROI on disk");
 assert(~app.RoiEditDirty, "Revert left the edit marked unsaved");
 
-check_roi_scope(app);
-
 end
 
 function check_add_roi_keeps_files()
@@ -2107,7 +2224,7 @@ function check_add_roi_keeps_files()
 % was measured on. This check writes, so it has a dataset of its own.
 
 if exist("images.roi.Line", "class") ~= 8
-    return
+    skip_check("images.roi.Line needs the Image Processing Toolbox");
 end
 
 [rootPath, metadataCSV] = make_test_dataset(string(tempname));
@@ -2182,24 +2299,54 @@ bytes = fread(fid, inf, "*uint8");
 
 end
 
-function check_roi_scope(app)
+function check_roi_scope()
 %CHECK_ROI_SCOPE An edit must reach the chosen ROI and no other.
-% Nothing is saved here either: what is checked is that the browser knows
-% which of a section's ROIs the handles are on, so that the one being dragged
-% is the only one whose profile stops being the file on disk. Adding an ROI does
-% save, so it is checked on a dataset of its own in CHECK_ADD_ROI_KEEPS_FILES.
+% What is checked is that the browser knows which of a section's ROIs the
+% handles are on, so that the one being dragged is the only one whose profile
+% stops being the file on disk, and that nothing is written until it is saved.
+% No section of the synthetic dataset has two ROIs, so this has a dataset of its
+% own with a second one added.
 
-row = app.editedRow();
-
-if height(row) ~= 1
-    return
+if exist("images.roi.Line", "class") ~= 8
+    skip_check("images.roi.Line needs the Image Processing Toolbox");
 end
 
+[rootPath, metadataCSV] = make_test_dataset(string(tempname));
+dropDataset = onCleanup(@() rmdir(rootPath, "s"));
+
+C = build_histology_image_catalog(rootPath);
+index = find(cellfun(@(k) isequal(string(k), "A"), C.RoiKeys), 1);
+assert(~isempty(index), "The dataset has no section whose one ROI is A");
+
+stem = string(C.Stem(index));
+roiPath = string(C.RoiPaths{index});
+assert(endsWith(roiPath, "_proj_roi.roi"), "A's .roi file is not the unlabelled one: %s", roiPath);
+
+secondRoi = replace(roiPath, "_proj_roi.roi", "_proj_B_roi.roi");
+secondValues = replace(roiPath, "_proj_roi.roi", "_proj_B_values.csv");
+second = struct("x1", 40, "y1", 40, "x2", 60, "y2", 70, "strokeWidth", 24);
+
+write_imagej_roi(secondRoi, second);
+measured = measure_line_profile(string(C.ProjPath(index)), second);
+assert(measured.hasData, "The second ROI could not be measured: %s", measured.message);
+write_values_csv(secondValues, measured.distance, measured.intensity);
+
+files = [roiPath, string(C.RoiValues{index}), secondRoi, secondValues];
+bytes = arrayfun(@(f) read_bytes(f), files, UniformOutput = false);
+
+app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
+closeApp = onCleanup(@() close_browser(app));
+
+app.onResetFilters();
+app.MaxTilesField.Value = 1;
+select_row(app, find(string(app.View.Stem) == stem, 1));
+
+row = app.selectedRows();
 keys = app.roiKeysForRow(row);
+assert(numel(keys) >= 2, "The section has %d ROI(s) rather than two", numel(keys));
 
-if numel(keys) < 2
-    return
-end
+before = app.readProfile(row, keys(1));
+assert(before.hasData, "ROI %s has no profile", keys(1));
 
 % With two ROIs on the section, moving one must leave the other reading from
 % its own file.
@@ -2214,6 +2361,8 @@ assert(app.RoiEditKey == keys(2), ...
     "Editing opened %s rather than %s", app.RoiEditKey, keys(2));
 
 edited = app.RoiEditGeom;
+assert(isequal([edited.x1 edited.y1 edited.x2 edited.y2], [40 40 60 70]), ...
+    "Editing %s opened on another line", keys(2));
 app.onRoiEditChanged([edited.x1, edited.y1 + 15; edited.x2, edited.y2], true);
 
 moved = app.readProfile(app.editedRow(), keys(2));
@@ -2223,8 +2372,18 @@ assert(contains(moved.source, "unsaved"), ...
     "The edit did not reach the chosen ROI: %s", moved.source);
 assert(~contains(untouched.source, "unsaved"), ...
     "Editing one ROI disturbed another: %s", untouched.source);
+assert(isequal(untouched.distance, before.distance) ...
+    && isequal(untouched.intensity, before.intensity), ...
+    "Editing one ROI changed another's profile");
+
+for iFile = 1:numel(files)
+    assert(isequal(read_bytes(files(iFile)), bytes{iFile}), ...
+        "An unsaved edit wrote to %s", files(iFile));
+end
 
 app.onRevertRoiEdits();
+
+assert(~app.RoiEditDirty && app.RoiEditGeom.y1 == 40, "Revert did not restore the edited ROI");
 
 end
 
@@ -2235,9 +2394,8 @@ app.onResetFilters();
 app.ProfileOnlyCheck.Value = true;
 app.applyFilters();
 
-if height(app.View) == 0
-    return
-end
+require_data(height(app.View) > 0, ...
+    "no section with a profile");
 
 app.MaxTilesField.Value = 1;
 app.CatalogTable.Selection = 1;
@@ -2379,9 +2537,8 @@ assert(save.Enable == app.SaveRoiButton.Enable, "The Save tool is not greyed wit
 
 editable = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath), 1);
 
-if isempty(editable)
-    return
-end
+require_data(~isempty(editable), ...
+    "no section with a line ROI file on disk");
 
 app.CatalogTable.Selection = editable;
 app.onSelectionChanged();
@@ -2433,9 +2590,8 @@ app.onResetFilters();
 app.ProfileOnlyCheck.Value = true;
 app.applyFilters();
 
-if height(app.View) == 0
-    return
-end
+require_data(height(app.View) > 0, ...
+    "no section with a profile");
 
 nWanted = min(2, height(app.View));
 app.MaxTilesField.Value = nWanted;
@@ -2534,6 +2690,27 @@ assert(placed, "The figure's profile plot is not %s the tiles", layout);
 
 end
 
+function close_browser(app)
+%CLOSE_BROWSER Close a check's browser, whatever state the check left it in.
+% An ROI edit still open is dropped first: closing the window on an unsaved one
+% may ask what to do with it, and nobody is there to answer. A window that will
+% not close is taken down without its close request.
+
+if ~isvalid(app) || ~isvalid(app.Fig)
+    return
+end
+
+try
+    app.exitRoiEdit(false);
+    close(app.Fig);
+catch
+    if isvalid(app.Fig)
+        delete(app.Fig);
+    end
+end
+
+end
+
 function close_if_open(fig)
 %CLOSE_IF_OPEN Close a figure the check opened, unless it is already gone.
 
@@ -2563,9 +2740,8 @@ app.onResetFilters();
 app.ProfileOnlyCheck.Value = true;
 app.applyFilters();
 
-if height(app.View) == 0
-    return
-end
+require_data(height(app.View) > 0, ...
+    "no section with a profile");
 
 % The saved layout this app opened with may not show the profile plot at all,
 % so the check puts it back on screen rather than depending on a preference.
@@ -2580,9 +2756,8 @@ app.MaxTilesField.Value = min(2, height(app.View));
 app.CatalogTable.Selection = 1:app.MaxTilesField.Value;
 app.onSelectionChanged();
 
-if isempty(profile_traces(app))
-    return
-end
+require_data(~isempty(profile_traces(app)), ...
+    "no profile trace for the selected sections");
 
 layoutBefore = app.ImageLayout;
 
@@ -2684,9 +2859,8 @@ app.onResetFilters();
 
 bare = find(isnan(app.View.AtlasPlate) | app.View.NProfiles == 0, 1);
 
-if isempty(bare)
-    return
-end
+require_data(~isempty(bare), ...
+    "no section without an atlas plate or a profile");
 
 app.MaxTilesField.Value = 1;
 app.CatalogTable.Selection = bare;
@@ -2714,7 +2888,7 @@ function check_profile_channels(rootPath, metadataCSV)
 %CHECK_PROFILE_CHANNELS A line reports every channel, on one plot or an axes each.
 
 app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
-closeApp = onCleanup(@() close(app.Fig)); %#ok<NASGU>
+closeApp = onCleanup(@() close_browser(app)); %#ok<NASGU>
 
 assert(isequal(HistologyImageBrowser.channelNames("WFA-PV", 2), ["Ch 1 (WFA)", "Ch 2 (PV)"]), ...
     "A two-part stain did not name two channels");
@@ -2878,7 +3052,7 @@ function check_channel_views(rootPath, metadataCSV)
 % same tile, or side by side in tiles that zoom and pan as one.
 
 app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
-closeApp = onCleanup(@() close_if_open(app.Fig)); %#ok<NASGU>
+closeApp = onCleanup(@() close_browser(app)); %#ok<NASGU>
 
 app.Fig.Position(3:4) = [1500 880];
 set_layout(app, "bottom");
@@ -3112,7 +3286,7 @@ function check_channel_colormaps(rootPath, metadataCSV)
 % from the channel's own tile, and remembered with the stain.
 
 app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
-closeApp = onCleanup(@() close_if_open(app.Fig));
+closeApp = onCleanup(@() close_browser(app));
 
 app.onResetFilters();
 app.VariantDropDown.Value = "proj";
@@ -3194,7 +3368,7 @@ end
 
 clear closeApp
 again = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
-closeAgain = onCleanup(@() close_if_open(again.Fig)); %#ok<NASGU>
+closeAgain = onCleanup(@() close_browser(again)); %#ok<NASGU>
 assert(isequal(again.Colormaps(1:2), ["bone", "hot"]) ...
     && isequal(again.stainColormap("WFA-PV"), again.Colormaps), "The next session lost the colormaps");
 
@@ -3450,8 +3624,10 @@ assert(isequal(string(S.Properties.VariableNames), ["Distance", "Intensity"]), .
     "Row %d packed its profile under the wrong column names", iRow);
 
 units = string(S.Properties.VariableUnits);
-assert(units(1) == T.PixelUnit(iRow), ...
-    "Row %d measured its distance in %s but reported %s", iRow, units(1), T.PixelUnit(iRow));
+expected = T.PixelUnit(iRow);
+if P.hasData, expected = P.unit; end
+assert(units(1) == expected, ...
+    "Row %d measured its distance in %s but reported %s", iRow, expected, units(1));
 
 assert(T.RoiState(iRow) == R.state, ...
     "Row %d exported ROI state %s rather than %s", iRow, T.RoiState(iRow), R.state);
@@ -3514,13 +3690,12 @@ function check_roi_edit_grid(rootPath, metadataCSV)
 % here, which is the whole point of measuring the diagonal case.
 
 app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
-closeApp = onCleanup(@() close(app.Fig));
+closeApp = onCleanup(@() close_browser(app));
 
 editable = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath), 1);
 
-if isempty(editable)
-    return
-end
+require_data(~isempty(editable), ...
+    "no section with a line ROI file on disk");
 
 app.MaxTilesField.Value = 1;
 app.CatalogTable.Selection = editable;
@@ -3686,7 +3861,7 @@ for iView = 1:numel(views)
 end
 
 app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
-closeApp = onCleanup(@() close(app.Fig));
+closeApp = onCleanup(@() close_browser(app));
 
 assert(app.ShowScaleBarCheck.Value, "The scale bar is not on by default");
 
@@ -4026,7 +4201,7 @@ function check_incremental_redraw(rootPath, metadataCSV)
 % pass just as well if every change had quietly become cheap and wrong.
 
 app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
-closeApp = onCleanup(@() close(app.Fig));
+closeApp = onCleanup(@() close_browser(app));
 
 nWanted = min(3, height(app.View));
 app.MaxTilesField.Value = nWanted;
@@ -4074,9 +4249,16 @@ app.onColormapChanged();
 assert(~any(isvalid(images)), "Changing the colormap reused the images already drawn");
 assert(isvalid(app.ImageLayout), "Changing the colormap left the view with no tiles");
 
-check_editor_survives_toggle(app);
-check_roi_edit_keeps_images(app);
-check_active_tile_is_marked(app);
+skipped = strings(0, 1);
+
+skipped = run_part(skipped, "editor survives a toggle", ...
+    @() check_editor_survives_toggle(app));
+skipped = run_part(skipped, "ROI edit keeps images", ...
+    @() check_roi_edit_keeps_images(app));
+skipped = run_part(skipped, "ROI target mark", ...
+    @() check_active_tile_is_marked(app));
+
+skip_parts(skipped);
 
 end
 
@@ -4643,7 +4825,7 @@ function check_split_contrast(rootPath, metadataCSV)
 % a fixed range used to bring it back.
 
 app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
-closeApp = onCleanup(@() close_if_open(app.Fig)); %#ok<NASGU>
+closeApp = onCleanup(@() close_browser(app)); %#ok<NASGU>
 
 reset_contrast(app);
 app.onResetFilters();
@@ -4658,9 +4840,10 @@ for page = 1:2
     imagePath = app.resolveImagePath(app.View(pairs(2), :));
     app.loadDisplayImage(imagePath, page);
     cache = app.ImageCache;
-    dimmed = cache(char(imagePath + "|" + page));
+    key = char(HistologyImageBrowser.measureKey(imagePath) + "|" + page);
+    dimmed = cache(key);
     dimmed.img = 0.5 * dimmed.img;
-    cache(char(imagePath + "|" + page)) = dimmed;
+    cache(key) = dimmed;
 end
 
 app.CatalogTable.Selection = pairs(1:2)';
@@ -4902,14 +5085,13 @@ function check_roi_edit_keeps_images(app)
 % same handles at the end as at the start.
 
 if exist("images.roi.Line", "class") ~= 8
-    return
+    skip_check("images.roi.Line needs the Image Processing Toolbox");
 end
 
 editable = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath), 1);
 
-if isempty(editable)
-    return
-end
+require_data(~isempty(editable), ...
+    "no section with a line ROI file on disk");
 
 % Two tiles wherever the dataset allows it, because the section that is not
 % being edited is the one with something to lose by a full redraw.
@@ -4981,9 +5163,8 @@ function check_active_tile_is_marked(app)
 
 nWanted = min(3, height(app.View));
 
-if nWanted < 2
-    return
-end
+require_data(nWanted >= 2, ...
+    "fewer than two sections");
 
 app.MaxTilesField.Value = nWanted;
 app.CatalogTable.Selection = 1:nWanted;
@@ -5069,14 +5250,13 @@ function check_editor_survives_toggle(app)
 % of the shading rather than underneath it.
 
 if exist("images.roi.Line", "class") ~= 8
-    return
+    skip_check("images.roi.Line needs the Image Processing Toolbox");
 end
 
 editable = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath), 1);
 
-if isempty(editable)
-    return
-end
+require_data(~isempty(editable), ...
+    "no section with a line ROI file on disk");
 
 app.MaxTilesField.Value = 1;
 app.CatalogTable.Selection = editable;
@@ -5120,7 +5300,7 @@ function check_plot_context_menus(rootPath, metadataCSV)
 % the menu has to be handed to the new ones.
 
 app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
-closeApp = onCleanup(@() close(app.Fig));
+closeApp = onCleanup(@() close_browser(app));
 
 editable = find(app.View.RoiPath ~= "" & isfile(app.View.RoiPath));
 
@@ -5149,10 +5329,16 @@ app.onDisplayOptionChanged();
 
 check_tiles_carry_menu(app, menu);
 
-check_click_moves_roi_target(app);
-check_context_targets_clicked_tile(app, menu);
+skipped = strings(0, 1);
+
+skipped = run_part(skipped, "click moves the ROI target", ...
+    @() check_click_moves_roi_target(app));
+skipped = run_part(skipped, "menu targets the clicked tile", ...
+    @() check_context_targets_clicked_tile(app, menu));
 check_context_item_writes_panel(app, menu);
 check_stranded_menu_is_rebuilt(app);
+
+skip_parts(skipped);
 
 end
 
@@ -5253,9 +5439,8 @@ function check_click_moves_roi_target(app)
 
 rows = app.selectedRows();
 
-if height(rows) < 2
-    return
-end
+require_data(height(rows) >= 2, ...
+    "fewer than two selected sections");
 
 before = app.Selection;
 wanted = string(rows.Stem(2));
@@ -5290,14 +5475,13 @@ function check_context_targets_clicked_tile(app, menu)
 % selection on screen while it does.
 
 if exist("images.roi.Line", "class") ~= 8
-    return
+    skip_check("images.roi.Line needs the Image Processing Toolbox");
 end
 
 rows = app.selectedRows();
 
-if height(rows) < 2
-    return
-end
+require_data(height(rows) >= 2, ...
+    "fewer than two selected sections");
 
 % Handed back to the browser's own choice first, so this check exercises the
 % menu moving the target rather than finding it already moved by the click
@@ -5688,9 +5872,8 @@ assert(~contains(status, newline), ...
 assert(contains(status, "Plate") && contains(status, "Notes"), ...
     "The status bar does not name the columns that went blank: %s", status);
 
-if metadataCSV == ""
-    return
-end
+require_data(metadataCSV ~= "", ...
+    "no tracker CSV to fall back to");
 
 % With a CSV configured as well, the load is worth running against it rather
 % than against nothing: it is the same tracker, exported by hand.

@@ -1,4 +1,4 @@
-function v = section_metrics(x, Y, metric)
+function [v, coverage] = section_metrics(x, Y, metric)
 %SECTION_METRICS One number per column, summarizing the profile in it.
 % X is the depth axis and Y one column per section on it, both already
 % trimmed to the depth window on screen and rescaled by whatever the
@@ -14,15 +14,27 @@ function v = section_metrics(x, Y, metric)
 % window has no shape to measure and comes back NaN rather than as a
 % number taken from one point.
 %
+% COVERAGE is the fraction of the window each column measured, the window
+% being the stretch of depth X runs over. An integral over 60% of the window
+% is smaller for being short and not only for being dim, and nothing in the
+% number itself says so.
+%
 % See also ECMBROWSER/METRICLABEL, ECMBROWSER/DRAWGROUP.
 
 x = x(:);
 nCol = size(Y, 2);
 v = nan(nCol, 1);
+coverage = nan(nCol, 1);
+step = diff(x);
 
 for iCol = 1:nCol
     y = Y(:, iCol);
     measured = isfinite(x) & isfinite(y);
+
+    if ~isempty(step)
+        between = measured(1:end-1) & measured(2:end);
+        coverage(iCol) = sum(step(between)) / sum(step);
+    end
 
     if nnz(measured) < 2
         continue

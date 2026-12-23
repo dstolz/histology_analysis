@@ -39,47 +39,26 @@ function file = savePlot(obj, filename)
 
     [background, note] = obj.backgroundArg(ext);
 
+    % Read before the figure is drawn, because a control changed while it is
+    % being drawn is not part of it.
+    settings = obj.captureSettings();
+
     f = obj.exportFigure();
     closeWhenDone = onCleanup(@() delete(f));
 
+    run = record_start(settings, obj.Data, ...
+        "histology_analysis/ecm_browser_plot", filename, "figure");
+
     try
-        switch ext
-
-            case ".fig"
-                % SAVEFIG records the figure as it stands, its
-                % visibility included, and the export figure is drawn
-                % out of sight: a .fig saved from it as it is would
-                % open into a window nobody can see.
-                f.Visible = "on";
-                savefig(f, char(filename))
-
-            case ".svg"
-                % PRINT writes the SVG, and it has no background of
-                % its own to be told about: the paper is the figure's
-                % color, and only if the figure is also told not to
-                % have it turned white on the way out.
-                if background == "none"
-                    set(f, Color = "none", InvertHardcopy = "off")
-                end
-
-                print(f, '-dsvg', char(filename))
-
-            case {".pdf", ".eps"}
-                exportgraphics(f, filename, ContentType = "vector", ...
-                    BackgroundColor = background)
-
-            otherwise
-                exportgraphics(f, filename, ...
-                    Resolution = obj.ExportResolution, ...
-                    BackgroundColor = background)
-        end
+        write_plot(f, filename, background, obj.ExportResolution)
     catch ME
+        record_finish(run, ME)
         uialert(obj.Fig, ME.message, "Could not save the plot");
         return
     end
 
     file = filename;
-    record_export(obj, "histology_analysis/ecm_browser_plot", filename, "figure");
-    obj.setStatus("Saved " + filename + note);
+    record_finish(run)
+    obj.setNotice("Saved " + filename + note + source_note(obj.Data));
 
 end

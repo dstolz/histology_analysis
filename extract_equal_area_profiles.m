@@ -11,6 +11,9 @@
 %   specified height oriented perpendicular to the curve, samples the image I
 %   within that trapezoid, and computes one or more statistical metrics
 %   (e.g., sum, mean) over the enclosed pixel values.
+%   The last segment may be shorter than the rest, since it covers only the
+%   length left over, and a trapezoid that leaves the image is measured on the
+%   pixels inside the image only.
 %
 % INPUTS
 %   I               - MxN numeric image matrix to sample.
@@ -45,7 +48,7 @@
 %
 % EXAMPLE
 %   % Compute mean intensity above the curve with 20px spacing:
-%   [M,d] = extract_equal_area_profiles(I,x,y,'height',5,'segmentSpacing',20,'metrics',{{'mean'}},...
+%   [M,d] = extract_equal_area_profiles(I,x,y,'height',5,'segmentSpacing',20,'metrics',{'mean'},...
 %                 'visualize',true,'approach','above');
 function [metricResults, midpoints, edgeCoords, idxAll, positions, normals] = extract_equal_area_profiles(I, x, y, opts)
 arguments

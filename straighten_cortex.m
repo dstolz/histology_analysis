@@ -150,13 +150,16 @@ if opts.imgRotation ~= 0
     imgData = imrotate(imgData, opts.imgRotation);
 end
 
-if opts.imgFlipped(1)
-    imgRef = flip(imgRef,1);
-    imgData = flip(imgData,1);
-end
-if opts.imgFlipped(2)
-    imgRef = flip(imgRef,2);
-    imgData = flip(imgData,2);
+% The flips are set only by the interactive rotator.
+if isfield(opts,'imgFlipped') && ~isempty(opts.imgFlipped)
+    if opts.imgFlipped(1)
+        imgRef = flip(imgRef,1);
+        imgData = flip(imgData,1);
+    end
+    if opts.imgFlipped(2)
+        imgRef = flip(imgRef,2);
+        imgData = flip(imgData,2);
+    end
 end
 
 
@@ -183,7 +186,7 @@ imgRefProcessed = imgaussfilt(imgRef,20);
 
 % Manually determine image threshold
 % adj = ThresholdAdjuster(imgRef,gca,1/max(imgRef(:))); % NOTE: WILL TAKE A LONG TIME TO THRESHOLD IMAGES WITH COMPLEX CONTOURS
-adj = ThresholdAdjuster(imgRefProcessed,gca,1/max(imgRefProcessed(:)));
+adj = ThresholdAdjuster(imgRefProcessed,gca,1/double(max(imgRefProcessed(:))));
 pixIntensityThreshold = adj.ThresholdOriginal;
 
 
@@ -195,6 +198,11 @@ rp = regionprops(ind, {'Area','PixelList','PixelIdxList','Centroid'});
 
 a = [rp.Area];
 rp(a < opts.minMaskArea) = [];
+if isempty(rp)
+    error('straighten_cortex:NoRegion', ...
+        'No region below the threshold has at least minMaskArea (%g) pixels. Raise the threshold or lower minMaskArea.', ...
+        opts.minMaskArea);
+end
 
 
 if isempty(opts.surfaceXY)
@@ -206,39 +214,43 @@ if isempty(opts.surfaceXY)
     subtitle('Select x = 0 at surface');
     axis image;
     colorcet('L8');
-    clim([min(imgRef(:)), 0.2*max(imgRef(:))]);
+    lo = double(min(imgRef(:)));
+    hi = 0.2*double(max(imgRef(:)));
+    if hi <= lo, hi = max(double(max(imgRef(:))), lo+1); end
+    clim([lo hi]);
     [x,y] = ginput(1);
     opts.surfaceXY = [x y];
-
-
-
-
-    % find region nearest to user input
-    dists = arrayfun(@(s) min(hypot(s.PixelList(:,1) - opts.surfaceXY(1), s.PixelList(:,2) - opts.surfaceXY(2))), rp);
-    [~,i] = min(dists);
-    rp = rp(i);
-
-    x = rp.PixelList(:,1);
-    y = rp.PixelList(:,2);
-    
-    xi = unique(x,'stable');
-    yi = zeros(size(xi));
-    nind = ~ind;
-    for i = 1:length(xi)
-        yi(i) = find(nind(:,i),1);
-    end
-
-
-    % adjust x coordinates to zero at specified location
-    xi = xi - 1 - opts.surfaceXY(1);
-    % yi = yi - 1 - opts.surfaceXY(2);
-
-
-    % Surface coordinates
-    x_surface = (xi-1) * x_res;
-    y_surface = (yi-1) * y_res;
-
 end
+
+
+% find region nearest to the reference point
+dists = arrayfun(@(s) min(hypot(s.PixelList(:,1) - opts.surfaceXY(1), s.PixelList(:,2) - opts.surfaceXY(2))), rp);
+[~,i] = min(dists);
+rp = rp(i);
+
+x = rp.PixelList(:,1);
+
+xi = unique(x,'stable');
+yi = nan(size(xi));
+nind = ~ind;
+for i = 1:length(xi)
+    row = find(nind(:,xi(i)),1); % the surface in image column xi(i)
+    if ~isempty(row)
+        yi(i) = row;
+    end
+end
+xi(isnan(yi)) = [];
+yi(isnan(yi)) = [];
+
+
+% adjust x coordinates to zero at specified location
+xi = xi - 1 - opts.surfaceXY(1);
+% yi = yi - 1 - opts.surfaceXY(2);
+
+
+% Surface coordinates
+x_surface = (xi-1) * x_res;
+y_surface = (yi-1) * y_res;
 
 
 
@@ -297,10 +309,16 @@ warning('on','curvefit:fit:iterationLimitReached');
 avg_res = mean([x_res,y_res]);
 if isempty(opts.segmentHeight)
     segmentHeight = abs(diff(opts.profileLocations(1:2)));
+else
+    segmentHeight = opts.segmentHeight;
 end
 
 if isempty(opts.segmentSpacing)
     segSpacing = L_arc ./ opts.numSegments;
+elseif isscalar(opts.segmentSpacing)
+    segSpacing = repmat(opts.segmentSpacing, size(L_arc)); % one per profile
+else
+    segSpacing = opts.segmentSpacing;
 end
 
 
@@ -310,7 +328,10 @@ imagesc(x_img,y_img,imgRef);
 title(tiffFn, Interpreter = 'none');
 axis image;
 colorcet('L8');
-clim([min(imgRef(:)), 0.2*max(imgRef(:))]);
+lo = double(min(imgRef(:)));
+hi = 0.2*double(max(imgRef(:)));
+if hi <= lo, hi = max(double(max(imgRef(:))), lo+1); end
+clim([lo hi]);
 line(x_surface,y_surface,Color = 'r',Marker = '.',LineStyle = 'none');
 line(x_off(:,1),y_off(:,1),Color = 'w');
 line(0,feval(pf,0),LineWidth = 2, Marker = 'o',MarkerSize = 10,Color = 'm');
@@ -370,7 +391,10 @@ title(tl,tiffFn,Interpreter="none");
 nexttile
 imagesc(x_img, y_img, imgData);
 axis image
-clim([min(imgData(:)), 0.2*max(imgData(:))]);
+lo = double(min(imgData(:)));
+hi = 0.2*double(max(imgData(:)));
+if hi <= lo, hi = max(double(max(imgData(:))), lo+1); end
+clim([lo hi]);
 line(x_surface, y_surface, 'Color','r','LineWidth',1);
 line(x_off(:,1),y_off(:,1),'Color',[.8 .8 .8],'LineWidth',2);
 line(0,feval(pf,0),LineWidth = 2, Marker = 'o',MarkerSize = 10,Color = 'm');
@@ -385,7 +409,10 @@ colormap(gca,cm);
 nexttile
 imagesc(x_img, y_img, imgData);
 axis image
-clim([min(imgData(:)), 0.2*max(imgData(:))]);
+lo = double(min(imgData(:)));
+hi = 0.2*double(max(imgData(:)));
+if hi <= lo, hi = max(double(max(imgData(:))), lo+1); end
+clim([lo hi]);
 line(x_surface, y_surface, 'Color','r','LineWidth',1);
 line(x_off(:,1),y_off(:,1),'Color',[.8 .8 .8],'LineWidth',2);
 line(0,feval(pf,0),LineWidth = 2, Marker = 'o',MarkerSize = 10,Color = 'm');

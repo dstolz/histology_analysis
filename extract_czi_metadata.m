@@ -396,7 +396,9 @@ function T = extract_czi_metadata(rootPath, options)
             drawnow;
         end
         TforXlsx = makeExcelWritableTable(T);
-        writetable(TforXlsx, char(outputXlsx), 'FileType', 'spreadsheet');
+        % The sheet is cleared first, so no rows of an earlier export are left in it.
+        writetable(TforXlsx, char(outputXlsx), 'FileType', 'spreadsheet', ...
+            'WriteMode', 'overwritesheet');
     end
 end
 

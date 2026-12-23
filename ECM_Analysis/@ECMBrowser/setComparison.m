@@ -11,8 +11,9 @@ function setComparison(obj, op, field, options)
     % The operation, what it is taken across, which value it is taken
     % against, and what has to match for two sections to be compared
     % are one decision in four parts, so they are set in one call. The
-    % reference defaults to the first of the field's values and the
-    % matching to whatever Pair within is already showing; a field
+    % reference defaults to the one showing where the field holds it, then
+    % to a vehicle, control, sham, or left value, then to the first of the
+    % field's values, and the matching to whatever Pair within is already showing; a field
     % with no natural reference takes "(each vs. the rest)" or
     % "(every pair)" in place of one of its values.
 

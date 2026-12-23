@@ -3,8 +3,13 @@ function found = detectSurface(obj, options)
 % The profile under the line is what the surface is read off, so this runs
 % after UPDATEROIPREVIEW rather than beside it: DETECT_BRAIN_SURFACE looks for
 % the step from background into tissue in the measured trace, and there is
-% nothing to look at until the trace exists. Background is the slide, read off
+% nothing to look at until the trace exists. A trace measured under another
+% position of the line is never read: the line is measured again first, and when
+% that cannot be done no mark is placed. Background is the slide, read off
 % the darkest part of the page the trace was measured from.
+%
+% What was read is kept with the mark, for the provenance record of a save that
+% writes the mark alone.
 %
 % Called from two places with two different tempers. Creating a line -- drawing
 % one, or having one placed across the middle of a section that never had one
@@ -51,10 +56,37 @@ if ~options.Overwrite && isfield(geometry, "surface") && isfinite(geometry.surfa
     return
 end
 
+% The values file is the profile of the line in the .roi file and of no other.
+row = obj.editedRow();
+entry = obj.roiEntry(row, obj.RoiEditKey);
+isMeasured = isfield(obj.RoiPreview, "hasData") && obj.RoiPreview.hasData;
+
+if ~profile_fits_line(obj.RoiPreview, geometry) ...
+        && (isMeasured || ~line_is_on_disk(geometry, entry.roiPath))
+    obj.updateRoiPreview();
+    isMeasured = profile_fits_line(obj.RoiPreview, geometry);
+
+    if ~isMeasured
+        if options.Announce
+            obj.setWarning("The line on %s could not be measured where it is now, so its " ...
+                + "brain surface was not looked for.", obj.RoiEditStem);
+        end
+
+        return
+    end
+end
+
+readFrom = struct("valuesPath", "", "values", [], "imagePath", "", "image", []);
+
+if ~isMeasured && entry.valuesPath ~= ""
+    readFrom.valuesPath = entry.valuesPath;
+    readFrom.values = histdb.fingerprint(entry.valuesPath);
+end
+
 % The ROI being edited, named rather than left to the default: the mark this
 % finds is written into RoiEditGeom, so reading any other ROI's profile would
 % put a depth measured on one line onto another.
-P = obj.readProfile(obj.editedRow(), obj.RoiEditKey);
+P = obj.readProfile(row, obj.RoiEditKey);
 
 if ~P.hasData
     if options.Announce
@@ -65,7 +97,16 @@ if ~P.hasData
     return
 end
 
-S = detect_brain_surface(P.distance, P.intensity, Background = measure_background(obj));
+[background, M] = measure_background(obj, row, isMeasured);
+S = detect_brain_surface(P.distance, P.intensity, Background = background);
+
+if isMeasured
+    readFrom.imagePath = obj.RoiPreview.imagePath;
+    readFrom.image = obj.RoiPreview.fingerprint;
+elseif M.hasImage
+    readFrom.imagePath = M.imagePath;
+    readFrom.image = M.fingerprint;
+end
 
 if ~S.found
     if options.Announce
@@ -83,6 +124,7 @@ lineLength = hypot(geometry.x2 - geometry.x1, geometry.y2 - geometry.y1);
 
 geometry.surface = S.fraction * lineLength;
 geometry.surfaceSource = "auto";
+geometry.surfaceReadFrom = readFrom;
 
 obj.RoiEditGeom = geometry;
 obj.RoiEditDirty = true;
@@ -97,18 +139,29 @@ end
 
 end
 
-function level = measure_background(obj)
+function [level, M] = measure_background(obj, row, isMeasured)
 %MEASURE_BACKGROUND The slide level of the page the profile was measured from.
 % The darkest part of that page, so the step is measured against the slide the
 % section lies on rather than against the dimmest stretch of the trace, which
 % for a line drawn inside tissue is only dim tissue. The page is the one the
-% preview was just measured from and is already in memory. Without one, NaN
-% hands the choice back to DETECT_BRAIN_SURFACE, which reads the background off
-% the trace instead.
+% preview was just measured from and is already in memory. A values file whose
+% own image is gone has no such page, and another one is not read in its place.
+% Without one, NaN hands the choice back to DETECT_BRAIN_SURFACE, which reads the
+% background off the trace instead.
 
 level = NaN;
 
-M = obj.loadMeasureImage(obj.editedRow());
+M = struct("hasImage", false);
+
+if ~isMeasured
+    [~, ownIsMissing] = edited_roi_image(obj, row);
+
+    if ownIsMissing
+        return
+    end
+end
+
+M = obj.loadMeasureImage(row);
 
 if M.hasImage
     level = image_background(M.img);

@@ -10,9 +10,13 @@ function idx = catalogSortOrder(display, heading, direction)
 % Blanks are treated as missing and missing values are placed last whichever
 % way the column runs. A descending sort with MATLAB's own default would open
 % on a screenful of rows that have nothing in the column being sorted, which is
-% the one ordering that tells the user nothing; the cost is that a widget sort
-% which puts them elsewhere is not recognized, and so is applied but not
-% remembered.
+% the one ordering that tells the user nothing; a widget
+% sort which puts them elsewhere is recognized by ONCATALOGDISPLAYCHANGED, which
+% then moves them last.
+%
+% The columns in NaturalSortColumns are ordered by the size of the numbers in
+% them, so 2B comes before 10A. The widget itself orders them as text, which
+% ONCATALOGDISPLAYCHANGED allows for.
 %
 % Parameters
 %   display: Table built by CATALOGDISPLAYTABLE.
@@ -40,13 +44,13 @@ end
 
 key = display.(heading);
 
-if isstring(key)
-    key(key == "") = missing;
+spec = find(HistologyImageBrowser.CatalogColumnHeadings == heading, 1);
+
+if isstring(key) && ~isempty(spec) && ismember( ...
+        HistologyImageBrowser.CatalogColumnFields(spec), HistologyImageBrowser.NaturalSortColumns)
+    key = natural_sort_key(key);
 end
 
-% Sorted through a one-variable table rather than through SORT so the ordering
-% is documented as stable and MissingPlacement is available for every type the
-% catalog holds.
-[~, idx] = sortrows(table(key), 1, direction, MissingPlacement = "last");
+idx = column_sort_order(key, direction);
 
 end

@@ -269,7 +269,13 @@ if fid < 0
     error("write_imagej_roi:CannotOpen", "Could not open %s for writing.", roiPath);
 end
 
-cleanupFid = onCleanup(@() fclose(fid));
-fwrite(fid, bytes, "uint8");
+nWritten = fwrite(fid, bytes, "uint8");
+
+% A full disk can show up only when the file is closed.
+closed = fclose(fid);
+
+if nWritten ~= numel(bytes) || closed ~= 0
+    error("write_imagej_roi:CannotWrite", "Could not write all of %s.", roiPath);
+end
 
 end

@@ -1,4 +1,4 @@
-function read(obj)
+function read(obj, options)
 %READ Pull the tracker tab and rebuild the table from what is there now.
 % The header is searched for rather than assumed to be row 1, because the tab
 % carries blank and title rows above it, exactly as the exported CSV did. The
@@ -6,14 +6,29 @@ function read(obj)
 % later write name a rectangle; that mapping is only trustworthy until the tab
 % changes, so nothing outside this class is given it to hold on to.
 %
+% Parameters
+%   options.afterWrite: This read checks a write, so it waits longer for Google
+%     when the limit on reads per minute has been reached.
+%
 % See also SECTIONTRACKER/UPDATEROWS, SECTIONTRACKER/ENSURESCHEMA.
+
+arguments
+    obj (1,1) SectionTracker
+    options.afterWrite (1,1) logical = false
+end
 
 if ~obj.isConfigured()
     error("SectionTracker:NotConfigured", ...
         "Set the spreadsheet and the service account key file before reading.")
 end
 
-grid = obj.Transport.getValues(obj.SheetName);
+waiting = {};
+
+if options.afterWrite
+    waiting = obj.patience();
+end
+
+grid = obj.Transport.getValues(gsheet.quoteSheetName(obj.SheetName), waiting{:});
 
 values = string(grid.values);
 values(ismissing(values)) = "";
@@ -34,6 +49,10 @@ if isempty(headerIndex)
 end
 
 obj.HeaderRow = grid.firstRow + headerIndex - 1;
+obj.Grid = struct( ...
+    values = strtrim(values), ...
+    firstRow = grid.firstRow, ...
+    firstColumn = grid.firstColumn);
 
 [names, columnIndex, warnings] = read_header(values(headerIndex, :), grid.firstColumn);
 obj.Warnings = [obj.Warnings; warnings];
@@ -41,6 +60,13 @@ obj.Warnings = [obj.Warnings; warnings];
 if isempty(names)
     error("SectionTracker:NoNamedColumns", ...
         "The header row of the '%s' tab has no named columns.", obj.SheetName)
+end
+
+absent = setdiff(SectionTracker.consumedColumns(), names, "stable");
+
+if ~isempty(absent)
+    obj.Warnings(end+1, 1) = "The '" + obj.SheetName + "' tab has no column named " ...
+        + strjoin("'" + absent + "'", ", ") + "; those fields will be blank.";
 end
 
 body = values(headerIndex + 1:end, :);
@@ -74,7 +100,7 @@ end
 function headerIndex = find_header_row(values, keyColumn)
 %FIND_HEADER_ROW Locate the header by the one column that must be present.
 
-isKey = strcmpi(strtrim(values), keyColumn);
+isKey = SectionTracker.canonicalHeader(values) == keyColumn;
 headerIndex = find(any(isKey, 2), 1, "first");
 
 end
@@ -84,8 +110,9 @@ function [names, columnIndex, warnings] = read_header(headerRow, firstColumn)
 % Unnamed columns cannot be referred to and duplicated ones are ambiguous, so
 % both are left out of the table. Neither is a reason to refuse the read, but
 % both lose a column that somebody may be looking for, so both are reported.
+% Known columns take the spelling the rest of the code looks for.
 
-headerRow = strtrim(headerRow);
+headerRow = SectionTracker.canonicalHeader(headerRow);
 
 names = strings(0, 1);
 columnIndex = [];
@@ -111,5 +138,6 @@ end
 columnIndex = columnIndex(:)';
 names = names(:);
 columnIndex = columnIndex(:);
+warnings = warnings(:);
 
 end

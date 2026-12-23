@@ -41,6 +41,9 @@ end
 
 obj.FilenamePattern = pattern;
 
+% Setting or clearing the pattern replaces a saved one that could not be used.
+obj.UnusableFilenamePattern = "";
+
 refresh_menu(obj, pattern);
 
 if ~options.persist

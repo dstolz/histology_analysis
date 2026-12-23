@@ -3,7 +3,8 @@ function onCompareFieldChanged(obj, redraw)
     % The reference is one value of whichever field is being compared,
     % so the list of them is rebuilt whenever that field changes. The
     % value showing is kept if the new field also holds it, which it
-    % will not usually, and otherwise falls to the first -- a choice
+    % will not usually, and otherwise falls to a value that is usually the
+    % reference -- a vehicle, a control -- or to the first: a choice
     % worth checking rather than one worth refusing to make.
 
     arguments
@@ -17,6 +18,9 @@ function onCompareFieldChanged(obj, redraw)
         obj.CompareRefDropDown.Items = cellstr(obj.NoField);
     else
         levels = obj.levelsOf(field);
+
+        % A missing value is not something to measure against.
+        levels = levels(levels ~= obj.MissingText);
         showing = string(obj.CompareRefDropDown.Value);
 
         % The two references that are not a value of the field lead
@@ -28,6 +32,13 @@ function onCompareFieldChanged(obj, redraw)
 
         obj.CompareRefDropDown.Items = cellstr(offered);
         obj.CompareRefDropDown.Value = levels(1);
+
+        [~, at] = ismember(obj.UsualReferences, lower(levels));
+        at = at(at > 0);
+
+        if ~isempty(at)
+            obj.CompareRefDropDown.Value = levels(at(1));
+        end
 
         if ismember(showing, offered)
             obj.CompareRefDropDown.Value = showing;

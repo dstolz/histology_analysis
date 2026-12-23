@@ -23,7 +23,9 @@ function info = write_surface_mark(markPath, mark)
 %       distance from (x1,y1) to the surface in pixels along the line. An
 %       optional surfaceSource field records how it was placed. The ROI edit
 %       geometry the browser carries has exactly this shape, so it can be
-%       handed over as it stands.
+%       handed over as it stands. A surface past the end of the line is an
+%       error: it is a depth nothing was measured at. Up to a pixel past it is
+%       rounding, and is written as the end.
 %
 % Returns
 %   info: Struct with fields markPath, written (false when the file was
@@ -52,6 +54,8 @@ if isnan(offset)
     return
 end
 
+offset = on_the_line(offset, mark);
+
 folder = fileparts(markPath);
 
 if folder ~= "" && ~isfolder(folder)
@@ -74,13 +78,17 @@ if fid < 0
     error("write_surface_mark:CannotOpen", "Could not open %s for writing.", markPath);
 end
 
-cleanupFid = onCleanup(@() fclose(fid));
-
 % Pretty printed because the file is small and is meant to be openable in a
 % text editor by whoever is wondering where a marker on a tile came from.
-fprintf(fid, "%s\n", jsonencode(S, PrettyPrint = true));
+text = string(jsonencode(S, PrettyPrint = true));
+nWritten = fprintf(fid, "%s\n", text);
 
-clear cleanupFid
+% A full disk can show up only when the file is closed.
+closed = fclose(fid);
+
+if nWritten ~= strlength(text) + 1 || closed ~= 0
+    error("write_surface_mark:CannotWrite", "Could not write all of %s.", markPath);
+end
 
 info.written = true;
 info.offset = offset;
@@ -101,6 +109,25 @@ candidate = double(mark.surface);
 if isscalar(candidate) && isfinite(candidate) && candidate >= 0
     offset = candidate;
 end
+
+end
+
+function offset = on_the_line(offset, mark)
+%ON_THE_LINE Refuse an offset past the line's end, when the line is known.
+
+lineLength = hypot(endpoint(mark, "x2") - endpoint(mark, "x1"), ...
+    endpoint(mark, "y2") - endpoint(mark, "y1"));
+
+if isnan(lineLength)
+    return
+end
+
+if offset > lineLength + 1
+    error("write_surface_mark:PastTheEnd", ...
+        "The brain surface is at %.1f px along a line of %.1f px.", offset, lineLength);
+end
+
+offset = min(offset, lineLength);
 
 end
 

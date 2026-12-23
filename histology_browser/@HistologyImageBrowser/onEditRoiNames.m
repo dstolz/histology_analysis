@@ -36,7 +36,7 @@ obj.savePreferences();
 % The names are on the tiles, in the legend, in the ROI dropdown, and in the
 % catalog column, so all four are told rather than waiting for the next thing
 % that happens to redraw them.
-refresh_roi_column(obj);
+obj.writeCatalogTable();
 obj.updateRoiEditControls();
 obj.renderSelection();
 
@@ -74,29 +74,6 @@ for iRow = 1:height(obj.Catalog)
 end
 
 keys = unique(keys);
-
-end
-
-function refresh_roi_column(obj)
-%REFRESH_ROI_COLUMN Rewrite the catalog table's ROI names in place.
-% REFRESHCATALOGTABLE would reset the selection to the first row, and renaming
-% a region is no reason to lose the section on screen.
-
-if isempty(obj.CatalogTable) || ~isvalid(obj.CatalogTable)
-    return
-end
-
-data = obj.CatalogTable.Data;
-
-if ~istable(data) || height(data) == 0 || height(data) ~= height(obj.View)
-    return
-end
-
-for iRow = 1:height(data)
-    data.ROIs(iRow) = obj.describeRoiList(obj.View(iRow, :));
-end
-
-obj.CatalogTable.Data = data;
 
 end
 

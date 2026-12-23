@@ -38,6 +38,8 @@ if isempty(histdb.lamp(grid, Row = 1, Column = 4, Parent = obj.Fig))
     grid.ColumnWidth{4} = 0;   % no lamp could be made: the bar is as it was
 end
 
-obj.setStatus("Idle. Choose Dataset > Root Folder, then Dataset > Load Dataset.");
+% What there is to do next depends on the preferences, which are read after the
+% window is built, so the constructor says that once it knows (ANNOUNCESTART).
+obj.setStatus("Opening the browser ...");
 
 end

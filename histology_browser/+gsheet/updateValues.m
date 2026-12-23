@@ -10,17 +10,19 @@ function nUpdated = updateValues(credentialsPath, spreadsheetId, updates)
 % for character, and a timestamp written as an ISO string should not be
 % reinterpreted according to whatever locale the spreadsheet happens to carry.
 %
+% The request is never repeated when no answer comes back, because it may have
+% been carried out. That case raises gsheet:WriteUnconfirmed. Any other error
+% means that nothing was written.
+%
 % Parameters
 %   credentialsPath: Path to the service account JSON key file.
 %   spreadsheetId: Spreadsheet ID, not a full URL.
-%   updates: Struct array with fields
-%      - range: A1 notation for one rectangle, sheet name included.
-%      - values: String array of the text to write into it.
+%   updates: Struct array of ranges and values, as GSHEET.UPDATEBODY takes it.
 %
 % Returns
 %   nUpdated: Number of cells Google reported as written.
 %
-% See also GSHEET.GETVALUES, GSHEET.A1RANGE.
+% See also GSHEET.GETVALUES, GSHEET.A1RANGE, GSHEET.UPDATEBODY.
 
 arguments
     credentialsPath (1,1) string
@@ -33,52 +35,32 @@ if isempty(updates)
     return
 end
 
-token = gsheet.accessToken(credentialsPath);
+body = gsheet.updateBody(updates);
 
-data = cell(numel(updates), 1);
-
-for iUpdate = 1:numel(updates)
-    data{iUpdate} = struct( ...
-        range = string(updates(iUpdate).range), ...
-        majorDimension = "ROWS", ...
-        values = to_json_rows(updates(iUpdate).values));
-end
-
-body = struct(valueInputOption = "RAW", data = {data});
+% The token is had before the write is attempted, so that failing to get one is
+% never taken for a write that may have gone through.
+gsheet.accessToken(credentialsPath);
 
 url = "https://sheets.googleapis.com/v4/spreadsheets/" + spreadsheetId ...
     + "/values:batchUpdate";
 
-payload = gsheet.request("POST", url, token = token, body = string(jsonencode(body)));
+refusals = ["gsheet:Unauthorized", "gsheet:Forbidden", "gsheet:NotFound", ...
+    "gsheet:RateLimited", "gsheet:HttpError"];
+
+try
+    payload = gsheet.authorizedRequest("POST", url, credentialsPath, body = body);
+catch ME
+    if ismember(string(ME.identifier), refusals)
+        rethrow(ME)
+    end
+
+    error("gsheet:WriteUnconfirmed", "%s", ME.message)
+end
 
 nUpdated = 0;
 
 if isfield(payload, "totalUpdatedCells")
     nUpdated = double(payload.totalUpdatedCells);
-end
-
-end
-
-function rows = to_json_rows(values)
-%TO_JSON_ROWS Shape a string block so JSONENCODE writes it as an array of rows.
-% A cell of cells is used rather than a string matrix because JSONENCODE
-% flattens a 1-by-N string array into a bare array of strings, which the API
-% reads as one row of a different rectangle than the one intended.
-
-values = string(values);
-
-if isempty(values)
-    rows = {{}};
-    return
-end
-
-rows = cell(size(values, 1), 1);
-
-for iRow = 1:size(values, 1)
-    row = values(iRow, :);
-    row(ismissing(row)) = "";
-
-    rows{iRow} = num2cell(row);
 end
 
 end

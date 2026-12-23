@@ -2,8 +2,9 @@ function onPrepareSheet(obj)
 %ONPREPARESHEET Add the columns that let the browser write to the tracker.
 % This is the only action in the browser that changes the shape of a document
 % other people maintain, so it says exactly what it will do and waits to be
-% told to go ahead. What it does is additive: two columns on the right, and an
-% identifier in each row that has none. No existing cell is touched.
+% told to go ahead. What it does is additive: up to three columns on the right,
+% and an identifier in each row that names a section and has none. No existing
+% cell is touched.
 %
 % See also SECTIONTRACKER/ENSURESCHEMA, HISTOLOGYIMAGEBROWSER/ONCONFIGURESHEET.
 
@@ -33,16 +34,20 @@ catch ME
 end
 
 if isempty(planned.columnsAdded) && planned.uidsAssigned == 0
-    obj.setSuccess("The '%s' tab is already prepared; nothing to change.", obj.SheetTab);
+    text = "The '" + obj.SheetTab + "' tab is already prepared; nothing to change.";
+    left = describe_left_alone(planned);
+
+    if isempty(planned.sharedUids)
+        obj.setSuccess("%s", strjoin([text, left], " "));
+    else
+        obj.setWarning("%s", strjoin([text, left], " "));
+    end
+
     return
 end
 
-choice = uiconfirm(obj.Fig, describe_plan(obj.SheetTab, planned), ...
-    "Prepare Sheet for Writing", ...
-    Options = ["Prepare Sheet", "Cancel"], ...
-    DefaultOption = "Cancel", ...
-    CancelOption = "Cancel", ...
-    Icon = "question");
+choice = obj.confirm(describe_plan(obj.SheetTab, planned), ...
+    "Prepare Sheet for Writing", ["Prepare Sheet", "Cancel"], "Cancel", "Cancel");
 
 if choice ~= "Prepare Sheet"
     obj.setStatus("The sheet was left as it was.");
@@ -51,11 +56,16 @@ end
 
 obj.setBusy("Preparing the '%s' tab ...", obj.SheetTab);
 
+tracker.WaitFcn = @(seconds) obj.setBusy( ...
+    "Waiting %g s for Google before checking the change ...", seconds);
+stopTelling = onCleanup(@() stop_telling(tracker)); %#ok<NASGU>
+
 try
     report = tracker.ensureSchema();
 catch ME
-    obj.setError("Preparing the sheet failed: %s", ME.message);
-    uialert(obj.Fig, ME.message, "Sheet Not Prepared");
+    text = describe_failure(ME);
+    obj.setError("%s", text);
+    uialert(obj.Fig, text, "Sheet Not Prepared");
     return
 end
 
@@ -65,10 +75,19 @@ obj.pushStatus("success", "%s", describe_result(obj.SheetTab, report));
 
 end
 
+function stop_telling(tracker)
+%STOP_TELLING Stop the tracker writing to the status bar.
+
+if isvalid(tracker)
+    tracker.WaitFcn = [];
+end
+
+end
+
 function text = describe_plan(sheetTab, planned)
 %DESCRIBE_PLAN Say what is about to change, before anything does.
 
-parts = "The '" + sheetTab + "' tab will be changed:";
+parts = "Change the '" + sheetTab + "' tab? This will:";
 
 if ~isempty(planned.columnsAdded)
     parts(end+1) = "  - Add " + strjoin("'" + planned.columnsAdded(:)' + "'", " and ") ...
@@ -80,6 +99,11 @@ if planned.uidsAssigned > 0
 end
 
 parts(end+1) = "";
+
+for note = describe_left_alone(planned)
+    parts(end+1) = note; %#ok<AGROW>
+end
+
 parts(end+1) = "No existing cell is changed. Google Sheets keeps version " + ...
     "history, so this can be undone from File > Version history.";
 
@@ -106,5 +130,49 @@ if isempty(parts)
 end
 
 text = "Prepared the '" + sheetTab + "' tab: " + strjoin(parts, ", ") + ".";
+
+% The catalog in memory was joined before the identifiers existed, so nothing
+% in it can be reviewed until it is loaded again.
+text = strjoin([text, "Load again (Ctrl+L) before reviewing.", ...
+    describe_left_alone(report)], " ");
+
+end
+
+function notes = describe_left_alone(report)
+%DESCRIBE_LEFT_ALONE What in the tab was found and is not changed here.
+
+notes = strings(1, 0);
+
+if report.rowsWithoutFilename > 0
+    notes(end+1) = report.rowsWithoutFilename + ...
+        " row(s) have no Image Filename and are left alone.";
+end
+
+if ~isempty(report.sharedUids)
+    notes(end+1) = numel(report.sharedUids) + " row(s) share an identifier, " ...
+        + "usually because a row was copied, and cannot be written to: " ...
+        + SectionTracker.listSome(report.sharedUids, ", ", ...
+            "Rows that share an identifier:") ...
+        + ". Clear the Row UID of each copy, then run this again.";
+end
+
+end
+
+function text = describe_failure(ME)
+%DESCRIBE_FAILURE Say what is known about a preparation that did not finish.
+% Columns are added before identifiers are, so a failure at the second step
+% leaves the first one done.
+
+switch ME.identifier
+    case "SectionTracker:WriteUnconfirmed"
+        text = "Changes were sent to the sheet but could not be confirmed. " ...
+            + "Run this again to see what is left to do. " + ME.message;
+
+    case {'SectionTracker:WriteMisplaced', 'SectionTracker:UidWriteFailed'}
+        text = "Preparing the sheet went wrong partway. " + ME.message;
+
+    otherwise
+        text = "Preparing the sheet stopped before it was finished: " + ME.message;
+end
 
 end

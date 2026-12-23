@@ -10,12 +10,29 @@ function S = combine_values_csv(rootPath, options)
 % The output includes a combined table, per-file tracking, and diagnostics for
 % skipped/error files so higher-level tools can continue on partial failures.
 %
+% Filenames are read by PARSE_HISTOLOGY_FILENAME and tracker rows are found by
+% MATCH_TRACKER_ROW, the same two BUILD_HISTOLOGY_IMAGE_CATALOG uses. A file
+% that no tracker row matches, or more than one, is still combined, with
+% missing values in the tracker columns and a row in diagnostics. A profile
+% found twice, beside a section folder and inside it, is combined once, from
+% the copy RANK_SIDECAR_COPIES puts first, which is the one the catalog lists.
+% When that copy has no samples or cannot be read, the next one is combined and
+% diagnostics names both. A file whose columns are not distance_pixel_index and
+% intensity is an error for that file only.
+%
+% A tracker CSV is read as text, as SECTIONTRACKER reads the sheet, so slide
+% "03" and dates come out as they were typed.
+%
 % Parameters
 %   rootPath: Root folder containing values CSV files.
-%   options.outCSV: Optional path to write the combined table. A file
+%   options.outCSV: Optional path to write the combined table (.txt is added
+%     to a name with no extension, as WRITETABLE does). A file
 %     written there keeps its provenance in a .provenance folder beside it
 %     (histdb.Run, "histology_analysis/combine_values_csv"): the values files
-%     combined and the tracker CSV, with their SHA-256, and the file written.
+%     combined and the tracker CSV, with their SHA-256 as they were when they
+%     were read, the file written, how many files were combined and how many
+%     were not (the counts in summary),
+%     and the path and message of each that could not be read.
 %     A combine that stopped before the last file (cancelled, or an error
 %     with continueOnError = false) is recorded as failed, with how many
 %     files the written table holds. Without outCSV nothing is recorded.
@@ -23,17 +40,26 @@ function S = combine_values_csv(rootPath, options)
 %   options.metadataTable: Optional tracker already in memory, as from
 %     SECTIONTRACKER when the tracker is read from Google Sheets. Takes
 %     precedence over metadataCSV when both are given.
+%   options.filenamePattern: Named-capture regular expression for
+%     PARSE_HISTOLOGY_FILENAME. Empty (the default) is the built-in convention.
 %   options.continueOnError: Continue processing after file-level errors.
-%   options.progressFcn: Optional callback progressFcn(iFile,nFiles,filePath).
+%   options.progressFcn: Optional callback progressFcn(iFile,nFiles,filePath),
+%     where iFile counts the files in the order they are read.
 %   options.cancelRequestedFcn: Optional callback that returns true to cancel.
 %
 % Returns
 %   S: Struct with fields
 %      - combined: Combined row-wise table across successfully processed files.
 %      - files: Table describing each discovered file and processing result.
+%        Status is "ok" (in combined), "error", "duplicate" (another copy of
+%        the profile is in combined), "empty" (no samples), "cancelled", or
+%        "pending" (not reached).
 %      - diagnostics: Table of warnings/errors per file.
 %      - metadata: Struct containing metadata load details.
 %      - summary: Struct with aggregate counts and cancellation state.
+%        nSucceeded counts every file in combined; nUntracked (no tracker
+%        row) and nAmbiguous (more than one) are among those. nFailed,
+%        nDuplicate, and nEmpty are not in combined.
 %      - options: Resolved option values used for processing.
 
 arguments
@@ -41,6 +67,7 @@ arguments
     options.outCSV (1,1) string = ""
     options.metadataCSV (1,1) string = ""
     options.metadataTable table = table()
+    options.filenamePattern (1,1) string = ""
     options.continueOnError (1,1) logical = true
     options.progressFcn = []
     options.cancelRequestedFcn = []
@@ -49,7 +76,7 @@ end
 rootPath = resolve_root_path(rootPath);
 
 if rootPath == ""
-    S = initialize_output_struct(rootPath, options, load_metadata("", table()));
+    S = initialize_output_struct(rootPath, options, load_metadata("", table(), ""));
     return
 end
 
@@ -57,7 +84,16 @@ resolvedOptions = options;
 resolvedOptions.outCSV = string(options.outCSV);
 resolvedOptions.metadataCSV = string(options.metadataCSV);
 
-metadataInfo = load_metadata(resolvedOptions.metadataCSV, options.metadataTable);
+% What each file is just before it is read, for the provenance record: a file
+% rewritten while the combine goes on is then recorded as it was read.
+readAs = histdb.fingerprint();
+
+if resolvedOptions.outCSV ~= "" && resolvedOptions.metadataCSV ~= ""
+    readAs = histdb.fingerprint(resolvedOptions.metadataCSV);
+end
+
+metadataInfo = load_metadata(resolvedOptions.metadataCSV, options.metadataTable, ...
+    options.filenamePattern);
 % Match both "<base>_values.csv" and "<base>_proj_<ROI>values.csv", since the
 % Fiji line-measure macro's suffix prompt does not always include the "_".
 files = dir(fullfile(rootPath, "**", "*values.csv"));
@@ -77,7 +113,8 @@ run = [];
 
 if resolvedOptions.outCSV ~= ""
     run = histdb.Run("histology_analysis/combine_values_csv", ...
-        Parameters = struct("continueOnError", resolvedOptions.continueOnError), ...
+        Parameters = struct("continueOnError", resolvedOptions.continueOnError, ...
+        "filenamePattern", resolvedOptions.filenamePattern), ...
         MetadataSource = struct("kind", metadataInfo.source));
 end
 
@@ -85,12 +122,20 @@ fileTables = cell(nFiles, 1);
 fileRows = initialize_file_rows(nFiles);
 diagRows = initialize_diag_rows(max(nFiles, 1));
 
+[readOrder, profileOf] = find_preferred_copies(files, resolvedOptions.filenamePattern);
+combinedCopy = zeros(nFiles, 1);
+
 nSucceeded = 0;
 nFailed = 0;
 nCancelled = 0;
+nDuplicate = 0;
+nEmpty = 0;
+nUntracked = 0;
+nAmbiguous = 0;
 diagCount = 0;
 
-for iFile = 1:nFiles
+for iStep = 1:nFiles
+    iFile = readOrder(iStep);
     thisFilePath = string(fullfile(files(iFile).folder, files(iFile).name));
     thisFileName = string(files(iFile).name);
 
@@ -99,7 +144,7 @@ for iFile = 1:nFiles
     fileRows(iFile).Filename = thisFileName;
 
     if has_callback(resolvedOptions.progressFcn)
-        resolvedOptions.progressFcn(iFile, nFiles, thisFilePath);
+        resolvedOptions.progressFcn(iStep, nFiles, thisFilePath);
     end
 
     if should_cancel(resolvedOptions.cancelRequestedFcn)
@@ -113,13 +158,77 @@ for iFile = 1:nFiles
         break
     end
 
+    if combinedCopy(profileOf(iFile)) > 0
+        kept = files(combinedCopy(profileOf(iFile)));
+        message = describe_duplicate(thisFilePath, string(fullfile(kept.folder, kept.name)));
+
+        nDuplicate = nDuplicate + 1;
+        fileRows(iFile).Status = "duplicate";
+        fileRows(iFile).Message = message;
+
+        diagCount = diagCount + 1;
+        diagRows(diagCount) = make_diagnostic_row(iFile, thisFilePath, thisFileName, ...
+            "combine_values_csv:DuplicateFile", message, "duplicate");
+        continue
+    end
+
     try
-        Ti = read_and_annotate_file(thisFilePath, thisFileName, iFile, metadataInfo);
+        if ~isempty(run)
+            readAs = [readAs, histdb.fingerprint(thisFilePath)]; %#ok<AGROW>
+        end
+
+        if has_no_samples(thisFilePath)
+            message = "The file holds no samples.";
+
+            nEmpty = nEmpty + 1;
+            fileRows(iFile).Status = "empty";
+            fileRows(iFile).Message = message;
+
+            diagCount = diagCount + 1;
+            diagRows(diagCount) = make_diagnostic_row(iFile, thisFilePath, thisFileName, ...
+                "combine_values_csv:EmptyFile", message, "file");
+            continue
+        end
+
+        [Ti, trackerState] = read_and_annotate_file(thisFilePath, thisFileName, iFile, ...
+            metadataInfo, resolvedOptions.filenamePattern);
         fileTables{iFile} = Ti;
 
         nSucceeded = nSucceeded + 1;
         fileRows(iFile).Status = "ok";
         fileRows(iFile).NRows = height(Ti);
+        combinedCopy(profileOf(iFile)) = iFile;
+
+        passedOver = profileOf == profileOf(iFile) & ismember([fileRows.Status]', ["empty"; "error"]);
+
+        if any(passedOver)
+            message = "Combined in place of " + join([fileRows(passedOver).FilePath], " and ") ...
+                + ", which comes first but has no samples or could not be read.";
+            fileRows(iFile).Message = message;
+
+            diagCount = diagCount + 1;
+            diagRows(diagCount) = make_diagnostic_row(iFile, thisFilePath, thisFileName, ...
+                "combine_values_csv:OtherCopyUsed", message, "duplicate");
+        end
+
+        % The profile is kept either way: only its tracker columns are blank.
+        if trackerState == "none"
+            nUntracked = nUntracked + 1;
+            identifier = "combine_values_csv:NoMetadataMatch";
+            message = "No tracker row matches this file, so its tracker columns are missing.";
+        elseif trackerState == "ambiguous"
+            nAmbiguous = nAmbiguous + 1;
+            identifier = "combine_values_csv:MultipleMetadataMatches";
+            message = "More than one tracker row matches this file, so its tracker columns are missing.";
+        else
+            continue
+        end
+
+        fileRows(iFile).Message = strtrim(fileRows(iFile).Message + " " + message);
+
+        diagCount = diagCount + 1;
+        diagRows(diagCount) = make_diagnostic_row(iFile, thisFilePath, thisFileName, ...
+            identifier, message, "metadata");
 
     catch ME
         nFailed = nFailed + 1;
@@ -148,8 +257,16 @@ else
 end
 
 if resolvedOptions.outCSV ~= ""
-    write_combined(run, combined, resolvedOptions, metadataInfo, fileRows, nFiles, ...
-        nSucceeded, nFailed, nCancelled);
+    counts = struct( ...
+        "nDiscovered", nFiles, ...
+        "nCombined", nSucceeded, ...
+        "nFailed", nFailed, ...
+        "nCancelled", nCancelled, ...
+        "nDuplicate", nDuplicate, ...
+        "nEmpty", nEmpty, ...
+        "nUntracked", nUntracked, ...
+        "nAmbiguous", nAmbiguous);
+    write_combined(run, combined, resolvedOptions, metadataInfo, fileRows, counts, readAs);
 end
 
 S.combined = combined;
@@ -164,45 +281,179 @@ end
 S.summary.nSucceeded = nSucceeded;
 S.summary.nFailed = nFailed;
 S.summary.nCancelled = nCancelled;
+S.summary.nDuplicate = nDuplicate;
+S.summary.nEmpty = nEmpty;
+S.summary.nUntracked = nUntracked;
+S.summary.nAmbiguous = nAmbiguous;
 S.summary.wasCancelled = nCancelled > 0;
 S.summary.nCombinedRows = height(combined);
 
 end
 
-function write_combined(run, combined, options, metadataInfo, fileRows, nFiles, nSucceeded, nFailed, nCancelled)
+function write_combined(run, combined, options, metadataInfo, fileRows, counts, readAs)
 %WRITE_COMBINED Write the combined table to outCSV and keep the provenance of the run.
-% The inputs are the values files that are in the table, hashed now that
-% they have been read, and the tracker CSV when the metadata came from one.
+% The inputs are the values files that are in the table, as they were when they
+% were read (readAs), and the tracker CSV when the metadata came from one.
+% The files that could not be read are named with the reason, so the record
+% alone says what the table lacks.
 
 combinedFiles = string([fileRows([fileRows.Status] == "ok").FilePath]);
-run.input(combinedFiles, Kind = "line_profile");
+run.input(combinedFiles, Kind = "line_profile", Snapshot = readAs);
 
 if metadataInfo.source == "csv"
-    run.input(options.metadataCSV, Role = "other", Kind = "section_tracker");
+    run.input(options.metadataCSV, Role = "other", Kind = "section_tracker", Snapshot = readAs);
+end
+
+for name = string(fieldnames(counts))'
+    run.note(name, counts.(name));
+end
+
+unread = fileRows([fileRows.Status] == "error");
+
+if ~isempty(unread)
+    % A cell, so that one file is written as a list too.
+    run.note("files_not_combined", num2cell(struct( ...
+        "path", {unread.FilePath}, "message", {unread.Message})));
+end
+
+[~, ~, ext] = fileparts(options.outCSV);
+
+if ext == ""
+    options.outCSV = options.outCSV + ".txt";   % as writetable would, so that the record names the file written
 end
 
 run.willWrite(options.outCSV);
+run.output(options.outCSV, Role = "derived", Kind = "combined_profiles");
 
 try
-    writetable(combined, options.outCSV);
+    writetable(blank_missing_text(combined), options.outCSV);
 catch ME
     run.fail(ME);
     rethrow(ME);
 end
 
-run.output(options.outCSV, Role = "derived", Kind = "combined_profiles");
+nTried = counts.nCombined + counts.nFailed + counts.nDuplicate + counts.nEmpty;
 
-if nCancelled > 0
+if counts.nCancelled > 0
     run.finish(Status = "failed", Error = sprintf( ...
         "Cancelled by request after %d of %d values files; the table written holds the %d combined.", ...
-        nSucceeded + nFailed, nFiles, nSucceeded));
-elseif nFailed > 0 && ~options.continueOnError
+        nTried, counts.nDiscovered, counts.nCombined));
+elseif counts.nFailed > 0 && ~options.continueOnError
     run.finish(Status = "failed", Error = sprintf( ...
         "Stopped at a values file that could not be read (continueOnError = false) after %d of %d " + ...
-        "values files; the table written holds the %d combined.", nSucceeded + nFailed, nFiles, nSucceeded));
+        "values files; the table written holds the %d combined.", nTried, counts.nDiscovered, counts.nCombined));
 else
     run.finish();
 end
+
+end
+
+function T = blank_missing_text(T)
+%BLANK_MISSING_TEXT Make missing text an empty cell in the file written.
+
+for iVar = 1:width(T)
+    column = T.(iVar);
+
+    if isstring(column)
+        column(ismissing(column)) = "";
+        T.(iVar) = column;
+    end
+end
+
+end
+
+function [readOrder, profileOf] = find_preferred_copies(files, filenamePattern)
+%FIND_PREFERRED_COPIES Find the files that are copies of one profile, and rank them.
+% Files are the same profile when their stem, rendition, and ROI key agree. A
+% name that cannot be read is left to itself, and fails on its own later.
+%
+% Returns
+%   readOrder: Every file once, in the order to read them. The copies of one
+%     profile stand together, the preferred one first.
+%   profileOf: A number for each file, the same for copies of one profile.
+
+nFiles = numel(files);
+folders = strings(nFiles, 1);
+stems = strings(nFiles, 1);
+labels = strings(nFiles, 1);
+profileKeys = strings(nFiles, 1);
+
+for iFile = 1:nFiles
+    info = parse_histology_filename(string(files(iFile).name), pattern = filenamePattern);
+
+    folders(iFile) = string(files(iFile).folder);
+    stems(iFile) = info.stem;
+    labels(iFile) = info.roi;
+
+    if info.isValid
+        profileKeys(iFile) = join([info.stem, info.variant, histology_roi_key(info.roi)], "|");
+    end
+end
+
+readOrder = zeros(nFiles, 1);
+profileOf = zeros(nFiles, 1);
+nPlaced = 0;
+
+for iFile = 1:nFiles
+    if profileOf(iFile) > 0
+        continue
+    end
+
+    copies = iFile;
+
+    if profileKeys(iFile) ~= ""
+        copies = find(profileKeys == profileKeys(iFile));
+        copies = copies(rank_sidecar_copies(folders(copies), labels(copies), stems(iFile)));
+    end
+
+    profileOf(copies) = iFile;
+    readOrder(nPlaced + (1:numel(copies))) = copies;
+    nPlaced = nPlaced + numel(copies);
+end
+
+end
+
+function message = describe_duplicate(filePath, keptPath)
+%DESCRIBE_DUPLICATE Say which copy was used, and whether the two differ.
+
+bytes = read_bytes(filePath);
+keptBytes = read_bytes(keptPath);
+
+if isempty(bytes) || isempty(keptBytes)
+    comparison = "The two could not be compared.";
+elseif isequal(bytes, keptBytes)
+    comparison = "The two files are identical.";
+else
+    comparison = "The two files DIFFER.";
+end
+
+message = "Not combined: the same profile was read from " + keptPath + ". " + comparison;
+
+end
+
+function bytes = read_bytes(filePath)
+%READ_BYTES A file's exact contents, empty when it cannot be opened.
+
+bytes = zeros(0, 1, "uint8");
+fid = fopen(filePath, "r");
+
+if fid < 0
+    return
+end
+
+closeFile = onCleanup(@() fclose(fid));
+bytes = fread(fid, Inf, "*uint8");
+
+end
+
+function tf = has_no_samples(filePath)
+%HAS_NO_SAMPLES True for a values file that is blank or holds only its header.
+
+lines = strtrim(readlines(filePath));
+lines = lines(lines ~= "");
+
+tf = isempty(lines) || (isscalar(lines) ...
+    && isequal(strtrim(split(erase(lines, """"), ",")), ["distance_pixel_index"; "intensity"]));
 
 end
 
@@ -245,6 +496,10 @@ S.summary = struct( ...
     "nSucceeded", 0, ...
     "nFailed", 0, ...
     "nCancelled", 0, ...
+    "nDuplicate", 0, ...
+    "nEmpty", 0, ...
+    "nUntracked", 0, ...
+    "nAmbiguous", 0, ...
     "wasCancelled", false, ...
     "nCombinedRows", 0);
 S.options = options;
@@ -314,7 +569,7 @@ end
 
 end
 
-function metadataInfo = load_metadata(metadataCSV, metadataTable)
+function metadataInfo = load_metadata(metadataCSV, metadataTable, filenamePattern)
 %LOAD_METADATA Load and normalize metadata inputs.
 % The tracker reaches here either as a CSV on disk or as a table already in
 % memory, which is how SECTIONTRACKER hands over a tracker read from Google
@@ -350,7 +605,8 @@ else
 end
 
 metadataTable = normalize_table_strings(metadataTable);
-metadataImageStems = normalize_image_stems(metadataTable.(metadataInfo.imageFilenameColumn));
+metadataImageStems = normalize_image_stems( ...
+    metadataTable.(metadataInfo.imageFilenameColumn), filenamePattern);
 
 validRows = ~ismissing(metadataImageStems) & metadataImageStems ~= "";
 metadataTable = metadataTable(validRows, :);
@@ -368,59 +624,95 @@ metadataInfo.imageStems = metadataImageStems;
 
 end
 
-function Ti = read_and_annotate_file(filePath, filename, fileIndex, metadataInfo)
+function [Ti, trackerState] = read_and_annotate_file(filePath, filename, fileIndex, metadataInfo, filenamePattern)
 %READ_AND_ANNOTATE_FILE Read one values file and append parsed metadata.
+% trackerState is the state MATCH_TRACKER_ROW gives, or "" without a tracker.
+
+fileInfo = parse_histology_filename(filename, pattern = filenamePattern);
+
+if ~fileInfo.isValid
+    error("combine_values_csv:InvalidFilename", ...
+        "Filename does not match expected pattern: %s", filename)
+end
 
 Ti = readtable(filePath);
 Ti = normalize_table_strings(Ti);
 Ti = drop_annotation_columns(Ti);
+check_values_columns(Ti);
 nRows = height(Ti);
-
-[~, stem] = fileparts(filename);
-
-[stem, roi] = strip_values_suffix(stem);
-fileInfo = parse_values_filename(stem, filename);
 
 Ti.SourceFileIndex = repmat(fileIndex, nRows, 1);
 Ti.SourceFilePath = repmat(filePath, nRows, 1);
 Ti.Filename = repmat(filename, nRows, 1);
-Ti.SubjectID = repmat(string(fileInfo.SubjectID), nRows, 1);
-Ti.SampleID = repmat(string(fileInfo.SampleID), nRows, 1);
-Ti.SectionID = repmat(string(fileInfo.SectionID), nRows, 1);
-Ti.Hemisphere = repmat(string(fileInfo.Hemisphere), nRows, 1);
-Ti.Stain = repmat(string(fileInfo.Stain), nRows, 1);
-Ti.ZPlane = repmat(string(fileInfo.ZPlane), nRows, 1);
-Ti.DateCode = repmat(string(fileInfo.DateCode), nRows, 1);
-Ti.ImageNumber = repmat(string(fileInfo.ImageNumber), nRows, 1);
-Ti.Protocol = repmat(string(fileInfo.Protocol), nRows, 1);
-Ti.Series = repmat(string(fileInfo.Series), nRows, 1);
-Ti.ROI = repmat(roi, nRows, 1);
+Ti.SubjectID = repmat(fileInfo.SubjectID, nRows, 1);
+Ti.SampleID = repmat(fileInfo.SampleID, nRows, 1);
+Ti.SectionID = repmat(fileInfo.SectionID, nRows, 1);
+Ti.Hemisphere = repmat(fileInfo.Hemisphere, nRows, 1);
+Ti.Stain = repmat(fileInfo.Stain, nRows, 1);
+Ti.ZPlane = repmat(fileInfo.ZPlane, nRows, 1);
+Ti.DateCode = repmat(fileInfo.DateCode, nRows, 1);
+Ti.ImageNumber = repmat(fileInfo.ImageNumber, nRows, 1);
+Ti.Protocol = repmat(fileInfo.Protocol, nRows, 1);
+Ti.Series = repmat(fileInfo.Series, nRows, 1);
+Ti.ROI = repmat(fileInfo.roi, nRows, 1);
+
+trackerState = "";
 
 if metadataInfo.hasMetadata
-    metadataRow = match_metadata_row(metadataInfo.table, metadataInfo.imageStems, stem, filename);
+    [index, trackerState] = match_tracker_row(metadataInfo.imageStems, fileInfo.stem);
+
+    if isempty(index)
+        metadataRow = missing_metadata_row(metadataInfo.table);
+    else
+        metadataRow = metadataInfo.table(index, :);
+    end
+
     Ti = append_metadata_columns(Ti, metadataRow, nRows, metadataInfo.imageFilenameColumn);
 end
 
 end
 
-function [stem, roi] = strip_values_suffix(stem)
-%STRIP_VALUES_SUFFIX Remove the values/projection markers and extract the ROI.
-% Tolerates both naming conventions produced by MACRO_Batch_LineMeasure:
-%   <base>_values                 -> stem = <base>,  roi = ""
-%   <base>_proj_values            -> stem = <base>,  roi = ""
-%   <base>_proj_<ROI>_values      -> stem = <base>,  roi = <ROI>
-%   <base>_proj_<ROI>values       -> stem = <base>,  roi = <ROI>   (missing "_")
+function check_values_columns(T)
+%CHECK_VALUES_COLUMNS Refuse a values file that would not stack with the others.
+% Checked per file, because one file with other columns would otherwise stop
+% the whole combine when the tables are stacked.
 
-stem = string(stem);
+names = string(T.Properties.VariableNames);
+expected = ["distance_pixel_index", "intensity"];
 
-roiToken = regexp(stem, "_proj_(\w*?)_?values$", "tokens", "once");
-roi = "";
-if ~isempty(roiToken)
-    roi = string(roiToken{1});
+if ~isequal(sort(names), sort(expected))
+    error("combine_values_csv:UnexpectedColumns", ...
+        "The columns are %s, not %s.", join(names, ","), join(expected, ","))
 end
 
-stem = regexprep(stem, "_?values$", "");
-stem = regexprep(stem, "_proj\w*$", "");
+if ~isnumeric(T.distance_pixel_index) || ~isnumeric(T.intensity)
+    error("combine_values_csv:NonNumericSamples", ...
+        "The columns %s hold something other than numbers.", join(names, ","))
+end
+
+end
+
+function row = missing_metadata_row(metadataTable)
+%MISSING_METADATA_ROW A tracker row with every value missing, of the same types.
+
+row = metadataTable(1, :);
+
+for iVar = 1:width(row)
+    value = row.(iVar);
+
+    if iscell(value)
+        value(:) = {''};
+    elseif isstring(value) || isfloat(value) || isdatetime(value) ...
+            || isduration(value) || iscategorical(value)
+        value(:) = missing;
+    else
+        % Integers and logicals have no missing value. Text stacks with both
+        % without changing what the other files hold.
+        value = string(missing);
+    end
+
+    row.(iVar) = value;
+end
 
 end
 
@@ -478,9 +770,14 @@ end
 
 function metadataTable = read_metadata_csv(metadataCSV, imageFilenameColumn)
 %READ_METADATA_CSV Read tracker CSV whose header may be preceded by blank rows.
+% Every cell is read as text, trimmed, and "" when blank, which is what
+% SECTIONTRACKER gives for the same sheet. Letting the types be guessed would
+% drop the zero of slide "03" and re-render dates.
+%
+% The header line is read as data and named from here, so finding it does not
+% depend on how DETECTIMPORTOPTIONS judges a file that is all text.
 
-lines = readlines(metadataCSV);
-headerLine = find(contains(lines, imageFilenameColumn), 1, "first");
+[headerLine, delimiter] = find_header_line(readlines(metadataCSV), imageFilenameColumn);
 
 if isempty(headerLine)
     error("combine_values_csv:MissingImageFilenameColumn", ...
@@ -488,113 +785,86 @@ if isempty(headerLine)
 end
 
 opts = detectImportOptions(metadataCSV, ...
+    "FileType", "text", ...
     "NumHeaderLines", headerLine - 1, ...
+    "Delimiter", delimiter, ...
     "VariableNamingRule", "preserve");
-metadataTable = readtable(metadataCSV, opts);
+opts.VariableNamesLine = 0;
+opts.DataLines = [headerLine, Inf];
+opts = setvartype(opts, "string");
 
-if ~ismember(imageFilenameColumn, string(metadataTable.Properties.VariableNames))
+raw = readtable(metadataCSV, opts);
+cells = strings(height(raw), width(raw));
+
+for iVar = 1:width(raw)
+    cells(:, iVar) = strtrim(string(raw.(iVar)));
+end
+
+cells(ismissing(cells)) = "";
+
+headerRow = find(any(cells == imageFilenameColumn, 2), 1, "first");
+
+if isempty(headerRow)
     error("combine_values_csv:MissingImageFilenameColumn", ...
         "metadataCSV must contain a column named ""%s"".", imageFilenameColumn)
 end
 
-end
+names = cells(headerRow, :);
+unnamed = find(names == "");
+names(unnamed) = "Var" + unnamed;
 
-function fileInfo = parse_values_filename(stem, filename)
-%PARSE_VALUES_FILENAME Parse metadata encoded in the values CSV filename.
-% Parsing is performed from the right so SampleID may contain underscores.
+% These names mean something else to a table.
+reserved = ["Properties", "Row", "RowNames", "Variables", "VariableNames", ":"];
+names = matlab.lang.makeUniqueStrings(names, reserved, namelengthmax);
 
-parts = split(stem, "_");
-
-if numel(parts) < 7
-    error("combine_values_csv:InvalidFilename", ...
-        "Filename does not match expected pattern: %s", filename)
-end
-
-samplePrefix = join(parts(1:end-6), "_");
-subjectInfo = regexp(samplePrefix, "^(?<SubjectID>SUBJ-ID-[0-9]+)(?<SampleID>.*)$", "names");
-
-if isempty(subjectInfo)
-    error("combine_values_csv:InvalidFilename", ...
-        "Filename does not match expected pattern: %s", filename)
-end
-
-fileInfo.SubjectID = string(subjectInfo.SubjectID);
-fileInfo.SampleID = string(subjectInfo.SampleID);
-fileInfo.SectionID = parts(end-5);
-fileInfo.Hemisphere = parts(end-4);
-fileInfo.Stain = parts(end-3);
-fileInfo.ZPlane = parts(end-2);
-fileInfo.DateCode = parts(end-1);
-fileInfo.ImageNumber = parts(end);
-
-sampleInfo = regexp(fileInfo.SampleID, "^(?<Protocol>.*?)\d{6}S(?<Series>\d+)$", "names");
-if ~isempty(sampleInfo)
-    fileInfo.Protocol = string(sampleInfo.Protocol);
-    fileInfo.Series = string(sampleInfo.Series);
-else
-    fileInfo.Protocol = "";
-    fileInfo.Series = "";
-end
+metadataTable = array2table(cells(headerRow + 1:end, :), VariableNames = names);
 
 end
 
-function stems = normalize_image_stems(names)
-%NORMALIZE_IMAGE_STEMS Remove paths, extensions, and values-file suffixes.
+function [headerLine, delimiter] = find_header_line(lines, imageFilenameColumn)
+%FIND_HEADER_LINE Locate the header by one field that is exactly the key column.
+% A title or notes line may mention the column's name without being the header.
+
+headerLine = [];
+delimiter = ",";
+separators = [sprintf("\t"), ";"];
+
+% A byte order mark is not part of the first field.
+lines = erase(lines, string(char(65279)));
+
+for iLine = find(contains(lines, imageFilenameColumn))'
+    quoted = regexp(lines(iLine), '"([^"]*)"', "tokens");
+    unquoted = regexprep(lines(iLine), '"[^"]*"', "");
+
+    unquotedFields = split(replace(unquoted, separators, ","), ",");
+    quotedFields = string([quoted{:}]);
+
+    if ~any(strtrim([unquotedFields(:); quotedFields(:)]) == imageFilenameColumn)
+        continue
+    end
+
+    headerLine = iLine;
+
+    % The separator the header line uses most, a comma when it has none.
+    counts = [count(unquoted, ","), count(unquoted, separators(1)), count(unquoted, ";")];
+    [~, most] = max(counts);
+    delimiters = [",", "\t", ";"];
+    delimiter = delimiters(most);
+
+    return
+end
+
+end
+
+function stems = normalize_image_stems(names, filenamePattern)
+%NORMALIZE_IMAGE_STEMS Reduce tracker filenames to the stems images are matched on.
 
 names = strtrim(string(names));
 stems = strings(size(names));
 
 for iName = 1:numel(names)
-    thisName = names(iName);
-
-    if ismissing(thisName) || thisName == ""
-        stems(iName) = "";
-        continue
-    end
-
-    [~, baseName, ext] = fileparts(thisName);
-
-    if ext == ""
-        baseName = thisName;
-    end
-
-    stems(iName) = strip_values_suffix(baseName);
+    stems(iName) = tracker_image_stem(names(iName), filenamePattern);
 end
-
-end
-
-function metadataRow = match_metadata_row(metadataTable, metadataImageStems, stem, filename)
-%MATCH_METADATA_ROW Find one tracker row corresponding to one values CSV.
-
-stem = normalize_image_stems(stem);
-isMatch = metadataImageStems == stem;
-
-% Fallback where tracker entry is a true prefix of the image stem.
-if ~any(isMatch)
-    isMatch = false(size(metadataImageStems));
-
-    for iRow = 1:numel(metadataImageStems)
-        thisStem = metadataImageStems(iRow);
-
-        if thisStem ~= "" && startsWith(stem, thisStem + "_")
-            isMatch(iRow) = true;
-        end
-    end
-end
-
-matchIdx = find(isMatch);
-
-if isempty(matchIdx)
-    error("combine_values_csv:NoMetadataMatch", ...
-        "No row in metadataCSV matched filename: %s", filename)
-end
-
-if numel(matchIdx) > 1
-    error("combine_values_csv:MultipleMetadataMatches", ...
-        "Multiple rows in metadataCSV matched filename: %s", filename)
-end
-
-metadataRow = metadataTable(matchIdx, :);
 
 end
 

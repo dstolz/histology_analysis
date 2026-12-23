@@ -16,9 +16,11 @@ function refreshTileImages(obj)
 % A tile with no picture on it -- a placeholder for a file that would not read
 % -- is left as it is, because a contrast change cannot make a file readable. A
 % change of channel can, and can fail to read where the last one did not; the
-% whole view is then redrawn. It is too should a picture somehow come back a
+% whole view is then redrawn, zoomed where it was. It is too should a picture somehow come back a
 % different size from the one on screen, instead of drawing pixels into the
-% wrong frame.
+% wrong frame. A placeholder whose file lacks the new channel as well only has
+% its message reworded. A tile that follows the Channel list names its channel in
+% its title, so the title moves with it.
 %
 % Records the render key on the way in, as RENDERSELECTION does, because what
 % is on screen afterwards is exactly what the settings now say.
@@ -59,19 +61,31 @@ for iTile = 1:numel(tiles)
     page = HistologyImageBrowser.tilePage(ax);
 
     if isnan(page)
-        img = obj.tilePixels(imagePath);
+        [img, imageSize, reason] = obj.tilePixels(imagePath);
     else
-        img = obj.tilePixels(imagePath, page);
+        [img, imageSize, reason] = obj.tilePixels(imagePath, page);
     end
 
-    if isempty(img) && ~(hasPicture && channelMoved)
+    if channelMoved && isnan(page)
+        retitle(obj, ax, row, imagePath);
+    end
+
+    if isempty(img) && ~hasPicture
+        reword_message(ax, reason);
+        continue
+    end
+
+    if isempty(img) && ~channelMoved
         continue
     end
 
     % The merge has three planes and a channel one, in the same frame, so only
-    % the height and width have to match.
-    if isempty(img) || ~hasPicture || ~isequal(size(img, 1:2), size(picture.CData, 1:2))
+    % the height and width have to match, here and in the file.
+    if isempty(img) || ~hasPicture || ~isequal(size(img, 1:2), size(picture.CData, 1:2)) ...
+            || ~isequal(imageSize, picture.UserData)
+        views = obj.zoomedViews();
         obj.renderSelection();
+        obj.restoreViews(views);
         return
     end
 
@@ -81,6 +95,36 @@ for iTile = 1:numel(tiles)
     if channelMoved
         colormap(ax, obj.tileColormap(page));
     end
+end
+
+end
+
+function retitle(obj, ax, row, imagePath)
+%RETITLE Name the channel now in a tile in its title, keeping the target mark.
+
+[title, label] = obj.tileHeading(row, imagePath);
+handle = findobj(ax, Tag = "tileTitle");
+
+if ~isscalar(handle)
+    return
+end
+
+handle.UserData = title;
+ax.UserData.Label = label;
+
+% MARKTILE writes the wording, and draws the marked tile's frame at 3 points and
+% the others' at 1.5.
+HistologyImageBrowser.markTile(ax, ax.LineWidth > 2);
+
+end
+
+function reword_message(ax, reason)
+%REWORD_MESSAGE Give a placeholder the reason its new channel is not there.
+
+handle = findobj(ax, Tag = "tileMessage");
+
+if isscalar(handle) && reason ~= ""
+    handle.String = [string(handle.UserData); reason];
 end
 
 end

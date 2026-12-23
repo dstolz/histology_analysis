@@ -188,13 +188,15 @@ end
 
 function text = describe_setting(name, value)
 %DESCRIBE_SETTING Render one preference, withholding anything that reads as a
-% secret. The report goes onto a public tracker, and the preference group is
-% shared with whatever else has ever written to it, so a stored token must not
-% ride along just because it happened to be saved under the same group. The
-% name is reported either way, because knowing a credential is set is itself a
-% fact a bug report may turn on.
+% secret, and the links to the section tracker: anyone holding the published
+% one can read the tab, and the other names the lab's spreadsheet. The report
+% goes onto a public tracker, and the preference group is shared with whatever
+% else has ever written to it, so a stored token must not ride along just
+% because it happened to be saved under the same group. The name is reported
+% either way, because knowing a credential is set is itself a fact a bug report
+% may turn on.
 
-if contains(name, ["credential", "password", "secret", "token", "apikey"], ...
+if contains(name, ["credential", "password", "secret", "token", "apikey", "url"], ...
         IgnoreCase = true)
     text = withheld(value);
     return
@@ -207,7 +209,9 @@ end
 function text = withheld(value)
 %WITHHELD Say whether a secret is set without saying what it is.
 
-if isempty(value) || (isscalar(string(value)) && strlength(string(value)) == 0)
+isText = ischar(value) || isstring(value);
+
+if isempty(value) || (isText && isscalar(string(value)) && strlength(string(value)) == 0)
     text = "(none)";
     return
 end
@@ -267,7 +271,41 @@ if isempty(obj.StatusHistory)
     return
 end
 
-lines = "  " + flipud(obj.StatusHistory(:));
+lines = "  " + hide_links(obj, flipud(obj.StatusHistory(:)));
+
+end
+
+function lines = hide_links(obj, lines)
+%HIDE_LINKS Take the tracker's address and key out of the status messages.
+% A tracker that could not be read is reported with the address it was asked
+% for, the key file, or the account the key is for. They are withheld from the
+% settings above for the same reason.
+
+keyFile = strtrim(string(obj.SheetCredentials));
+
+if keyFile ~= ""
+    lines = replace(lines, keyFile, "(key file withheld)");
+end
+
+% The key may since have been replaced by another, so a message about a key file
+% is also searched for any path to one.
+isAboutKey = contains(lines, ["key file", "service account", "service_account", ...
+    "not valid JSON", "credential"], IgnoreCase = true);
+
+if any(isAboutKey)
+    lines(isAboutKey) = regexprep(lines(isAboutKey), ...
+        "([A-Za-z]:[\\/]|\\\\|(?<!\S)[/~])[^\n]*?\.json", "(key file withheld)", ...
+        "ignorecase");
+end
+
+lines = regexprep(lines, "[\w.+-]+@[\w.-]*gserviceaccount\.com", "(account withheld)");
+lines = regexprep(lines, "https?://\S+", "(link withheld)");
+
+try
+    lines = replace(lines, gsheet.spreadsheetId(obj.SheetUrl), "(sheet withheld)");
+catch
+    % No sheet is set, or it is not one that has an ID to hide.
+end
 
 end
 

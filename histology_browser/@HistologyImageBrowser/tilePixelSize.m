@@ -1,8 +1,12 @@
-function pixelSize = tilePixelSize(obj, row, imagePath, imageSize)
-%TILEPIXELSIZE Microns per pixel of the image on a tile, or NaN when unknown.
-% The image's own calibration comes first. A composite PNG carries none, so an
-% image without one takes the projection's, provided the two are the same size
-% in pixels: they are then the same field of view at the same scale.
+function pixelSize = tilePixelSize(obj, row, imagePath, imageSize, frameSize, isMeasured)
+%TILEPIXELSIZE Microns per unit of a tile's axes, or NaN when unknown.
+% The axes are in the pixels of the image the section is measured on, which a
+% rendition exported at another size is laid over (DRAWIMAGETILE). So the
+% calibration of the image drawn comes first, times the number of its pixels
+% that one unit of the axes takes up. A composite PNG carries none, so an image
+% without one takes that of the image it is laid over, whose pixels the axes are
+% in already. An image that could not be laid over it, being of another shape,
+% is in its own pixels and has only its own calibration.
 %
 % Only a unit ImageJ wrote is believed. IMAGEJ_PIXEL_SIZE also accepts the bare
 % TIFF resolution tag, which most programs fill with a print density: 72 dots
@@ -13,40 +17,34 @@ function pixelSize = tilePixelSize(obj, row, imagePath, imageSize)
 %   row: Catalog row the tile shows.
 %   imagePath: Image file drawn on it, which LOADDISPLAYIMAGE has read.
 %   imageSize: Full resolution size of that image, [rows columns].
+%   frameSize: Size of the image the axes are in the pixels of, [rows columns].
+%   isMeasured: True when that is the image the section is measured on.
 %
 % Returns
-%   pixelSize: Pixel width in microns, NaN for an image that is not calibrated.
+%   pixelSize: Width in microns of one unit of the axes, NaN for an image that is
+%       not calibrated.
 %
-% See also DRAWSCALEBAR, DRAWIMAGETILE, LOADDISPLAYIMAGE, IMAGEJ_PIXEL_SIZE.
+% See also DRAWSCALEBAR, DRAWIMAGETILE, LOADDISPLAYIMAGE, MEASUREIMAGEPATH,
+% IMAGEJ_PIXEL_SIZE.
 
-pixelSize = file_pixel_size(obj, imagePath);
+pixelSize = file_pixel_size(obj, imagePath) * imageSize(2) / frameSize(2);
 
-if isfinite(pixelSize)
+if isfinite(pixelSize) || ~isMeasured
     return
 end
 
-projPath = string(row.ProjPath);
+measurePath = obj.measureImagePath(row);
 
-if projPath == "" || projPath == imagePath || ~isfile(projPath)
-    return
-end
-
-try
-    info = imfinfo(projPath);
-catch
-    return
-end
-
-if isequal([info(1).Height, info(1).Width], imageSize(1:2))
-    pixelSize = file_pixel_size(obj, projPath);
+if measurePath ~= "" && measurePath ~= imagePath
+    pixelSize = file_pixel_size(obj, measurePath);
 end
 
 end
 
 function pixelSize = file_pixel_size(obj, imagePath)
-%FILE_PIXEL_SIZE Read one file's calibration in microns, once.
+%FILE_PIXEL_SIZE Read one file's calibration in microns, once for each state of it.
 
-key = char(imagePath);
+key = char(HistologyImageBrowser.measureKey(imagePath));
 
 if isKey(obj.PixelSizes, key)
     pixelSize = obj.PixelSizes(key);
@@ -71,9 +69,9 @@ end
 
 function factor = microns_per(unit)
 %MICRONS_PER Microns in one of a unit, NaN for a unit that is not a length.
-% IMAGEJ_PIXEL_SIZE has already turned the common spellings, centimeters and
-% inches into "um". ImageJ can also write the micron sign as a \u00B5 escape,
-% and the Greek letter mu is a different character that looks the same.
+% IMAGEJ_PIXEL_SIZE has already turned the common spellings of the metric units,
+% the ones with a micron sign included, and inches into "um", and the size with
+% them. What is left is a unit it passes on as it was written.
 
 switch lower(unit)
     case {"um", "\u00b5m", "\u03bcm", string(char(956)) + "m"}

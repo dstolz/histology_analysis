@@ -11,7 +11,8 @@ function M = straighten_cortex2(tiffFile, opts)
 %     tiffFile        Path to input OME-TIFF file (char)
 %     opts            Struct with fields:
 %       refChannel        Reference channel index (default: 1)
-%       surfaceWindow     [min max] analysis window (μm, default: [-Inf Inf])
+%       surfaceWindow     [min max] analysis window (default: [-Inf Inf]). It is
+%                         applied in image pixels relative to surfaceXY, not in microns.
 %       numSegments       Number of profile segments (default: 50)
 %       polyOrder         Polynomial order for surface fit (default: 2)
 %       imgRotation       Rotation angle in degrees CCW (default: [])
@@ -116,7 +117,7 @@ for ch = 1:nChannels
 end
 
 imgRefProcessed = imgaussfilt(imgRef,20);
-adj = ThresholdAdjuster(imgRefProcessed,gca,1/max(imgRefProcessed(:)));
+adj = ThresholdAdjuster(imgRefProcessed,gca,1/double(max(imgRefProcessed(:))));
 pixIntensityThreshold = adj.ThresholdOriginal;
 
 ind = imgRefProcessed < pixIntensityThreshold;
@@ -124,6 +125,11 @@ ind(size(ind,1)-round(size(ind,1)/3):end,:) = false;
 rp = regionprops(ind, {'Area','PixelList','PixelIdxList','Centroid'});
 a = [rp.Area];
 rp(a < opts.minMaskArea) = [];
+if isempty(rp)
+    error('straighten_cortex2:NoRegion', ...
+        'No region below the threshold has at least minMaskArea (%g) pixels. Raise the threshold or lower minMaskArea.', ...
+        opts.minMaskArea);
+end
 
 if isempty(opts.surfaceXY)
     fprintf('Set reference point at surface\n')
@@ -133,7 +139,10 @@ if isempty(opts.surfaceXY)
     subtitle('Select x = 0 at surface');
     axis image;
     colorcet('L8');
-    clim([min(imgRef(:)), 0.2*max(imgRef(:))]);
+    lo = double(min(imgRef(:)));
+    hi = 0.2*double(max(imgRef(:)));
+    if hi <= lo, hi = max(double(max(imgRef(:))), lo+1); end
+    clim([lo hi]);
     [x,y] = ginput(1);
     opts.surfaceXY = [x y];
 end
@@ -143,11 +152,16 @@ dists = arrayfun(@(s) min(hypot(s.PixelList(:,1) - opts.surfaceXY(1), s.PixelLis
 rp = rp(i);
 x = rp.PixelList(:,1);
 xi = unique(x,'stable');
-yi = zeros(size(xi));
+yi = nan(size(xi));
 nind = ~ind;
 for i = 1:length(xi)
-    yi(i) = find(nind(:,i),1);
+    row = find(nind(:,xi(i)),1); % the surface in image column xi(i)
+    if ~isempty(row)
+        yi(i) = row;
+    end
 end
+xi(isnan(yi)) = [];
+yi(isnan(yi)) = [];
 x_surface = (xi-1);
 y_surface = (yi-1);
 

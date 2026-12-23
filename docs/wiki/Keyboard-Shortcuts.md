@@ -9,6 +9,10 @@ Every shortcut except `Esc` and `F1` uses a modifier, so typing in the search bo
 one. `Ctrl+A`, `Ctrl+Z`, `Ctrl+Home`, `Ctrl+End`, `Ctrl+Left` and `Ctrl+Right` go to the text field
 instead when a field was the last thing you clicked.
 
+While a dataset is loading, only `Esc` works. While a line or a point is being placed on a tile,
+no shortcut runs, and `Esc` cancels the placement. While you drag a line or its surface mark, no
+shortcut works; the save keys say to release the mouse first.
+
 ### Sections
 
 | Keys | Action |
@@ -21,6 +25,7 @@ instead when a field was the last thing you clicked.
 | `Ctrl+Shift+R` | Clear every filter |
 | `Ctrl+L` | Load the dataset |
 | `Ctrl+Shift+E` | Export the selected sections to the workspace |
+| `Ctrl+Shift+X` | Export the selected sections' profiles to CSV files |
 
 ### Review
 
@@ -38,9 +43,10 @@ instead when a field was the last thing you clicked.
 | `Ctrl+D` | Draw a new line over the marked section |
 | `Ctrl+S` | Save the ROI and remeasure its profile |
 | `Ctrl+Z` | Discard unsaved ROI changes |
-| `Esc` | Leave ROI editing |
+| `Esc` | Leave ROI editing; while a line or point is being placed, cancel the placement only |
 | `Ctrl+B` | Find the brain surface in the profile and mark it |
 | `Ctrl+Shift+B` | Click on the image to mark the brain surface |
+| `Ctrl+Shift+S` | Save the ROI and edit the same one on the next section |
 
 ### Display
 
@@ -58,6 +64,7 @@ instead when a field was the last thing you clicked.
 | `Ctrl+Shift+P` | Hide or show the display controls above the tiles |
 | `Ctrl+H` | Hide or show the data column and the display row together |
 | `Ctrl+O` | Redraw the view in a normal figure |
+| `Ctrl+Shift+O` | Open the marked section's image and ROIs in Fiji |
 | `Ctrl+P` | Export the view to an image file |
 | `Ctrl+Shift+F` | Open the folder holding the marked section's image |
 

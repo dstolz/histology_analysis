@@ -33,7 +33,7 @@ classdef ThresholdAdjuster < handle
             obj.ImageNorm = (Igray - min(Igray(:))) / (max(Igray(:)) - min(Igray(:)));
 
             if nargin == 3 && ~isempty(startThreshold)
-                obj.Threshold = startThreshold;
+                obj.Threshold = double(startThreshold); % an integer class would round each step away
             else
                 % Default threshold via Otsu
                 obj.Threshold = graythresh(obj.ImageNorm);
@@ -100,7 +100,10 @@ classdef ThresholdAdjuster < handle
             end
 
             colorcet('L8');
-            clim([min(obj.OriginalImage(:)), 0.2*max(obj.OriginalImage(:))]);
+            lo = double(min(obj.OriginalImage(:)));
+            hi = 0.2*double(max(obj.OriginalImage(:)));
+            if hi <= lo, hi = max(double(max(obj.OriginalImage(:))), lo+1); end
+            clim([lo hi]);
             axis(obj.Ax, 'image', 'off');
             hold(obj.Ax, 'on');
             % Compute mask and boundaries

@@ -51,13 +51,19 @@ experiment freely.
    ```matlab
    launch_histology_browser("D:/MyHistology/", metadataCSV = "D:/MyHistology/Trackers - Sections.csv")
    ```
-3. **Draw a line on each section.** Set **Sort by** to `Status` and step through with
-   **Ctrl+Down**. On a section with no line yet, press **Ctrl+E** (Edit ROI); a new line is
-   placed across the image. Drag it into place, or draw it with **Ctrl+D**, then press
-   **Ctrl+S** (Save ROI).
-4. **Review each line.** For each section:
+3. **Draw a line on each section.** Under **Show**, choose **No ROI yet**, and step through with
+   **Ctrl+Down**. Press **Ctrl+D** (Draw Line) and drag the line out. A new line is saved as soon
+   as you release. (**Ctrl+E**, Edit ROI, also works: it places a line across the image and saves
+   it at once, so drag it into place and press **Ctrl+S**.) Do not leave a placed line where it
+   landed: it is exported like any measurement.
+4. **Review each line.** Set **Show** back to **All sections**. For each section:
    - check that the line crosses the region you meant;
-   - check the **surface (auto)** tick, if you've run **Detect**.
+   - check the **surface (auto)** tick. To change it, see
+     [Align profiles to the brain surface](#align-profiles-to-the-brain-surface).
+
+You can also draw the lines in Fiji with `histology_browser/fiji/MACRO_Batch_LineMeasure.ijm`
+(**Plugins > Macros > Run...**), on the `_proj.tif` files. Then load the folder. A line drawn in
+Fiji has no surface mark until you add one.
 
 Draw lines starting **outside** the tissue. That gives the surface detector a background-to-tissue
 step to find, and gives every profile the same orientation.
@@ -88,17 +94,24 @@ step to find, and gives every profile the same orientation.
    - **Redraw it from scratch:** set **Width px** if needed, press **Ctrl+D** (Draw Line), and
      drag the new line out.
 4. Press **Ctrl+S** (Save ROI). This rewrites the `.roi` and **remeasures** the profile from the
-   full-resolution projection. The line turns green and shows `SAVED TO DISK`.
-5. Changed your mind before saving? Press **Ctrl+Z** (Revert).
+   full-resolution projection. The line turns green and shows `SAVED TO DISK`. The previous
+   versions of the files are kept in `.roi_backup` beside them.
+5. Changed your mind before saving? Press **Ctrl+Z** (Revert). Already saved? Choose
+   **Display > ROI Editing > Undo Last Save**.
+
+To go through many sections, press **Ctrl+Shift+S** (Save and Next) instead of **Ctrl+S**: it
+saves and opens the same ROI on the next section.
+
+To take a line off a section altogether, choose **Display > ROI Editing > Remove ROI...**.
 
 ---
 
 ## Measure a second region on the same section
 
 1. Select **exactly one** section and press **Ctrl+N** (Add ROI). A new key (`B`, then `C`, …)
-   is created and editing starts on a new line for it.
-2. Drag it into place, or draw it with **Ctrl+D**, then press **Ctrl+S**. The new sidecars are
-   `<stem>_proj_B_roi.roi` and `<stem>_proj_B_values.csv`.
+   is created, a starting line for it is placed and **saved at once**, and editing starts on it.
+   The new files are `<stem>_proj_B_roi.roi` and `<stem>_proj_B_values.csv`.
+2. Drag the line into place, or draw over it with **Ctrl+D**, then press **Ctrl+S**.
 3. Click **Name ROIs...** and give the keys meaningful names, for example `A` = `ACx` and
    `B` = `S1`. The names apply to every section and are remembered. No files are renamed.
 4. **Ctrl+Shift+N** moves between a section's ROIs.
@@ -115,25 +128,41 @@ step to find, and gives every profile the same orientation.
      **Ctrl+Shift+B** and click the surface on the image.
    - If the edge genuinely can't be seen, **Clear** it. An unmarked trace is visibly unaligned,
      but a wrong mark would silently shift it.
-3. Press **Ctrl+S** to save. This writes `<roi>_surface.json` beside the `.roi`.
-4. Repeat for the other sections. **Ctrl+Down** moves to the next one.
+3. Press **Ctrl+S** to save. This writes `<roi>_surface.json` beside the `.roi`. If you have not
+   moved the line, only that file is written.
+4. Repeat for the other sections. **Ctrl+Shift+S** saves and opens the next one. **Show > No
+   surface mark** lists what is left.
 5. Select them all and set **Distance** to `From brain surface`. Every trace now has its own
    surface at 0. The plot says how many traces had no mark.
 
 Detect also runs by itself whenever you **draw a new line**.
 
+To run the detector on every line under a folder at once, try it first without writing marks:
+
+```matlab
+T = batch_detect_brain_surface("D:/MyHistology/", DryRun = true);   % report only
+T = batch_detect_brain_surface("D:/MyHistology/");                  % write the marks
+```
+
+Marks you placed by hand are kept unless you pass `Overwrite = "all"`. Both runs write their results
+table to `surface_detection_<time>.csv` in the folder (`OutputCsv = ""` writes none). Load the
+dataset again afterwards.
+
 ---
 
 ## Find sections that still need work
 
-- **No profile yet:** set **Sort by** to `Status`. Rows showing `image only` have an image but no
-  profile.
-- **Not measured yet:** with a Sheets tracker, open **Columns...** and add **Meas**. It shows a
-  tick for measured sections.
-- **No atlas plate:** tiles show `plate n/a` when the tracker has no plate for a section.
+- **No ROI, no profile, or no surface mark:** choose it under **Show** in **Look Up**.
+- **Not marked measured yet:** with a Sheets tracker, open **Columns...** and add **Meas**. It
+  shows a tick for measured sections.
+- **No atlas plate:** tiles show `plate n/a` when the tracker has no plate for a section. Choose
+  **(none)** in the **Atlas plate** list to see them all. A plate typed as, say, `28-29` is
+  reported on the tile as not a number.
+- **Files left out, or a doubtful tracker match:** **Show > Pairing or tracker notes**, then add
+  the **Pairing** and **TrackerRow** columns.
 - **Name doesn't parse:** `unparsed name` in Status. See
   [Use your own filename convention](#use-your-own-filename-convention).
-- **Hide everything unmeasured:** tick **Only with profiles**.
+- **Hide sections with no profile:** tick **Only with profiles**.
 
 ---
 
@@ -163,11 +192,13 @@ This needs the **Sheets API** tracker with a key that has **Editor** access. Set
 [Section Tracker](Section-Tracker#option-c-reading-and-writing-over-the-sheets-api).
 
 1. Once per spreadsheet, choose **Dataset > Google Sheet Tracker > Prepare Sheet for Writing...**
-   and confirm. This adds the `Row UID`, `Last Updated` and `Measured` columns.
+   and confirm. This adds the `Row UID`, `Last Updated` and `Measured` columns. Then load the
+   dataset again (**Ctrl+L**).
 2. Select the sections. A run from one slide can be selected together.
 3. Press **Ctrl+M**. Pressing it again once everything selected is marked clears them.
 
-The catalog updates in place, and the selection stays where it was.
+The catalog updates in place, and the selection stays where it was. If someone changed a row's
+review in the sheet since you loaded, the browser asks before overwriting it.
 
 ---
 
@@ -184,8 +215,8 @@ The catalog updates in place, and the selection stays where it was.
 4. Use the names `SubjectID`, `SampleID`, `SectionID`, `Hemisphere`, `Stain`, `ZPlane`,
    `DateCode`, `ImageNumber`, `Protocol`, `Series` for fields you want as catalog columns and
    filters.
-5. Save and reload. The pattern is remembered. **Restore Default** returns to the built-in
-   convention.
+5. Click **Apply**, then load the dataset again (**Ctrl+L**). The pattern is remembered.
+   **Restore Default** returns to the built-in convention.
 
 Don't include `_proj`, `_mid`, `_composite`, `_roi` or `_values` in the pattern. They are
 stripped first.
@@ -200,7 +231,8 @@ stripped first.
 3. Decide where the profile plot goes (**Profiles**: `Below images`, `Right of images`, `Hidden`,
    …) and its **Size %**.
 4. Get the figure out in one of two ways:
-   - **Export View** (Ctrl+P) saves straight to an image file.
+   - **Export View** (Ctrl+P) saves the tiles and the plot, as on screen, straight to an image
+     file.
    - **Open in Figure** (Ctrl+O) redraws the view in a normal MATLAB figure. There you can
      adjust fonts and labels and use `exportgraphics`.
 
@@ -219,33 +251,36 @@ the view.
 ```matlab
 T = histology;
 figure; hold on
+unit = "";
 for i = 1:height(T)
     P = T.Profile{i};
     if height(P) == 0, continue, end
     x = P.Distance;
-    if isfinite(T.SurfaceOffset(i)) && T.RoiLength(i) > 0   % align to the surface mark, if any
-        f = min(max(T.SurfaceOffset(i) / T.RoiLength(i), 0), 1);
-        x = x - (x(1) + f * (x(end) - x(1)));
+    if isfinite(T.SurfaceDistance(i))                        % align to the surface mark, if any
+        x = x - T.SurfaceDistance(i);
     end
     plot(x, P.Intensity, DisplayName = T.SubjectID(i) + " " + T.SectionID(i) + " " + T.ROIName(i))
+    unit = P.Properties.VariableUnits{1};
 end
-xlabel("distance (" + T.PixelUnit(1) + ")"); ylabel("intensity"); legend(Interpreter = "none")
+xlabel("distance (" + unit + ")"); ylabel("intensity"); legend(Interpreter = "none")
 ```
 
-`SurfaceOffset` and `RoiLength` are both **in pixels**, measured along the line. `Distance` is
-in `PixelUnit` (µm when the image is calibrated). The code above converts the mark to a fraction
-of the line and places it on the profile's own distance axis. That is the same mapping the
-browser uses for **Distance > From brain surface** (`readProfile.m`), so the two agree.
+`Distance` is in the unit on its own column (`T.Profile{i}.Properties.VariableUnits{1}`), and
+`SurfaceDistance` is the surface mark already on that axis. `SurfaceOffset` and `RoiLength` are
+**in pixels**, measured along the line. The code assumes every row is in the same unit.
 
 To keep the export for later: `save("histology_profiles.mat", "histology")`.
+
+For R, Python or a spreadsheet, use **Dataset > Export Profiles to File...** (Ctrl+Shift+X)
+instead. It writes CSV files; see [the exported files](Histology-Browser#the-exported-files).
 
 ---
 
 ## Crop a section to its ROI
 
 `crop_roi_image` cuts an image down to a line ROI's band (the line and its width) and saves it
-beside the original as `<name>_roiCropped.tif`. Every page is cropped, and the data class and
-calibration are kept.
+beside the original as `<name>_roiCropped`, with the original's extension. Every page of a TIFF
+is cropped, and the data class and calibration are kept.
 
 ```matlab
 C = crop_roi_image(projPath, roiPath);                     % bounding box, pixels unchanged
@@ -270,17 +305,20 @@ C = crop_roi_image(projPath, roiPath, rotate = true, padding = 50, suffix = "_AC
   - `C.surfacePoint` gives the surface mark's position in the crop.
 - **Past the image edge.** Padding that runs past the image edge is filled with `fillValue` and
   counted in `C.nOutside`. It is never extrapolated.
-- **Existing files.** An existing crop is not replaced unless you pass `overwrite = true`.
+- **Existing files.** An existing crop is not replaced unless you pass `overwrite = true`. The
+  original image is never replaced, even then; an empty `suffix` needs another `outputFolder`.
+- **Surface mark.** A mark left from an earlier line is not used, with a warning.
 
-From a **workspace export**, set **Display** to the projection before exporting, so `ImagePath`
-is the image the ROIs are in. Then run:
+The browser does not list files ending in `_roiCropped`.
+
+From a **workspace export**, `MeasuredImagePath` is the image the ROIs are in:
 
 ```matlab
 T = histology;
-for i = find(T.RoiState ~= "none")'
+for i = find(T.RoiState ~= "none" & T.MeasuredImagePath ~= "")'
     roi = struct("x1", T.RoiX1(i), "y1", T.RoiY1(i), "x2", T.RoiX2(i), "y2", T.RoiY2(i), ...
         "strokeWidth", T.RoiWidth(i), "surface", T.SurfaceOffset(i));
-    crop_roi_image(T.ImagePath(i), roi, rotate = true, suffix = "_" + T.ROIKey(i) + "_roiCropped");
+    crop_roi_image(T.MeasuredImagePath(i), roi, rotate = true, suffix = "_" + T.ROIKey(i) + "_roiCropped");
 end
 ```
 
@@ -290,7 +328,8 @@ The ROI key goes into the suffix so that sections with several ROIs get one file
 
 ## Compare treatment groups in the ECM Browser
 
-1. **Export** the sections (previous recipe) and join your group labels, for example a
+1. **Export** the sections to the workspace
+   ([Get profiles into MATLAB](#get-profiles-into-matlab-and-plot-them-yourself)) and join your group labels, for example a
    `Treatment` column matched on `SubjectID` and `Hemisphere` with `outerjoin`.
 2. **Prepare and launch:**
    ```matlab
@@ -314,21 +353,28 @@ The ROI key goes into the suffix so that sections with several ROIs get one file
 
 ## Save an ECM view so you can rebuild it later
 
-- **Same session or later:** in **Configurations**, click **Save**. The view is stored under a
-  descriptive name and survives restarts. Per-group colors aren't included.
+- **Same session or later:** in **Configurations**, click **Save**. The view is stored under an
+  automatic name and survives restarts. Pick a name and click **Load** to restore it, or
+  **Delete** to remove it. Per-group colors aren't included.
 - **In a script:** click **Copy code** in the toolbar and paste into your analysis script. It
-  contains the `B.setFilter`, `B.setTiling` and `B.setComparison` calls, plus `B.refresh()`, that
-  rebuild exactly this view. `S_ECManalysis.m` has examples.
+  starts with `B.resetView()`, then makes the calls that rebuild this view. `S_ECManalysis.m` has
+  examples.
 - **In a methods section:** click **Copy summary** for a plain-language account of every setting.
+- **As files:** click **Export bundle...** for the plot, the data behind it, the summary and the
+  commands, under one name.
 
 ---
 
 ## Run the R statistics
 
 1. **Save** the joined table: `save("D:/Data/histology_full.mat", "histology")`.
-2. **Export** the CSVs: `ecm_export_for_r("D:/Data/histology_full.mat", "D:/Data")`.
+2. **Export** the CSVs, under the names the R script reads:
+   ```matlab
+   ecm_export_for_r("D:/Data/histology_full.mat", "D:/Data", BaseName = "ECM Projects - GM6001")
+   ```
 3. **Edit** `ECM_Analysis/ecm_analysis.R`:
    - set `DATA_DIR` to your folder;
+   - set `INCLUDE_ONLY` to `TRUE` to analyze only the sections with `IncludeInAnalysis = TRUE`;
    - check that the file names, treatment levels and the alignment/smoothing constants match
      your MATLAB settings.
 4. **Install** the packages if needed:

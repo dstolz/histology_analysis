@@ -8,7 +8,7 @@ function setNormalization(obj, mode, window, options)
     % The mode, the sections it pools, and the window it is measured
     % over only mean anything together, so they are set together: the
     % one call a script needs to put a figure on the scale it should be
-    % read on.
+    % read on. Either end of the window can be infinite.
 
     arguments
         obj
@@ -27,9 +27,9 @@ function setNormalization(obj, mode, window, options)
             "Scope must be one of: %s", strjoin(obj.NormalizeScopes, ", "))
     end
 
-    if ~all(isfinite(window)) || window(2) <= window(1)
+    if any(isnan(window)) || window(2) <= window(1)
         error("ECMBrowser:EmptyReferenceWindow", ...
-            "The reference window must run from one finite depth to a larger one.")
+            "The reference window must run from one depth to a larger one.")
     end
 
     obj.NormalizeDropDown.Value = mode;

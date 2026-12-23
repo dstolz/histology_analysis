@@ -22,7 +22,8 @@ function R = read_imagej_roi(roiPath)
 %      - typeName: Human readable ROI type.
 %      - isLine: True for a straight line ROI.
 %      - x1,y1,x2,y2: Line endpoints (straight line ROIs only).
-%      - strokeWidth: Line width in pixels used for profile averaging.
+%      - strokeWidth: Line width in pixels used for profile averaging, 0 when
+%        the file stores none.
 %      - bounds: [left top width height] bounding box.
 %      - x,y: Vertex coordinates for polygon/polyline types.
 %      - name: ROI name stored in the file, when present.
@@ -70,7 +71,7 @@ bottom = be_int16(bytes, 12);
 right = be_int16(bytes, 14);
 
 nCoordinates = be_int16(bytes, 16);
-R.strokeWidth = be_int16(bytes, 34);
+R.strokeWidth = stroke_width(bytes);
 R.options = be_int16(bytes, 50);
 
 % ImageJ stores pixel coordinates with a 0-based origin; MATLAB images are
@@ -140,6 +141,26 @@ end
 
 x = arrayfun(@(k) be_int16(bytes, 64 + 2 * (k - 1)), (1:nCoordinates)') + left + 1;
 y = arrayfun(@(k) be_int16(bytes, 64 + 2 * (nCoordinates + k - 1)), (1:nCoordinates)') + top + 1;
+
+end
+
+function width = stroke_width(bytes)
+%STROKE_WIDTH Read the line width as Fiji does.
+% The header holds a whole number, and the second header the width itself. The
+% second is the one Fiji uses when it is there, so a width of 0.5 is not 0.
+
+width = be_int16(bytes, 34);
+header2 = be_int32(bytes, 60);
+
+if header2 <= 0 || header2 + 40 > numel(bytes)
+    return
+end
+
+exact = be_single(bytes, header2 + 36);
+
+if isfinite(exact) && exact > 0
+    width = exact;
+end
 
 end
 

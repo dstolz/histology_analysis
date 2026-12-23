@@ -1,6 +1,7 @@
 function refreshFilterChoices(obj)
 %REFRESHFILTERCHOICES Repopulate the filter lists from the loaded catalog.
-% Selections that still exist after a reload are preserved.
+% Selections that still exist after a reload are preserved. A list ends with an
+% entry for the sections that have no value, when there are any.
 
 if height(obj.Catalog) == 0
     obj.SubjectList.Items = {};
@@ -18,25 +19,32 @@ set_items(obj.PlateList, unique_plate_labels(obj.Catalog.AtlasPlate));
 end
 
 function labels = unique_labels(values)
-%UNIQUE_LABELS Sorted, non-empty unique values as a cellstr.
+%UNIQUE_LABELS Sorted unique values as a cellstr, blanks as one last entry.
 
 values = string(values);
-values = values(~ismissing(values) & values ~= "");
-labels = cellstr(unique(values));
+isBlank = ismissing(values) | values == "";
+labels = with_blank_entry(cellstr(unique(values(~isBlank))), any(isBlank));
 
 end
 
 function labels = unique_plate_labels(plates)
-%UNIQUE_PLATE_LABELS Sorted atlas plate numbers as a cellstr.
+%UNIQUE_PLATE_LABELS Sorted atlas plate numbers as a cellstr, blanks as one last entry.
 
-plates = plates(~isnan(plates));
+isBlank = isnan(plates);
+labels = with_blank_entry(cellstr(string(unique(plates(~isBlank)))), any(isBlank));
 
-if isempty(plates)
-    labels = {};
-    return
 end
 
-labels = cellstr(string(unique(plates)));
+function labels = with_blank_entry(labels, hasBlank)
+%WITH_BLANK_ENTRY Add the entry for sections with no value to a list of labels.
+
+if isempty(labels)
+    labels = {};
+end
+
+if hasBlank
+    labels{end + 1} = char(HistologyImageBrowser.NoValueLabel);
+end
 
 end
 

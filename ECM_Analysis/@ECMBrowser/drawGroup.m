@@ -39,7 +39,10 @@ function h = drawGroup(obj, ax, x, Y, idx, cols, series)
             obj.tipSource(h(end), rows, true);
 
         case "metric summary"
-            v = section_metrics(x, Y(:, cols), string(obj.MetricDropDown.Value));
+            s = obj.groupSummary(x, Y(:, cols));
+            v = s.Values;
+            obj.countShort(s);
+            obj.countBand(s);
 
             % One point per section at the sub-group's own place on the
             % axis, spread across it so that two sections of the same
@@ -60,18 +63,16 @@ function h = drawGroup(obj, ax, x, Y, idx, cols, series)
 
             % The sub-group's mean ruled through its points, with whatever
             % the Error band control names drawn up and down from it.
-            [m, lo, hi] = obj.metricBand(v);
-
-            if isfinite(lo) && isfinite(hi)
-                h(end+1) = line(ax, [center center], [lo hi], ...
+            if isfinite(s.Lo)
+                h(end+1) = line(ax, [center center], [s.Lo s.Hi], ...
                     Color = sty.Color, ...
                     LineWidth = 1.5, ...
                     HandleVisibility = "off");
                 roles(end+1) = "rule";
             end
 
-            if isfinite(m)
-                h(end+1) = line(ax, center + half * [-1 1], [m m], ...
+            if isfinite(s.Mean)
+                h(end+1) = line(ax, center + half * [-1 1], [s.Mean s.Mean], ...
                     Color = sty.Color, ...
                     LineWidth = 2, ...
                     HandleVisibility = "off");
@@ -108,27 +109,40 @@ function h = drawGroup(obj, ax, x, Y, idx, cols, series)
                 end
             end
 
-            M = Y(:, cols);
-            n = sum(isfinite(M), 2);
-            m = mean(M, 2, "omitnan");
-            [lo, hi] = obj.bandOf(M, n, m);
+            s = obj.groupSummary(x, Y(:, cols));
+            obj.countBand(s);
 
-            banded = n >= 2 & isfinite(m) & isfinite(lo) & isfinite(hi);
+            % One patch per unbroken run of depths, so that the band is not
+            % carried across depths where there is nothing to take it from.
+            step = diff([false; isfinite(s.Lo); false]);
+            from = find(step == 1);
+            to = find(step == -1) - 1;
 
-            if any(banded)
-                xb = x(banded);
-                lob = lo(banded);
-                hib = hi(banded);
+            for iRun = 1:numel(from)
+                xb = x(from(iRun):to(iRun));
+                lob = s.Lo(from(iRun):to(iRun));
+                hib = s.Hi(from(iRun):to(iRun));
 
                 h(end+1) = fill(ax, [xb; flipud(xb)], [lob; flipud(hib)], ...
                     sty.Color, ...
                     FaceAlpha = 0.2, ...
                     EdgeColor = "none", ...
-                    HandleVisibility = "off");
-                roles(end+1) = "band";
+                    HandleVisibility = "off"); %#ok<AGROW>
+                roles(end+1) = "band"; %#ok<AGROW>
             end
 
-            h(end+1) = plot(ax, x(n >= 1), m(n >= 1), ...
+            % From the first depth with a mean to the last, broken where
+            % there is none between them. A group with no mean anywhere is
+            % drawn at NaN, which shows nothing.
+            held = find(s.N >= 1);
+
+            if isempty(held)
+                reach = 1:numel(x);
+            else
+                reach = held(1):held(end);
+            end
+
+            h(end+1) = plot(ax, x(reach), s.Mean(reach), ...
                 Color = sty.Color, ...
                 LineStyle = sty.LineStyle, ...
                 LineWidth = 2, ...
@@ -137,7 +151,7 @@ function h = drawGroup(obj, ax, x, Y, idx, cols, series)
             obj.tipSource(h(end), idx(cols), false);
 
             if marked
-                obj.markCurve(h(end), sty, m(n >= 1));
+                obj.markCurve(h(end), sty, s.Mean(reach));
             end
     end
 

@@ -28,7 +28,7 @@ function I_out = straightenLine(I, x, y, options)
 %     constructed at each point, of length 'width'. Image intensity is sampled
 %     using bilinear interpolation at each subpixel location along this line.
 %     The orientation of the sampling line is determined by the direction of
-%     the polyline at each point.
+%     the polyline at each point. Samples outside the image count as 0.
 %
 %   Example:
 %     I_out = straightenLine(I, x, y, width = 30, align = 'top');

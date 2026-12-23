@@ -3,7 +3,7 @@ classdef HistdbClientTest < matlab.unittest.TestCase
     %
     %   Needs the lab database client (the submodule
     %   external/CarasLabDB-client, MATLAB R2024b or later); skipped without
-    %   it. Everything runs against labclient.FakeBackend in a temporary
+    %   it, and in a run that keeps it off (HISTDB_NO_CLIENT=1). Everything runs against labclient.FakeBackend in a temporary
     %   preference store, a fake vault and a temporary client folder, so no
     %   server is needed and nothing of the user's is touched.
 
@@ -16,6 +16,8 @@ classdef HistdbClientTest < matlab.unittest.TestCase
     methods (TestClassSetup)
         function needTheClient(tc)
             old = string(getenv("HISTDB_NO_CLIENT"));
+            tc.assumeNotEqual(old, "1", ...
+                "This run keeps the lab database client off (HISTDB_NO_CLIENT=1).");
             setenv("HISTDB_NO_CLIENT", "");
             tc.addTeardown(@() setenv("HISTDB_NO_CLIENT", char(old)));
             tc.assumeTrue(histdb.available(Refresh = true), ...
@@ -25,6 +27,8 @@ classdef HistdbClientTest < matlab.unittest.TestCase
 
     methods (TestMethodSetup)
         function isolate(tc)
+            fallback = histdb_test_fallback();   % histdb.backfill looks there too
+            tc.addTeardown(@() delete(fallback));
             [tc.Fake, tc.Restore, tc.Top] = histdb_test_client();
             tc.addTeardown(@() tc.cleanUp());
         end
@@ -499,7 +503,12 @@ classdef HistdbClientTest < matlab.unittest.TestCase
         end
 
         function theSenderStartsWithoutAWindow(tc)
-            tc.verifyTrue(histdb.start(), "with the client, start is the client's own (a timer; none while a test sends by hand)");
+            % The client makes no timer while a test sends by hand, so what is
+            % looked at is whether it was asked to start one.
+            tc.verifyFalse(startsTheSender(@() histdb.capturing()), "asking whether records are kept starts nothing");
+            tc.verifyTrue(startsTheSender(@() histdb.start()), "start is the client's own");
+            run = tc.oneRun();
+            tc.verifyTrue(startsTheSender(@() run.finish()), "a script that kept a record has no window to send it");
         end
 
         function theImageBrowserShowsTheLampAndTheDatabaseWindow(tc)
@@ -516,9 +525,175 @@ classdef HistdbClientTest < matlab.unittest.TestCase
             tc.verifyTrue(any(arrayfun(@(b) b.Action == "toggleDataColumn" && b.Key == "l" ...
                 && isequal(b.Modifier, ["control", "shift"]), keys)), "the data column is Ctrl+Shift+L");
         end
+
+        function nothingIsSentFromTheStartOfARunToItsEnd(tc)
+            tc.assertFalse(labclient.Sync.suspended());
+            waiting = tc.oneRun();
+            waiting.finish();
+            tc.verifyFalse(labclient.Sync.suspended(), "a finished run holds nothing");
+
+            run = tc.oneRun();
+            tc.verifyTrue(labclient.Sync.suspended());
+            res = histdb.flush(Budget = 5);
+            tc.verifyEqual(res.sent, 0);
+            labclient.Sync.tick();
+            tc.verifyEqual(labclient.Outbox.stateOf(waiting.RunId), "pending", "the timer sends nothing either");
+            run.finish();
+            tc.verifyFalse(labclient.Sync.suspended());
+
+            batch = histdb.suspend();                 % a batch's own hold around its run
+            run = tc.oneRun();
+            run.fail(MException("test:boom", "boom"));
+            tc.verifyTrue(labclient.Sync.suspended(), "the run gives back its own hold, not the batch's");
+            clear batch
+            tc.verifyFalse(labclient.Sync.suspended());
+
+            run = tc.oneRun();                        % left by an error, never finished
+            tc.verifyTrue(labclient.Sync.suspended());
+            clear run
+            tc.verifyFalse(labclient.Sync.suspended());
+        end
+
+        function theRecordIsTheSameWhenItsFolderIsReachedByAnotherPath(tc)
+            run = tc.oneRun();
+            file = run.finish();
+            [~, name, ext] = fileparts(file);
+            copy = string(fullfile(tc.Top, name + ext));
+            copyfile(file, copy);
+            aged = java.io.File(char(copy));
+            aged.setLastModified(1.6e12);             % another time than the original's
+            movefile(fullfile(tc.Top, "analysis"), fullfile(tc.Top, "moved"));
+            tc.verifyEqual(statusOf(copy), "unchanged", "one digest, though the original is nowhere here");
+            moved = string(fullfile(tc.Top, "moved", ".provenance", name + ext));
+            tc.verifyEqual(statusOf(moved), "unchanged");
+
+            rec = jsondecode(fileread(copy));
+            [b, ~] = labclient.Outbox.read(run.RunId);
+            own = b.record.outputs(string({b.record.outputs.artifact_id}) == string(rec.record_artifact_id));
+            tc.assertNumElements(own, 1);
+            tc.verifyEqual(own.path, file);
+            tc.verifyEqual(own.sha256, labclient.fileSha256(copy));
+            d = dir(copy);
+            tc.verifyEqual(own.bytes, double(d.bytes));
+        end
+
+        function aRecordThatDoesNotSayWhereItWasPutIsKeptAsItAlwaysWas(tc)
+            s = labclient.Settings.load();
+            s.Enabled = false;
+            labclient.Settings.save(s);
+            run = tc.oneRun();
+            file = run.finish();
+            rec = jsondecode(fileread(file));         % as records were written before these members were
+            rec = rmfield(rec, ["record_file", "removed"]);
+            rec.outputs = {rmfield(rec.outputs, "not_hashed")};
+            rec.inputs = {rmfield(rec.inputs, ["not_hashed", "changed_since_read"])};
+            fid = fopen(file, "w");
+            fwrite(fid, unicode2native(jsonencode(rec, PrettyPrint = true), "UTF-8"));
+            fclose(fid);
+            s.Enabled = true;
+            labclient.Settings.save(s);
+
+            r = histdb.backfill(tc.Top);
+            tc.verifyEqual([r.found r.queued r.failed], [1 1 0]);
+            [b, ~] = labclient.Outbox.read(run.RunId);
+            tc.verifyTrue(labclient.Bundles.isSealed(b));
+            own = b.record.outputs(string({b.record.outputs.artifact_id}) == string(rec.record_artifact_id));
+            tc.assertNumElements(own, 1, "its file is beside the outputs here: it is an output");
+            there = labclient.Bundles.snapshot(file);
+            tc.verifyEqual(own.path, file);
+            tc.verifyEqual(own.bytes, there.bytes);
+            tc.verifyEqual(own.mtime, there.mtime, "the time of the file on disk, as before");
+            tc.verifyEqual(statusOf(file), "unchanged");
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "done");
+        end
+
+        function backfillFindsARecordKeptWithTheBackups(tc)
+            s = labclient.Settings.load();
+            s.Enabled = false;
+            labclient.Settings.save(s);
+            copy = tc.writeFile("SUBJ-1/s1/.roi_backup/a.roi.20260101T000000.bak", "r");
+            run = histdb.Run("histology_analysis/roi_remove");   % a removal: the backups are its only files
+            run.output(copy, Kind = "roi_backup");
+            file = run.finish();
+            tc.verifyEqual(string(fileparts(file)), ...
+                string(fullfile(tc.Top, "SUBJ-1", "s1", ".roi_backup", ".provenance")));
+            s.Enabled = true;
+            labclient.Settings.save(s);
+
+            r = histdb.backfill(tc.Top);
+            tc.verifyEqual([r.found r.queued r.failed], [1 1 0]);
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "done");
+        end
+
+        function aRunWithAMissingOutputIsStillSent(tc)
+            run = tc.oneRun();
+            missing = string(fullfile(tc.Top, "analysis", "never_written.csv"));
+            run.output(missing, Kind = "test_output");
+            tc.verifyWarning(@() run.finish(), "histdb:Provenance");
+            [b, ~] = labclient.Outbox.read(run.RunId);
+            tc.verifyTrue(labclient.Bundles.isSealed(b), "every output it names can be hashed");
+            tc.verifyFalse(any(string({b.record.outputs.path}) == missing));
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "done");
+        end
+
+        function backfillSaysTheRecordsAreSentWhileMatlabStaysOpen(tc)
+            s = labclient.Settings.load();
+            s.Enabled = false;
+            labclient.Settings.save(s);
+            run = tc.oneRun();
+            run.finish();
+            s.Enabled = true;
+            labclient.Settings.save(s);
+
+            top = tc.Top;
+            said = string(evalc("histdb.backfill(top);"));
+            tc.verifySubstring(said, "Looking for provenance records under " + top);
+            tc.verifySubstring(said, "1 put in the outbox now");
+            tc.verifySubstring(said, "while this MATLAB stays open");
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "pending");
+
+            r = histdb.backfill(top);
+            tc.verifyFalse(contains(r.message, "stays open"), "nothing was put there this time");
+        end
+
+        function aFileThatCouldNotBeHashedHereIsHashedByTheClient(tc)
+            % as a run records an output another program held when the run ended
+            s = labclient.Settings.load();
+            s.Enabled = false;
+            labclient.Settings.save(s);
+            run = tc.oneRun();
+            file = run.finish();
+            rec = jsondecode(fileread(file));
+            rec.outputs.sha256 = '';
+            rec.outputs.not_hashed = 'it was locked';
+            fid = fopen(file, "w");
+            fwrite(fid, unicode2native(jsonencode(rec, PrettyPrint = true), "UTF-8"));
+            fclose(fid);
+            s.Enabled = true;
+            labclient.Settings.save(s);
+            tc.verifyEqual(statusOf(file), "added");
+            labclient.Sync.flush(Budget = 10);
+            tc.verifyEqual(labclient.Outbox.stateOf(run.RunId), "done");
+        end
     end
 end
 
+
+function tf = startsTheSender(fcn)
+%STARTSTHESENDER True when calling FCN calls the client's Sync.start, by the profiler's list of what ran.
+profile('clear');
+profile('on');
+off = onCleanup(@() profile('off'));
+fcn();
+ran = profile('info').FunctionTable;
+clear off
+files = string({ran.FileName});
+names = string({ran.FunctionName});
+tf = any(endsWith(files, "Sync.m") & endsWith(names, "start"));
+end
 
 function status = statusOf(file)
 %STATUSOF What histdb.recordAnalysis answered for FILE: "added", "unchanged", ...

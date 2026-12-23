@@ -11,7 +11,11 @@ arguments
     outputDir (1,1) string {mustBeFolder}
 end
 
-args = sprintf('input="%s",output="%s"', inputFile, outputDir);
+% The quotes around each path are escaped so that they reach Fiji inside one
+% shell argument. Forward slashes are read on every platform, and a trailing
+% backslash cannot then escape the quote after it.
+args = sprintf('input=\\"%s\\",output=\\"%s\\"', ...
+    replace(inputFile, "\", "/"), replace(outputDir, "\", "/"));
 
 cmd = sprintf('"%s" --headless --run "%s" "%s"', ...
     fijiExe, macroFile, args);

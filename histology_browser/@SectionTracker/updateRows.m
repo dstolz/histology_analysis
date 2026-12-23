@@ -4,19 +4,19 @@ function report = updateRows(obj, criteria, updates, options)
 % that read rather than against anything held from before. Between a read and
 % the write that follows it there is still a window in which somebody could
 % reorder the tab, and the Sheets API offers nothing to close it: there is no
-% conditional write. What can be done is to keep the window to one round trip
-% and to check afterwards, which is what VERIFY does.
+% conditional write. What can be done is to look again right before the write and
+% to check afterwards, which is what VERIFY does.
 %
 % Nothing is written unless the criteria match. A write aimed at rows that are
 % no longer there is a mistake worth hearing about, not a no-op to pass over.
 %
 % Parameters
 %   criteria: Cell array of column name and value pairs. See FINDROWS.
-%   updates: Cell array of column name and value pairs to write.
+%   updates: Cell array of column name and text value pairs to write.
 %   options.expected: Number of rows the caller expects to match. A different
 %     count refuses the write. Use it whenever the count is known in advance.
-%   options.verify: Read the tab again afterwards and confirm the values
-%     landed in the rows they were aimed at.
+%   options.verify: Read the tab again afterwards and confirm that each row
+%     holds the values meant for it.
 %
 % Returns
 %   report: Table of what was written, one row per tracker row touched.
@@ -35,6 +35,8 @@ arguments
     options.expected (1,1) double = NaN
     options.verify (1,1) logical = true
 end
+
+writing = obj.beginWrite(); %#ok<NASGU>
 
 obj.read();
 

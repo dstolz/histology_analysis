@@ -75,7 +75,7 @@ obj.refreshDatasetMenu();
 obj.savePreferences();
 
 if obj.SheetUrl == ""
-    obj.setStatus("No sheet configured. The tracker CSV will be used instead.");
+    obj.setStatus("No Google Sheet configured. " + obj.nextLoadHint());
 else
     obj.setStatus("Sheet tracker set to tab '%s'. Load again to apply it.", obj.SheetTab);
 end
@@ -125,7 +125,7 @@ function text = help_text()
 
 text = "The sheet must be shared with the service account's client_email " + ...
     "address: Viewer to read it, Editor to write back to it. " + ...
-    "See README.md, 'Reading the tracker from Google Sheets', for how to " + ...
+    "See README.md, 'Reading the tracker over the Sheets API', for how to " + ...
     "create the service account and download its key." + newline + newline + ...
     "Leave the spreadsheet blank to go back to using a tracker CSV.";
 
@@ -180,10 +180,25 @@ text = sprintf("Read %d entries from '%s'. Header on row %d.", ...
 if tracker.hasColumn(tracker.UidColumn)
     identified = sum(strtrim(tracker.column(tracker.UidColumn)) ~= "");
     text = text + sprintf(" %d of them are identified for writing.", identified);
-else
-    text = text + " Writing needs the two maintained columns; " + ...
-        "use Prepare Sheet for Writing to add them.";
 end
+
+unnamed = sum(tracker.column(tracker.KeyColumn) == "");
+
+if unnamed > 0
+    text = text + sprintf(" %d have no Image Filename.", unnamed);
+end
+
+needed = SectionTracker.provisionedColumns();
+absent = needed(~arrayfun(@(name) tracker.hasColumn(name), needed));
+
+if ~isempty(absent)
+    text = text + " Writing needs the column(s) " + strjoin(absent, ", ") ...
+        + "; use Prepare Sheet for Writing to add them.";
+end
+
+% Reading works with the Viewer role, and nothing short of a write shows
+% whether the account has Editor.
+text = text + " Read OK; write access not checked.";
 
 if ~isempty(tracker.Warnings)
     text = text + newline + strjoin(tracker.Warnings, " ");

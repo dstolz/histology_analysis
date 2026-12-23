@@ -1,0 +1,111 @@
+# Run the MATLAB test suites (tools/run_histology_tests.m) on every pull request and on main.
+# GitHub-hosted runners need no MATLAB licence for a public repository. The suites open the
+# browsers, so Linux gets a virtual display; Windows runners have a desktop.
+# Locally the same suites run through tools\Run-Tests.ps1.
+
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The Bio-Formats release the .czi tools are tested against (bfmatlab.zip of that release).
+# It is not part of the repository.
+env:
+  BIOFORMATS_VERSION: "8.4.0"
+
+# A run in progress is left to finish, so every pushed commit that starts a run
+# gets a result on both systems; of the runs waiting behind it only the newest is kept.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  matlab:
+    name: MATLAB ${{ matrix.release }}, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        release: [R2025a]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Check the lab database integration
+        run: python external/CarasLabDB-client/tools/check_integration.py .
+
+      - name: Start a virtual display (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          Xvfb :99 -screen 0 1920x1080x24 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+
+      # The runner's desktop is 1024x768, smaller than the window the layout checks need.
+      - name: Enlarge the display (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+
+      # make_czi_projections and showing a raw .czi read through Bio-Formats, and their tests
+      # are skipped without it, which fails here. ensure_bioformats finds it at BFMATLAB_PATH.
+      - name: Restore Bio-Formats
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/bioformats-${{ env.BIOFORMATS_VERSION }}
+          key: bioformats-${{ runner.os }}-${{ env.BIOFORMATS_VERSION }}
+
+      - name: Get Bio-Formats
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP "bioformats-$env:BIOFORMATS_VERSION"
+          $toolbox = Join-Path $folder 'bfmatlab'
+          if (-not (Test-Path (Join-Path $toolbox 'bfGetReader.m'))) {
+            $zip = Join-Path $env:RUNNER_TEMP 'bfmatlab.zip'
+            # The release on GitHub first: the OME download server does not always answer a runner.
+            $urls = @(
+              "https://github.com/ome/bioformats/releases/download/v$env:BIOFORMATS_VERSION/bfmatlab.zip",
+              "https://downloads.openmicroscopy.org/bio-formats/$env:BIOFORMATS_VERSION/artifacts/bfmatlab.zip")
+            foreach ($url in $urls) {
+              try {
+                Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 15 -TimeoutSec 120
+                break
+              } catch {
+                Write-Host "Could not download ${url}: $_"
+              }
+            }
+            if (-not (Test-Path $zip)) { throw "Bio-Formats $env:BIOFORMATS_VERSION could not be downloaded." }
+            Expand-Archive -Path $zip -DestinationPath $folder -Force
+            Remove-Item $zip
+          }
+          if (-not (Test-Path (Join-Path $toolbox 'bfGetReader.m'))) {
+            throw "Bio-Formats $env:BIOFORMATS_VERSION did not unpack to $toolbox."
+          }
+          "BFMATLAB_PATH=$toolbox" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: matlab-actions/setup-matlab@v2
+        with:
+          release: ${{ matrix.release }}
+          products: Image_Processing_Toolbox Statistics_and_Machine_Learning_Toolbox
+          cache: true
+
+      - name: Run the test suites
+        uses: matlab-actions/run-command@v2
+        with:
+          command: addpath(fullfile(pwd, 'tools')); run_histology_tests(FailOnSkip=true, ResultsCSV=fullfile(pwd, 'test-results', 'results.csv'))
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.os }}
+          path: test-results/
+          if-no-files-found: ignore

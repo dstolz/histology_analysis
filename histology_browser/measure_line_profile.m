@@ -14,7 +14,8 @@ function P = measure_line_profile(source, roi, options)
 % sections: the two agree to about 0.03% of the profile's range. They are not
 % bit-identical, because ImageJ walks its resampled line in unit steps while
 % this samples the endpoints exactly, so the two sample grids drift by a small
-% fraction of a pixel along the line.
+% fraction of a pixel along the line. They do differ where the band leaves the
+% image: see fractionOutside.
 %
 % Parameters
 %   source: Image path, or pixel data already in memory.
@@ -30,6 +31,11 @@ function P = measure_line_profile(source, roi, options)
 %      - hasData: True when a profile was measured.
 %      - distance: Distance of each sample from the start of the line.
 %      - intensity: Mean intensity across the line width at each sample.
+%      - fractionOutside: Fraction of the band, at each sample, that lay
+%        outside the image: beyond the centers of its outermost pixels. The
+%        nearest edge pixel is averaged in for it. ImageJ does that only up to
+%        one pixel out and counts everything further as 0, so where this is
+%        above 0 the two can give different intensities.
 %      - pixelSize, pixelSizeUnit, pixelSizeSource: Calibration actually used.
 %      - nSamples, strokeWidth, length: Geometry the profile was taken with.
 %      - message: Empty on success, otherwise why nothing was measured.
@@ -48,6 +54,7 @@ P = struct( ...
     "hasData", false, ...
     "distance", zeros(0, 1), ...
     "intensity", zeros(0, 1), ...
+    "fractionOutside", zeros(0, 1), ...
     "pixelSize", NaN, ...
     "pixelSizeUnit", "", ...
     "pixelSizeSource", "", ...
@@ -105,7 +112,7 @@ centerY = double(roi.y1) + t * unit(2);
 % Offsets are centered on the line, so the band is symmetric about it.
 offsets = (0:strokeWidth - 1) - (strokeWidth - 1) / 2;
 
-P.intensity = band_mean(img, centerX, centerY, normal, offsets);
+[P.intensity, P.fractionOutside] = band_mean(img, centerX, centerY, normal, offsets);
 P.distance = (0:nSamples - 1)' * C.pixelSize;
 P.nSamples = nSamples;
 P.hasData = true;
@@ -186,15 +193,22 @@ end
 
 end
 
-function values = band_mean(img, centerX, centerY, normal, offsets)
+function [values, fractionOutside] = band_mean(img, centerX, centerY, normal, offsets)
 %BAND_MEAN Average bilinear samples across the width of the line.
-% Sample positions are clamped to the image, matching how ImageJ holds edge
-% pixels rather than dropping samples that fall outside.
+% Sample positions are clamped to the image, so one that falls outside takes
+% the value of the nearest edge pixel. ImageJ (getInterpolatedValue) holds the
+% edge pixel only within one pixel of the image, and returns 0 beyond that and
+% averages the zeros in. The fraction of the band that was clamped is returned
+% so a caller can say when it matters.
 
 [nRows, nCols] = size(img);
 nSamples = numel(centerX);
 
 total = zeros(nSamples, 1);
+nOutside = zeros(nSamples, 1);
+
+% Rounding in the unit vectors must not put a band along the edge outside it.
+tolerance = 1e-6;
 
 % Offsets are taken in blocks so a long, wide band never needs one large
 % coordinate matrix.
@@ -203,12 +217,20 @@ blockSize = max(1, floor(4e6 / nSamples));
 for iStart = 1:blockSize:numel(offsets)
     block = offsets(iStart:min(iStart + blockSize - 1, numel(offsets)));
 
-    sampleX = min(max(centerX + block * normal(1), 1), nCols);
-    sampleY = min(max(centerY + block * normal(2), 1), nRows);
+    sampleX = centerX + block * normal(1);
+    sampleY = centerY + block * normal(2);
+
+    outside = sampleX < 1 - tolerance | sampleX > nCols + tolerance ...
+        | sampleY < 1 - tolerance | sampleY > nRows + tolerance;
+    nOutside = nOutside + sum(outside, 2);
+
+    sampleX = min(max(sampleX, 1), nCols);
+    sampleY = min(max(sampleY, 1), nRows);
 
     total = total + sum(interp2(img, sampleX, sampleY, "linear"), 2);
 end
 
 values = total / numel(offsets);
+fractionOutside = nOutside / numel(offsets);
 
 end

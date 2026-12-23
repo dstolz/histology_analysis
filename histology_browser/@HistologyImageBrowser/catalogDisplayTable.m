@@ -88,7 +88,7 @@ end
 
 function values = display_values(rows, field, roiText)
 %DISPLAY_VALUES Take one catalog column, shortened where the heading is narrow.
-% Three are touched. Every subject in a dataset carries the same SUBJ-ID- prefix,
+% Five are touched. Every subject in a dataset carries the same SUBJ-ID- prefix,
 % so the prefix distinguishes nothing and costs the column eight characters it
 % does not have. Measured is drawn as a tick and a blank rather than as yes and
 % no, because the column is there to be scanned down while working through a
@@ -97,6 +97,9 @@ function values = display_values(rows, field, roiText)
 %
 % And ROI lists the section's ROIs by the names they have been given, when the
 % caller supplied them; the catalog itself only knows their keys.
+%
+% Status ends by saying that the section has a pairing or a tracker note, and
+% TrackerMatch by saying how many sections share the tracker row.
 %
 % REFRESHREVIEWCOLUMNS rewrites the review column in place after a write to
 % the tracker, so anything rendered rather than shown raw has to be rendered
@@ -114,6 +117,17 @@ end
 
 if field == "ROI" && ~isempty(roiText)
     values = roiText;
+end
+
+if field == "Status"
+    [pairing, tracker] = catalog_notes(rows);
+    values(pairing) = values(pairing) + ", pairing note";
+    values(tracker) = values(tracker) + ", tracker note";
+end
+
+if field == "TrackerMatch" && ismember("TrackerShare", string(rows.Properties.VariableNames))
+    shared = rows.TrackerShare > 1;
+    values(shared) = values(shared) + ", row shared by " + rows.TrackerShare(shared) + " sections";
 end
 
 end

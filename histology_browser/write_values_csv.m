@@ -7,7 +7,9 @@ function info = write_values_csv(csvPath, distance, intensity)
 % pipeline: a distance_pixel_index,intensity header followed by one row per
 % sample.
 %
-% Distances are written with four decimals, as Fiji writes them. Intensities
+% Distances are written with four decimals, as Fiji writes them, unless the
+% samples are less than 0.01 apart: then four would round the spacing away, and
+% as many more are written as it takes to keep it. Intensities
 % keep seven significant digits, which covers both the near-zero background
 % and the bright end of a 32-bit projection without padding out the file.
 %
@@ -44,11 +46,38 @@ if fid < 0
     error("write_values_csv:CannotOpen", "Could not open %s for writing.", csvPath);
 end
 
-cleanupFid = onCleanup(@() fclose(fid));
+text = sprintf("distance_pixel_index,intensity\n") ...
+    + sprintf("%." + distance_decimals(distance) + "f,%.7g\n", [distance, intensity]');
+nWritten = fprintf(fid, "%s", text);
 
-fprintf(fid, "distance_pixel_index,intensity\n");
-fprintf(fid, "%.4f,%.7g\n", [distance, intensity]');
+% A full disk can show up only when the file is closed.
+closed = fclose(fid);
+
+if nWritten ~= strlength(text) || closed ~= 0
+    error("write_values_csv:CannotWrite", "Could not write all of %s.", csvPath);
+end
 
 info = struct("csvPath", csvPath, "nSamples", numel(distance));
+
+end
+
+function n = distance_decimals(distance)
+%DISTANCE_DECIMALS Decimals that keep the sample spacing: 4, as Fiji has, from 0.01 up.
+% The margin keeps a spacing of exactly 0.01, which is a hair under it once
+% differences are taken, on Fiji's side.
+
+n = 4;
+steps = diff(distance);
+steps = steps(isfinite(steps) & steps > 0);
+
+if isempty(steps)
+    return
+end
+
+spacing = median(steps);
+
+if spacing < 0.01 * (1 - 1e-6)
+    n = min(ceil(-log10(spacing)) + 4, 15);
+end
 
 end

@@ -4,8 +4,8 @@ function buildFilterPanel(obj, parent)
 panel = uipanel(parent, Title = "Look Up");
 panel.Layout.Row = 1;
 
-grid = uigridlayout(panel, [6 4]);
-grid.RowHeight = {"fit", "fit", "fit", 132, "fit", "fit"};
+grid = uigridlayout(panel, [7 4]);
+grid.RowHeight = {"fit", "fit", "fit", 132, "fit", "fit", "fit"};
 
 % Subject IDs are long enough to clip at an even split, while hemisphere and
 % plate labels never need more than a few characters, so the columns are
@@ -23,11 +23,12 @@ obj.TrackerLinkLabel.Layout.Column = [1 4];
 obj.TrackerLinkLabel.Visible = "off";
 
 obj.SearchField = uieditfield(grid, "text", ...
-    Placeholder = "Search subject, section, stain, notes...", ...
+    Placeholder = "Search subject, section, stain, ROI, notes, then Enter", ...
     ValueChangedFcn = @(~,~) obj.applyFilters());
 obj.SearchField.Layout.Row = 2;
 obj.SearchField.Layout.Column = [1 4];
-obj.SearchField.Tooltip = "Space-separated terms; a row must match every term." ...
+obj.SearchField.Tooltip = "Type words and press Enter. A section must match every word. " ...
+    + "ROI names, slide, slice and image date are searched too." ...
     + obj.shortcutHint("focusSearch");
 
 headers = ["Subject", "Hemisphere", "Stain", "Atlas plate"];
@@ -46,10 +47,32 @@ obj.HemisphereList = make_filter_list(obj, grid, 2);
 obj.StainList = make_filter_list(obj, grid, 3);
 obj.PlateList = make_filter_list(obj, grid, 4);
 
+showGrid = uigridlayout(grid, [1 2]);
+showGrid.Layout.Row = 5;
+showGrid.Layout.Column = [1 2];
+showGrid.RowHeight = {"fit"};
+showGrid.ColumnWidth = {"fit", "1x"};
+showGrid.Padding = [0 0 0 0];
+showGrid.ColumnSpacing = 6;
+
+label = uilabel(showGrid, Text = "Show");
+label.Layout.Column = 1;
+
+obj.ShowDropDown = uidropdown(showGrid, ...
+    Items = ["All sections", "No ROI yet", "No profile yet", "No surface mark", ...
+        "Pairing or tracker notes"], ...
+    ItemsData = {"all", "noRoi", "noProfile", "noSurface", "notes"}, ...
+    Value = "all", ...
+    ValueChangedFcn = @(~,~) obj.applyFilters());
+obj.ShowDropDown.Layout.Column = 2;
+obj.ShowDropDown.Tooltip = "List the sections with work left. No surface mark: at least one " ...
+    + "of the section's ROIs has no brain surface mark file. Pairing or tracker notes: files " ...
+    + "that were left out, or a tracker row that is not this section's alone.";
+
 obj.ProfileOnlyCheck = uicheckbox(grid, ...
     Text = "Only with profiles", ...
     ValueChangedFcn = @(~,~) obj.applyFilters());
-obj.ProfileOnlyCheck.Layout.Row = 5;
+obj.ProfileOnlyCheck.Layout.Row = 6;
 obj.ProfileOnlyCheck.Layout.Column = [1 2];
 
 label = uilabel(grid, Text = "Sort by", HorizontalAlignment = "right");
@@ -67,10 +90,10 @@ obj.SortDropDown.Layout.Column = 4;
 obj.CountLabel = uilabel(grid, ...
     Text = "No dataset loaded.", ...
     VerticalAlignment = "center");
-obj.CountLabel.Layout.Row = 6;
-obj.CountLabel.Layout.Column = [1 2];
+obj.CountLabel.Layout.Row = 7;
+obj.CountLabel.Layout.Column = [1 4];
 
-% The dataset's own folder, beside the count of what was found in it. The
+% The dataset's own folder, above the count of what was found in it. The
 % Sections panel's Open Folder opens one section's folder; this opens the root
 % they were all scanned from. REFRESHDATASETMENU greys it while no root is set
 % and names the root in its tooltip, as it names it on the Dataset menu.
@@ -103,6 +126,7 @@ list = uilistbox(grid, ...
     ValueChangedFcn = @(~,~) obj.applyFilters());
 list.Layout.Row = 4;
 list.Layout.Column = column;
-list.Tooltip = "Select none to include everything.";
+list.Tooltip = "Click to filter; Ctrl-click to add or remove one. With none selected, everything " ...
+    + "is shown. " + HistologyImageBrowser.NoValueLabel + " lists the sections that have no value.";
 
 end

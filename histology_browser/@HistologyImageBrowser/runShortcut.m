@@ -39,6 +39,9 @@ switch action
         % No name is passed, so the key asks for one exactly as the menu does.
         obj.onExportWorkspace();
 
+    case "exportProfiles"
+        obj.onExportProfiles();
+
     case "toggleMeasured"
         toggle_measured(obj);
 
@@ -65,7 +68,7 @@ switch action
 
     case "saveRoi"
         press(obj, obj.SaveRoiButton, @obj.onSaveRoiEdits, ...
-            "Nothing is being edited, so there is no ROI to save.");
+            "No ROI is open for editing. Press Edit ROI (Ctrl+E) first.");
 
     case "revertRoi"
         press(obj, obj.RevertRoiButton, @obj.onRevertRoiEdits, ...
@@ -73,11 +76,20 @@ switch action
 
     case "detectSurface"
         press(obj, obj.DetectSurfaceButton, @obj.onDetectSurface, ...
-            "Nothing is being edited, so there is no line to find a surface on.");
+            "Open the line first with Edit ROI (Ctrl+E), then Detect.");
 
     case "markSurface"
         press(obj, obj.MarkSurfaceButton, @obj.onMarkSurface, ...
-            "Nothing is being edited, so there is no line to mark a surface on.");
+            "Open the line first with Edit ROI (Ctrl+E), then Mark Surface.");
+
+    case "saveAndNext"
+        obj.onSaveAndNext();
+
+    case "undoLastSave"
+        obj.onUndoLastSave();
+
+    case "removeRoi"
+        obj.onRemoveRoi();
 
     case "cancelRoiEdit"
         cancel_roi_edit(obj);

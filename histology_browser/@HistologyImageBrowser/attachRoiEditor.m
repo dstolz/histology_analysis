@@ -8,6 +8,12 @@ if ~obj.isEditingRow(row)
     return
 end
 
+% The tile is in the pixels of some other image than the one the line is
+% measured on, so a handle on it would put the line somewhere else.
+if ~HistologyImageBrowser.tileStamp(ax, "Measured", true)
+    return
+end
+
 if exist("images.roi.Line", "class") ~= 8
     return
 end
@@ -15,6 +21,10 @@ end
 if ~isempty(obj.RoiEditor) && isvalid(obj.RoiEditor)
     delete(obj.RoiEditor);
 end
+
+% A drag of the handle that is gone will not report its end.
+obj.RoiEditDragging = false;
+obj.RoiDragFrom = [];
 
 geometry = obj.RoiEditGeom;
 style = HistologyImageBrowser.roiStateStyle(obj.roiForRow(row, obj.RoiEditKey).state);

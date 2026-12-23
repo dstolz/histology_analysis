@@ -21,8 +21,10 @@ is then stopped (exit 3). Under -batch MATLAB refuses its own blocking dialogs (
 uigetfile, ...); that prints the block too, and exits 3.
 
 -WithoutClient sets HISTDB_NO_CLIENT=1 for the run, so the lab database client (the submodule
-external/CarasLabDB-client) is never added to MATLAB's path: the run proves the analyses work with the
-client absent. A run of every suite (no suite names, no -Command) first checks the client integration
+external/CarasLabDB-client) is never added to MATLAB's path: every suite then runs as on a computer
+without the client. The tests that need it, or that turn the variable off, are skipped and listed as
+such: all of HistdbClientTest and HistdbMissingSubmoduleTest, HistdbInvarianceTest but for its state
+"absent", and EcmBrowserExportTest's theClientChangesNothingInASave. A run of every suite (no suite names, no -Command) first checks the client integration
 (python external\CarasLabDB-client\tools\check_integration.py) and exits 1 if it fails.
 
 .PARAMETER Suites
@@ -41,7 +43,8 @@ Run MATLAB on your desktop with -r instead of -batch, so a dialog the tests open
 (implies -Visible).
 
 .PARAMETER WithoutClient
-Run with the lab database client kept off the path (HISTDB_NO_CLIENT=1).
+Run with the lab database client kept off the path (HISTDB_NO_CLIENT=1); the tests that need it are
+skipped.
 
 .PARAMETER DialogSec
 Seconds a dialog may wait before it counts as waiting for a person (default 30).
@@ -55,7 +58,7 @@ Print the MATLAB command and run nothing.
 .EXAMPLE
 tools\Run-Tests.ps1
 tools\Run-Tests.ps1 EcmAttachProjectInfoTest test_section_tracker
-tools\Run-Tests.ps1 -WithoutClient HistdbInvarianceTests
+tools\Run-Tests.ps1 -WithoutClient HistdbInvarianceTest
 tools\Run-Tests.ps1 -Command "disp(histology_code_version())"
 tools\Run-Tests.ps1 test_histology_browser -Interactive
 #>
@@ -230,7 +233,11 @@ if (-not ('HistologyTestDesktop' -as [type])) { Add-Type -TypeDefinition $Hidden
 function Start-Matlab($argList) {
     # MATLAB on the hidden desktop (default) or on the user's; the environment (MATLAB_PREFDIR,
     # HISTDB_NO_CLIENT) is this process's
-    if ($Visible) { return Start-Process -FilePath $exe -ArgumentList $argList -PassThru -WindowStyle Hidden }
+    if ($Visible) {
+        $p = Start-Process -FilePath $exe -ArgumentList $argList -PassThru -WindowStyle Hidden
+        $null = $p.Handle   # ExitCode is empty after the exit unless the handle was opened before it
+        return $p
+    }
     return [HistologyTestDesktop]::Start('histology_analysis_tests', "`"$exe`" " + ($argList -join ' '))
 }
 
@@ -380,6 +387,7 @@ try {
     Remove-Item -Recurse -Force $prefDir -ErrorAction SilentlyContinue
 }
 
+if ($null -eq $exitCode) { $exitCode = 1 }   # no exit code is no proof of a pass: exit $null would be 0
 if ($state.Needs -and -not $Interactive -and $exitCode -ne 124) { $exitCode = 3 }
 $elapsed = [math]::Round(((Get-Date) - $started).TotalSeconds)
 $verdict = switch ($exitCode) { 0 { 'Passed' } 3 { 'ACTION NEEDED (a dialog waits for a person; see above)' } 124 { 'Timed out' } default { 'Failed' } }

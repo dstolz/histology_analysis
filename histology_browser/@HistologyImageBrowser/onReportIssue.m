@@ -31,30 +31,29 @@ end
 copied = copy_to_clipboard(body);
 
 url = issue_url(title, body);
+fitsLink = strlength(url) <= HistologyImageBrowser.MaxIssueUrlLength;
 
-if strlength(url) > HistologyImageBrowser.MaxIssueUrlLength
+if ~fitsLink
     % Windows hands a URL to the browser through the shell, which truncates a
     % long one silently. Losing the body without saying so would be worse than
     % opening an empty form, so the form is opened empty and the clipboard is
-    % named as the way the body gets there.
+    % named as the way the body gets there, or a file when the copy failed.
     url = issue_url(title, "");
-
-    obj.openExternalLink(url, "the issue tracker");
-    obj.setWarning("The report is too long for a link, so paste it from the clipboard into the issue.");
-
-    return
 end
 
+% A browser that would not open has already been reported.
 if ~obj.openExternalLink(url, "the issue tracker")
     return
 end
 
-if copied
-    obj.setSuccess("Opened a new %s issue. A copy of the report is on your clipboard.", kind);
-    return
+savedPath = "";
+
+if ~fitsLink && ~copied
+    savedPath = save_report(body);
 end
 
-obj.setSuccess("Opened a new %s issue.", kind);
+[level, message] = HistologyImageBrowser.issueOutcome(kind, fitsLink, copied, savedPath);
+obj.pushStatus(level, message);
 
 end
 
@@ -142,7 +141,9 @@ function text = intro_text(kind)
 if kind == "bug"
     text = "This opens a new bug report on the histology_analysis tracker, " + ...
         "prefilled with the text below. It describes your MATLAB " + ...
-        "installation and the folders this session is working in. The " + ...
+        "installation, the folders this session is working in, your saved " + ...
+        "settings, and the last status messages, which can name sections. " + ...
+        "Links to the section tracker and key files are withheld. The issue " + ...
         "tracker is public, so edit anything out that should not be posted. " + ...
         "Nothing is submitted until you press the button on GitHub.";
 
@@ -183,6 +184,24 @@ try
     tf = true;
 catch
 end
+
+end
+
+function path = save_report(text)
+%SAVE_REPORT Write the report to a temporary file; "" when that failed too.
+% The user has just edited the text, and the dialog it was edited in is gone.
+
+path = string(tempname) + ".md";
+
+fid = fopen(path, "w", "n", "UTF-8");
+
+if fid < 0
+    path = "";
+    return
+end
+
+fprintf(fid, "%s", text);
+fclose(fid);
 
 end
 

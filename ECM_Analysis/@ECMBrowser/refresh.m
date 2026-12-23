@@ -67,6 +67,11 @@ function refresh(obj)
         obj.CompareRefDropDown.Enable = comparing;
         obj.PairListBox.Enable = comparing;
 
+        % Numbers can only be left to the edges of the grid while every
+        % tile is on the same limits.
+        obj.TickLabelDropDown.Enable = ...
+            matlab.lang.OnOffSwitchState(obj.LinkCheckBox.Value);
+
         % A section can be closed over a control that is narrowing the
         % plot, so what each closed one is holding is said on its header
         % before the plot under it is redrawn.

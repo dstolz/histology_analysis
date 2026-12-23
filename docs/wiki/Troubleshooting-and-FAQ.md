@@ -2,13 +2,17 @@
 
 ## Histology Browser
 
-**`Unable to resolve the name HistologyImageBrowser` / the class isn't found.**
-Add the folder that *contains* `@HistologyImageBrowser` (that is, `histology_browser/`), not the
-`@` folder itself. Or run `addpath_nogit('<repo root>')`.
+**`Unable to resolve the name HistologyImageBrowser` / the class isn't found, or `histdb` isn't
+found.**
+The browser needs two folders: the repository folder, and `histology_browser/` (the folder that
+*contains* `@HistologyImageBrowser`, not the `@` folder itself). Or `cd` to the repository folder
+and run `addpath_nogit(pwd)`.
 
 **The window opens but nothing is listed.**
 The browser doesn't load anything until you ask it to. Choose **Dataset > Root Folder**, then
-**Dataset > Load Dataset** (Ctrl+L). Or pass the folder to `launch_histology_browser(root)`.
+**Dataset > Load Dataset** (Ctrl+L). Or pass the folder to `launch_histology_browser(root)`. If the
+table is empty after a load, the status bar says why: nothing found under the folder, or filters
+that hide everything (**Ctrl+Shift+R** clears them).
 
 **A `.czi` tile says it can't be drawn.**
 Showing raw `.czi` needs Bio-Formats (`bfmatlab`). Put it on the path, or place a `bfmatlab`
@@ -20,6 +24,23 @@ need it.
 These need the Image Processing Toolbox (`images.roi.Line`, `drawline`, `images.roi.Point`,
 `drawpoint`). Without it, the browser still catalogs, displays and plots. The status bar says
 why an action was refused.
+
+**Edit ROI or Draw Line says the image on screen is not the shape of the one the section is
+measured on.**
+Lines are drawn on the projection. Set **Image** to `Projection`.
+
+**A line appeared that I did not mean to make.**
+**Edit ROI** on a section with no ROI places a line and saves it at once. Choose **Display > ROI
+Editing > Remove ROI...**.
+
+**I saved something I did not mean to.**
+**Display > ROI Editing > Undo Last Save** puts back the last save since the data was loaded.
+Earlier versions are in the `.roi_backup` folder beside the files.
+
+**Save ROI asks before writing.**
+It asks when the files changed on disk since you opened the edit (Fiji, or another person), when the
+ROI's own line could not be read, when a new ROI is on a section with no projection, or when the
+image the ROI's files are named for is missing. **Cancel** changes nothing.
 
 **Add ROI says to select exactly one section.**
 Adding an ROI works on one section at a time. Narrow the selection to that section.
@@ -33,11 +54,24 @@ file up.
 Their file names don't follow the built-in convention. They're still browsable, but they have no
 subject, stain, and so on to filter by. Describe your convention under **Dataset > Filename
 Pattern**; see [Use your own filename convention](Recipes#use-your-own-filename-convention).
+A saved pattern that cannot be used is named, with the reason, in a warning when the
+browser starts. It stays saved until you set or clear a pattern.
 
 **Tracker columns (plate, notes) are blank for some sections.**
-The tracker's `Image Filename` value must match the image's file name stem, or be a prefix of
-it. Check for typos, and for sections missing from the tracker. The export's `InTracker` column
-shows which ones matched.
+The tracker's `Image Filename` value must match the image's file name stem, or be the start of it
+up to a `_`. Check for typos, for sections missing from the tracker, and for two rows that match
+the same image (then neither is used). Add the **TrackerRow** column, or choose **Show > Pairing or
+tracker notes**. The export's `InTracker` column shows which ones matched.
+
+**A region's line or profile isn't listed, or the status bar mentions pairing notes.**
+Add the **Pairing** column. It names files that were left out or could not be paired. See
+[Several ROIs on one section](Data-Layout-and-File-Formats#several-rois-on-one-section).
+
+**The status bar says values file(s) were left out of the combined data, or have no tracker row.**
+A file with other columns than `distance_pixel_index,intensity`, or with no samples, or a second copy
+of one profile, is not combined. When the preferred copy of a profile is empty or cannot be read,
+the next copy is combined and the diagnostics say so. A file that no tracker row, or several rows,
+match is combined with blank tracker columns. A custom **Filename Pattern** is used here too.
 
 **Ctrl+M doesn't mark anything as measured.**
 Writing back needs the **Sheets API** tracker. The CSV and published-sheet routes are read-only.
@@ -46,7 +80,11 @@ The status bar says which requirement is missing:
 - a sheet;
 - a key file;
 - a selection;
-- `Row UID`s. To add them, run **Prepare Sheet for Writing...**.
+- a tracker row of its own for the section (several matching rows are refused);
+- `Row UID`s. To add them, run **Prepare Sheet for Writing...**, then load again.
+
+If the key has only Viewer access, reading works and the write fails. Share the sheet with the
+service account as **Editor**.
 
 **The published-sheet link is refused.**
 You probably pasted the sheet's normal `/edit` URL. Use the link from **File > Share > Publish to
@@ -57,9 +95,22 @@ web**, for the tracker tab, in CSV format. See
 Google caches the published copy for a few minutes. Reload the dataset a little later, or use the
 Sheets API route, which is always current.
 
-**`SectionTracker:RowMovedDuringWrite`.**
-Someone sorted, inserted or deleted rows in the sheet while the browser was writing. Nothing was
-written to the wrong row. Reload and try again.
+**`SectionTracker:WriteMisplaced` ("Change May Be In The Wrong Row").**
+Someone sorted, inserted, deleted or moved rows or columns in the sheet while the browser was
+writing. The write had already been sent. The message names the sections it was meant for, what
+could be put back, and what could not, with each such cell. Check them in the sheet (**File >
+Version history** shows what changed), then load again.
+
+**`SectionTracker:WriteUnconfirmed` ("Change Not Confirmed").**
+The write was sent but could not be checked. Load again and see what the sheet holds.
+
+**The browser says the tracker changed since it was loaded, or asks to replace notes in
+`Measured`.**
+Someone changed that row's review, or `Measured` holds a note. The question quotes it.
+**Overwrite** replaces it; **Cancel** leaves the sheet as it is. Load again to see it.
+
+**`Google refused the request (400): invalid_grant`.**
+Check that the computer's clock is right and that the key has not been deleted or replaced.
 
 **Detect won't place a surface.**
 It refuses traces that don't show a clear background-to-tissue step. Examples are a line lying
@@ -98,28 +149,29 @@ Check, in order:
    aren't offered for grouping.
 
 **`bootstrap 95%` shows no band.**
-It needs the Statistics and Machine Learning Toolbox and at least two sections per group.
-Otherwise it is silently omitted.
+A group needs at least two sections; the status line says so. No toolbox is needed.
 
 **"Nothing to compare".**
-Comparisons only pair sections that share every **Pair within** field, plus the tile and the
-color. Loosen **Pair within**, or check that both levels exist within each match.
+Comparisons only pair sections that share every **Pair within** field, plus the tile, the color,
+the marker and the line style. A section with no value in a **Pair within** or **Tile by** field is
+not matched. Loosen **Pair within**, or check that both levels exist within each match.
 
 **The surface in the ECM app doesn't match the mark I placed in the browser.**
-That's expected. `ecm_prepare_analysis_data` detects the surface again from each profile with its
-own `surfaceMode` settings. It doesn't read the browser's `SurfaceOffset`.
+`ecm_prepare_analysis_data` aligns on your mark by default (`surfaceMarks = "prefer"`) and detects
+a surface only where there is none. Check `A.peaks.SurfaceMethod`: `mark` used yours. Otherwise the
+table was exported before you saved the mark (export again), the data was prepared with
+`surfaceMarks = "ignore"`, or the mark could not be used; see `A.diagnostics`.
 
 **The R script can't find my data.**
-`ecm_analysis.R` hard-codes `DATA_DIR <- "D:/GM6001_HISTOLOGY"` and the GM6001 CSV names that
-`ecm_export_for_r` writes. Edit `DATA_DIR`.
+`ecm_analysis.R` hard-codes `DATA_DIR <- "D:/GM6001_HISTOLOGY"` and the GM6001 CSV names.
+`ecm_export_for_r` writes those names for the GM6001 `.mat` file, or with
+`BaseName = "ECM Projects - GM6001"`. Edit `DATA_DIR`.
 
 ## Image processing tools
 
 **`Undefined function 'colorcet'`, `'use_fig'` or `'parfor_progress'`.**
-These helpers aren't in this repository. Get `use_fig`, `use_fig_tiledlayout`, `titlef` and
-`ylabelf` from [`helper_fnc`](https://github.com/dstolz/helper_fnc). Get `colorcet` and
-`parfor_progress` from the MATLAB File Exchange. See
-[Image Processing Tools](Image-Processing-Tools).
+These are in this repository's `tools/` folder. `cd` to the repository folder and run
+`addpath_nogit(pwd)`, which adds it.
 
 **`Undefined function 'bfopen'` / `'bfGetReader'`.**
 Install Bio-Formats for MATLAB and add `bfmatlab` to the path.
@@ -128,16 +180,8 @@ Install Bio-Formats for MATLAB and add `bfmatlab` to the path.
 
 These are documented here so they don't surprise you. They are all confirmed in the current code.
 
-- **`parseBfTiff`**: the outputs are `[img, info, xy_res, nChannels]`. The help text lists the
-  last two the other way round.
-- **`extract_equal_area_profiles`**: the help example passes `'metrics', {{'mean'}}`, which
-  errors. Use `metrics = {'mean'}`.
-- **`straighten_cortex`**:
-  - the help example passes an options struct, but the function takes name-value arguments;
-  - supplying `imgRotation` skips the step that sets the internal flip flags, which are then
-    read unset.
-- **`histologyLabeller`**: the `contrastLim` property and its Shift-key adjustments have no
-  visible effect, because the line applying it is commented out.
+- **`straighten_cortex`**: the help example passes an options struct, but the function takes
+  name-value arguments.
 - **`addpath_nogit`**: it skips any folder whose path contains `.git`, including `.github`, and
   the lab database client under `external/`.
 
@@ -156,6 +200,7 @@ includes:
 - the saved preferences;
 - recent status messages.
 
-**Review the text before submitting, because the tracker is public.** Preferences whose names
-look like secrets are withheld automatically. Nothing is sent from MATLAB; you submit the issue
-yourself on GitHub.
+**Review the text before submitting, because the tracker is public.** Links to the section tracker,
+and preferences whose names look like secrets, are withheld automatically. So are the key file's
+path and the service account's address in the recent status messages. Nothing is sent from
+MATLAB; you submit the issue yourself on GitHub.

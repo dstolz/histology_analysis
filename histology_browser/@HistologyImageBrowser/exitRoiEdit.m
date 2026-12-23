@@ -22,17 +22,24 @@ if obj.RoiEditStem == ""
 end
 
 if askWhenDirty && obj.RoiEditDirty
-    choice = uiconfirm(obj.Fig, ...
+    choice = obj.confirm( ...
         "ROI " + obj.roiName(obj.RoiEditKey) + " of " + obj.RoiEditStem ...
-            + " has unsaved changes.", ...
-        "Unsaved ROI", ...
-        Options = ["Save", "Discard", "Cancel"], ...
-        DefaultOption = "Save", ...
-        CancelOption = "Cancel");
+            + " has unsaved changes." + newline + newline ...
+            + "Save writes the line, its profile and its surface mark to disk." + newline ...
+            + "Discard drops the changes and leaves the files as they are." + newline ...
+            + "Cancel goes back to the edit, with nothing saved or lost.", ...
+        "Unsaved ROI", ["Save", "Discard", "Cancel"], "Save", "Cancel");
 
-    switch string(choice)
+    switch choice
         case "Save"
-            obj.onSaveRoiEdits();
+            % An error the save did not catch itself counts as a failed save,
+            % so it cannot reach a caller that would go on without the edit.
+            try
+                obj.onSaveRoiEdits();
+            catch ME
+                obj.setError("Could not save ROI %s of %s: %s", ...
+                    obj.roiName(obj.RoiEditKey), obj.RoiEditStem, ME.message);
+            end
 
             % A failed save leaves the edit dirty; staying in edit mode keeps
             % the work recoverable instead of throwing it away.
@@ -45,6 +52,8 @@ if askWhenDirty && obj.RoiEditDirty
         case "Cancel"
             obj.EditRoiButton.Value = true;
             proceed = false;
+            obj.setStatus("Still editing ROI %s of %s. Its changes are not saved yet.", ...
+                obj.roiName(obj.RoiEditKey), obj.RoiEditStem);
             return
 
         otherwise
@@ -81,6 +90,7 @@ obj.RoiEditGeom = struct();
 obj.RoiEditDirty = false;
 obj.RoiEditCreated = false;
 obj.RoiEditDragging = false;
+obj.RoiDragFrom = [];
 obj.RoiPreview = struct();
 
 if ~isempty(obj.EditRoiButton) && isvalid(obj.EditRoiButton)
@@ -88,5 +98,6 @@ if ~isempty(obj.EditRoiButton) && isvalid(obj.EditRoiButton)
 end
 
 obj.updateRoiEditControls();
+obj.refreshWindowTitle();
 
 end

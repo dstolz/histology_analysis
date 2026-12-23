@@ -1,6 +1,7 @@
-function outFiles = ecm_export_for_r(matFile, outDir)
+function outFiles = ecm_export_for_r(matFile, outDir, options)
 % ecm_export_for_r
 %   outFiles = ecm_export_for_r(matFile, outDir)
+%   outFiles = ecm_export_for_r(matFile, outDir, BaseName = "...")
 %
 % Flatten the ECM section table into plain CSVs that R (or anything else that
 % is not MATLAB) can read.
@@ -20,9 +21,18 @@ function outFiles = ecm_export_for_r(matFile, outDir)
 % (NA in R), and a table with no marks at all is refused, because R would
 % have nothing to align on.
 %
+% SectionRow, the last column of both files, is the row of the table a line came
+% from. A section measured in several ROIs has one row per ROI under one Stem,
+% and SectionRow is what tells their samples apart.
+%
 % Parameters
 %   matFile: Path to the saved table. Defaults to the GM6001 full export.
 %   outDir:  Where the CSVs go. Defaults to the folder holding matFile.
+%   options.BaseName: What the CSVs' names start with, before " - profiles.csv"
+%       and " - sections.csv". "" takes it from matFile's name, without the
+%       " - full" it may end in: "ECM Projects - GM6001 - full.mat" gives
+%       "ECM Projects - GM6001", the names ecm_analysis.R reads. Give that
+%       BaseName to write those names from a file called something else.
 %
 % Returns
 %   outFiles: Struct with fields profiles and sections, the two paths written.
@@ -30,10 +40,12 @@ function outFiles = ecm_export_for_r(matFile, outDir)
 % The run's provenance (the .mat read, the two CSVs written, the code version)
 % is recorded beside the CSVs (histdb.Run, "histology_analysis/ecm_export_for_r",
 % a .provenance folder); recording never changes the files or stops the export.
+% An export that fails half way is recorded as failed, naming the CSVs it changed.
 
 arguments
     matFile (1,1) string = "D:/GM6001_HISTOLOGY/ECM Projects - GM6001 - full.mat"
     outDir  (1,1) string = ""
+    options.BaseName (1,1) string = ""
 end
 
 if outDir == "", outDir = string(fileparts(matFile)); end
@@ -58,35 +70,49 @@ assert(any(T.Properties.VariableNames == "Profile"), "ecm_export_for_r:noProfile
 
 meta.SurfaceDistance = surface_distances(T);
 
-profFile = fullfile(outDir, "ECM Projects - GM6001 - profiles.csv");
-sectFile = fullfile(outDir, "ECM Projects - GM6001 - sections.csv");
+baseName = options.BaseName;
+if baseName == ""
+    [~, matName] = fileparts(matFile);
+    baseName = regexprep(string(matName), " - full$", "");
+end
+
+profFile = fullfile(outDir, baseName + " - profiles.csv");
+sectFile = fullfile(outDir, baseName + " - sections.csv");
 
 run = histdb.Run("histology_analysis/ecm_export_for_r");
 run.input(matFile, Kind = "ecm_sections");
 run.willWrite([sectFile; profFile]);
+run.output([sectFile; profFile], Kind = "ecm_r_export");
 
-writetable(meta, sectFile);
+try
+    sections = meta;
+    sections.SectionRow = (1:height(T))';
+    writetable(sections, sectFile);
 
-% Long profiles: repeat each section's metadata across its samples. Sections
-% differ in sample count, so build per section and stack.
-parts = cell(height(T), 1);
-for i = 1:height(T)
-    p = T.Profile{i};
-    if isempty(p), continue; end
-    n = height(p);
-    part = repmat(meta(i, :), n, 1);
-    part.SampleIndex = (1:n)';
-    part.Distance    = p.Distance;
-    part.Intensity   = p.Intensity;
-    parts{i} = part;
+    % Long profiles: repeat each section's metadata across its samples. Sections
+    % differ in sample count, so build per section and stack.
+    parts = cell(height(T), 1);
+    for i = 1:height(T)
+        p = T.Profile{i};
+        if isempty(p), continue; end
+        n = height(p);
+        part = repmat(meta(i, :), n, 1);
+        part.SampleIndex = (1:n)';
+        part.Distance    = p.Distance;
+        part.Intensity   = p.Intensity;
+        part.SectionRow  = repmat(i, n, 1);
+        parts{i} = part;
+    end
+    long = vertcat(parts{:});
+    writetable(long, profFile);
+catch ME
+    run.fail(ME);
+    rethrow(ME);
 end
-long = vertcat(parts{:});
-writetable(long, profFile);
 
-run.output([profFile; sectFile], Kind = "ecm_r_export");
 run.finish();
 
-fprintf("Wrote %s (%d rows x %d vars)\n", sectFile, height(meta), width(meta));
+fprintf("Wrote %s (%d rows x %d vars)\n", sectFile, height(sections), width(sections));
 fprintf("Wrote %s (%d rows x %d vars)\n", profFile, height(long), width(long));
 
 nMarked = sum(isfinite(meta.SurfaceDistance));

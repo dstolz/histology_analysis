@@ -14,9 +14,12 @@ For each acquisition, the browser recognizes:
 | `<stem>_proj-max.tif`, `_proj-sum.tif`, ... | [`make_czi_projections`](Image-Processing-Tools#make_czi_projections) | Projection that names its method. The browser leaves it out of the catalog. |
 | `<stem>_mid.tif` | your export | Mid-plane rendition (optional). |
 | `<stem>_composite.png` | your export | Composite rendition (optional). |
-| `<stem>_proj_roi.roi` | browser | The line ROI, in ImageJ's binary `.roi` format. |
-| `<stem>_proj_values.csv` | browser | The intensity profile measured along that line. |
-| `<stem>_proj_roi_surface.json` | browser | Where the brain surface sits on that line (optional). |
+| `<stem>_proj_roi.roi` | Fiji macro or browser | The line ROI, in ImageJ's binary `.roi` format. |
+| `<stem>_proj_values.csv` | Fiji macro or browser | The intensity profile measured along that line. |
+| `<stem>_proj_roi_surface.json` | browser, `batch_detect_brain_surface` | Where the brain surface sits on that line (optional). |
+| `.roi_backup/<file name>.<yyyymmddTHHMMSS>.bak` | browser | Versions replaced by a save or an undo, and the files of removed ROIs. The browser and the combine do not list them. To restore one, move it out and take the time and `.bak` off its name. |
+| `.provenance/` | browser and functions that write files | Records of how the files beside them were made; see [Lab database](Lab-Database). |
+| `<name>_roiCropped.tif` | `crop_roi_image` | A crop to a line's band, with the extension of the image it was cut from. Not cataloged. |
 
 Any of the three exported renditions can be `.tif`, `.tiff` or `.png`; the scan looks for all
 three extensions.
@@ -61,7 +64,8 @@ For example, `SUBJ-ID-1174IHC_ECM26A260608S1_1A_L_WFA-PV_Z3_260616_1` parses as:
 | DateCode | `260616` |
 | ImageNumber | `1` |
 
-The name is parsed from the right, so `SampleID` may itself contain underscores.
+The name is parsed from the right, so `SampleID` may itself contain underscores. An ROI label may
+follow `_proj`, `_mid` or `_composite`.
 
 **Names that don't match are still cataloged and browsable.** They show `unparsed name` in the
 Status column, and the status bar counts them.
@@ -75,10 +79,13 @@ Use **Dataset > Filename Pattern** in the browser. You can describe your scheme 
   group skips a field.
 - **a token list**: a delimiter plus field names in order, with `-` for a field to ignore.
 
-A live preview shows what your pattern extracts from the files in the loaded dataset. These
+A live preview shows what your pattern extracts from the files in the loaded dataset. Click
+**Apply**, then load the dataset again. These
 tokens become catalog columns: `SubjectID`, `SampleID`, `SectionID`, `Hemisphere`, `Stain`,
 `ZPlane`, `DateCode`, `ImageNumber`, `Protocol`, `Series`. Other token names are parsed and
-previewed, but not cataloged.
+previewed, but not cataloged. Tokens named exactly `stem`, `roi`, `variant` or `isValid` are
+refused, because the parser uses those names; `ROI` is fine. End a pattern with `$`, so that a
+field such as `mid` inside a name is not taken for a rendition marker.
 
 The `_proj`, `_mid`, `_composite`, `_roi` and `_values` suffixes are stripped before your pattern
 runs, and you can't change them. Rendition discovery depends on them.
@@ -88,6 +95,7 @@ From a script:
 ```matlab
 info = parse_histology_filename(name, pattern = "^(?<SubjectID>[^_]+)_...");
 C = build_histology_image_catalog(root, filenamePattern = "^(?<SubjectID>[^_]+)_...");
+S = combine_values_csv(root, filenamePattern = "^(?<SubjectID>[^_]+)_...");
 ```
 
 ## Several ROIs on one section
@@ -105,10 +113,22 @@ tied together by a label in their filenames:
   unchanged.
 - **Keys are letters.** To give them meaningful names (A = `ACx`, B = `S1`), use **Name ROIs...**
   in the browser. Names are stored as a MATLAB preference, so no file is renamed.
-- **Mismatched names are paired automatically.** An unlabelled `.roi` that has no profile of its
-  own is paired with a profile that has no `.roi` of its own. So `_proj_roi.roi` beside
+- **The Fiji macro names both files after the region.** The values suffix `_ACx_values` gives
+  `_proj_ACx_values.csv` and `_proj_ACx_roi.roi`; the suffix must end in `values`.
+- **Mismatched names are paired when there is no doubt.** Older runs of the macro wrote every line
+  as `_proj_roi.roi`. An unlabelled `.roi` that has no profile of its own is paired with a profile
+  that has no `.roi` of its own, if there is exactly one such profile. So `_proj_roi.roi` beside
   `_proj_ACxvalues.csv` reads as one ROI keyed `ACx`. **Add ROI** on that section starts at `B`,
-  because `_proj_roi.roi` is the file key `A` would use.
+  because `_proj_roi.roi` is the file key `A` would use. With several such profiles the line is
+  given to none of them.
+- **One key, one pair.** When two files claim the same key, the projection's file is used, then,
+  among files of one rendition, the one whose label matches, then the one in the section's own
+  folder. The others are not counted as profiles.
+- **The two files of an ROI share one rendition and label.** When one is missing, the browser
+  names it after the one that is there (`_mid_roi.roi` gets `_mid_values.csv`). A new ROI on a
+  section with no projection is named for the image measured. A second ROI on a raw image keeps
+  the `_proj_B_` name, and the browser says so.
+- Files left out or not paired are named in the catalog's `PairingNote` (the **Pairing** column).
 
 ## `*values.csv`: the profile
 
@@ -119,7 +139,10 @@ distance_pixel_index,intensity
 ```
 
 This is one row per sample along the line. The first column is in **calibrated units** (µm) when
-the image is calibrated, despite its name. The browser's `write_values_csv` writes this header.
+the image is calibrated, despite its name. Metric units in the image are converted to µm. An image
+whose only scale is a default 72, 96, 150 or 300 dpi tag is treated as uncalibrated. The browser's
+`write_values_csv` writes this header. The two columns must be exactly these: the combine reports a
+file with other columns and leaves it out.
 
 The file holds **channel 1** only. The browser measures the other channels from the projection when
 it plots or exports them (see
@@ -127,7 +150,8 @@ it plots or exports them (see
 
 ## `*_roi_surface.json`: the brain surface mark
 
-This file is written by the browser when you **Save ROI** with a surface mark on the line:
+This file is written when you **Save ROI** with a surface mark on the line, when the browser places
+a new line and finds a surface on it, and by `batch_detect_brain_surface`:
 
 ```json
 {
@@ -141,9 +165,11 @@ This file is written by the browser when you **Save ROI** with a surface mark on
 
 - `surfaceOffsetPx` is the distance **in pixels from the line's start point** to the surface.
 - `source` is `auto` (from **Detect**) or `manual` (placed or dragged by hand).
-- The endpoints are the line the mark was placed against. They are there so a person can check
-  why a mark looks wrong.
-- Clearing a mark **deletes** the file rather than writing an empty one.
+- The endpoints are the line the mark was placed against. A mark whose endpoints differ from the
+  `.roi` by more than a pixel belongs to an earlier line: it is not used, and the file is left on
+  disk.
+- Clearing a mark and saving **removes** the file rather than writing an empty one. The old
+  version is kept in `.roi_backup`.
 
 *(The numeric values above are placeholders showing the shape of the file.)*
 
@@ -152,3 +178,14 @@ This file is written by the browser when you **Save ROI** with a surface mark on
 This is a spreadsheet with one row per section image. It is joined onto the catalog through its
 `Image Filename` column. The columns the browser reads are listed on the
 [Section Tracker](Section-Tracker#columns-the-browser-uses) page.
+
+## What the browser and the export write
+
+The catalog has these columns besides the name fields: `NSurfaceMarks` (**Surf**), how many ROIs
+have a surface mark file; `PairingNote` (**Pairing**); `TrackerMatch` (**TrackerRow**), `exact`,
+`prefix`, `ambiguous` or empty; `TrackerShare`, how many sections share the tracker row;
+`TrackerMeasuredText`, the tracker's `Measured` cell as typed; and `AtlasPlateText`, the plate as
+typed (`AtlasPlate` is NaN when that is not a plain number).
+
+The columns of the exported table and CSV files are listed on the
+[Histology Browser](Histology-Browser#exporting) page.

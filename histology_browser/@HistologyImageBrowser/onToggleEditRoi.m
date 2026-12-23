@@ -4,6 +4,11 @@ function onToggleEditRoi(obj, key, options)
 % is dragged on the tile itself, so a drag has to belong to one image, and a
 % section holding several lines has to say which of them the handles are on.
 %
+% A section with no such ROI gets a line placed across it, which is saved at
+% once. An ROI that is listed with a .roi or a values file but has no line that
+% can be read gets one too, and there nothing is saved: those files hold work
+% the made-up line knows nothing about.
+%
 % It does not require exactly one section to be *selected*: with several on
 % screen the tile ACTIVEROISTEM names takes the line, which is the tile marked
 % "(ROI target)" and the section the hint under the buttons states, so the
@@ -77,6 +82,18 @@ if height(row) ~= 1
     return
 end
 
+% A line cannot be placed where its tile is not in the pixels of the image it is
+% measured on, and a new one would be saved without having been seen.
+ax = obj.tileAxes(string(row.Stem));
+
+if ~isempty(ax) && ~HistologyImageBrowser.tileStamp(ax, "Measured", true)
+    refuse(obj);
+    obj.setWarning("The image on screen is not the shape of the one %s is measured on. " ...
+        + "Set Image to Projection to edit its ROI.", row.Stem);
+
+    return
+end
+
 if key == ""
     key = obj.activeRoiKey(row);
 end
@@ -94,11 +111,12 @@ obj.RoiEditStem = string(row.Stem);
 obj.RoiEditKey = key;
 obj.ActiveRoiKey = key;
 obj.RoiEditGeom = geometry;
+obj.RoiEditFiles = obj.roiFileStamps(row, key);
 
 % A line that was just invented has nothing on disk to match, so it counts as
 % an unsaved change from the moment it appears.
 obj.RoiEditDirty = geometry.isNew;
-obj.RoiEditCreated = geometry.isNew;
+obj.RoiEditCreated = geometry.isNew && ~geometry.hasFiles;
 obj.RoiEditDragging = false;
 
 % A confirmation left over from another ROI would read as though this one had
@@ -109,7 +127,6 @@ if obj.RoiSavedStem ~= obj.RoiEditStem || obj.RoiSavedKey ~= key
 end
 
 obj.RoiPreview = struct();
-obj.RoiWidthField.Value = geometry.strokeWidth;
 
 % An untouched ROI already has its profile on disk, so reading the full
 % resolution page waits until the line actually moves. A line with no file
@@ -127,6 +144,7 @@ obj.RoiWidthField.Value = geometry.strokeWidth;
 % ordinary unsaved edit like any other.
 detected = false;
 saved = false;
+caution = "";
 
 % The invented line stays in the session only as a starting geometry for the
 % caller to overwrite: it is neither drawn nor written.
@@ -138,8 +156,10 @@ end
 if geometry.isNew
     obj.updateRoiPreview();
     detected = obj.detectSurface(Announce = false, Overwrite = false);
+end
 
-    obj.onSaveRoiEdits();
+if obj.RoiEditCreated
+    caution = obj.onSaveRoiEdits(Automatic = true);
     saved = ~obj.RoiEditDirty;
 end
 
@@ -152,7 +172,7 @@ if ~saved
 end
 
 % A save that failed has already said why, and that is the message to leave up.
-if geometry.isNew && ~saved
+if obj.RoiEditCreated && ~saved
     return
 end
 
@@ -160,11 +180,63 @@ note = opening_note(row, numel(obj.drawnStems()), obj.roiName(key), geometry.isN
     + surface_note(obj, detected);
 
 if saved
-    obj.setSuccess("%s Saved it to disk. Drag its ends, then Save ROI.", note);
+    obj.setWarning("%s Its starting position is already saved to disk, %g px wide.%s " ...
+        + "Drag it into place, then Save ROI.", note, geometry.strokeWidth, caution);
+    return
+end
+
+if geometry.isNew
+    obj.setWarning("%s is listed with files, but none holds a straight line that can be read. %s " ...
+        + "Nothing was written; Save ROI would replace %s.", ...
+        "ROI " + obj.roiName(key), note, files_present(obj.RoiEditFiles));
+    return
+end
+
+remarks = file_remarks(geometry);
+
+if remarks ~= ""
+    obj.setWarning("%s%s", note, remarks);
     return
 end
 
 obj.setStatus("%s Drag its ends, then Save ROI.", note);
+
+end
+
+function text = files_present(stamps)
+%FILES_PRESENT Name the files of an ROI that are on disk.
+
+names = strings(1, 0);
+
+for iFile = 1:numel(stamps)
+    if stamps(iFile).bytes >= 0
+        [~, base, ext] = fileparts(stamps(iFile).path);
+        names(end + 1) = base + ext; %#ok<AGROW>
+    end
+end
+
+text = "them";
+
+if ~isempty(names)
+    text = join(names, " and ");
+end
+
+end
+
+function text = file_remarks(geometry)
+%FILE_REMARKS What the user should know about the files a line came from.
+
+text = "";
+
+if geometry.fileWidth < 1
+    text = text + sprintf(" Its .roi file stores a band width of %g px, " ...
+        + "so it is measured 1 px wide.", geometry.fileWidth);
+end
+
+if geometry.surfaceMessage ~= ""
+    text = text + " " + geometry.surfaceMessage ...
+        + " It is not shown; Detect or Mark Surface places a new one.";
+end
 
 end
 

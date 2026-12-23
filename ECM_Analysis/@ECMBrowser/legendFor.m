@@ -14,6 +14,8 @@ function lgd = legendFor(obj, ax, split, inScope, placement)
     % them the values of the Marker by and Line style by fields they
     % hold, in gray -- no group's color -- and in the marker or line
     % style each value is drawn with, under a heading naming the field.
+    % A group drawn as a mean is named with the number of sections behind
+    % each of its means in those columns (COUNTTEXT).
     % One field drawn by both gets one heading, and one entry per value
     % carrying its line style and its marker together.
     %
@@ -25,6 +27,9 @@ function lgd = legendFor(obj, ax, split, inScope, placement)
 
     onPoints = ismember(string(obj.ShowDropDown.Value), ...
         ["peak summary", "metric summary"]);
+
+    onMeans = ismember(string(obj.ShowDropDown.Value), ...
+        ["group mean", "metric summary"]);
 
     proxies = gobjects(1, 0);
 
@@ -59,7 +64,12 @@ function lgd = legendFor(obj, ax, split, inScope, placement)
 
         series = proxy_series(split.Field, split.Groups(k), ...
             split.Colors(k, :), "-", marker, keys);
-        label = obj.legendEntry(split.Groups(k), nnz(held));
+        label = split.Groups(k);
+
+        if onMeans
+            label = label + " (" + obj.countText(split, held) + ")";
+        end
+
         proxies(end+1) = obj.legendProxy(ax, series, label, onPoints); %#ok<AGROW>
     end
 

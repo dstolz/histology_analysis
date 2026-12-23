@@ -13,34 +13,17 @@ function draw(obj, parent)
         parent.ContextMenu = [];
     end
 
-    if isempty(idx)
-        % A comparison that came out empty is a different problem from
-        % a filter that did, and is fixed by a different control: no
-        % match held both the reference value and something to measure
-        % against it, which usually means Pair within is asking more
-        % of a match than the dataset holds.
-        if obj.View.Comparison == ""
-            nothing = "No sections match the current filter.";
-        else
-            nothing = "Nothing to compare: no match holds " + ...
-                obj.CompareFieldDropDown.Value + " " + ...
-                obj.CompareRefDropDown.Value + " alongside another value.";
+    show = string(obj.ShowDropDown.Value);
+    nothing = obj.emptyReason(idx, x, show ~= "peak summary");
 
-            % Named in full rather than as "the Pair within fields",
-            % because the match is not only what Pair within names: a
-            % field the plot is tiled by or colored by joins it, so the
-            % control to loosen may be one the reader was not looking at.
-            matched = obj.matchFields();
+    if nothing ~= ""
+        obj.GroupCounts = strings(1, 0);
+        obj.DrawnBands = [0 0];
+        obj.setStatus(nothing + obj.pickNote() + obj.unitNote() + obj.skippedNote());
 
-            if ~isempty(matched)
-                nothing = nothing + " Sections are matched on " + ...
-                    strjoin(matched, ", ") + ".";
-            end
-        end
-
-        obj.setStatus(nothing);
-        uilabel(parent, Text = nothing, WordWrap = "on", ...
-            Position = [20 20 400 60]);
+        middle = uigridlayout(parent, [1 1]);
+        uilabel(middle, Text = nothing, WordWrap = "on", ...
+            HorizontalAlignment = "center");
         return
     end
 
@@ -50,7 +33,7 @@ function draw(obj, parent)
     % The metric summary plots one point per section against the group it
     % belongs to, so its axes are dressed differently from the ones every
     % other mode draws a depth along.
-    onMetric = string(obj.ShowDropDown.Value) == "metric summary";
+    onMetric = show == "metric summary";
 
     [tiles, tileOf, nCols] = obj.tiling(tileBy, idx);
 
@@ -58,6 +41,11 @@ function draw(obj, parent)
     % style it is drawn with inside that group.
     split = obj.splitView(groupField, obj.aestheticFields(), idx);
     groups = split.Groups;
+
+    % The columns that draw something, and the tile each is in, are what
+    % the sections behind a mean are counted over.
+    split.TileOf = reshape(tileOf, [], 1);
+    split.HasData = obj.drawnColumns(idx, Y, x);
 
     % Several fields tiled together can call for more axes than there is
     % screen to draw them in, so the ones past the cap are left off and
@@ -83,6 +71,12 @@ function draw(obj, parent)
     % edge labels below can only be trusted on a grid.
     onGrid = nRows > 1 || numel(tileBy) > 1;
     tickMode = string(obj.TickLabelDropDown.Value);
+
+    % Tiles that are not linked are each on limits of their own, and one
+    % without numbers would be read off its neighbor's.
+    if ~obj.LinkCheckBox.Value
+        tickMode = "every axis";
+    end
 
     % A flow picks its own wrap, and picks it again whenever the room
     % it has to fill changes -- taking the numbers off an axis is
@@ -130,6 +124,9 @@ function draw(obj, parent)
     % grid below can find them again by the cell they sit in.
     tileAx = gobjects(1, numel(tiles));
 
+    % What goes into each tile, one entry per sub-group of sections.
+    cells = obj.drawnGroups(tiles, tileOf, split);
+
     for iTile = 1:numel(tiles)
         if onGrid
             ax = nexttile(t, tiles(iTile).Index);
@@ -148,31 +145,12 @@ function draw(obj, parent)
 
         inTile = find(tileOf == tiles(iTile).Index);
 
-        for iGroup = 1:numel(groups)
-            inGroup = inTile(split.GroupOf(inTile) == groups(iGroup));
+        for iCell = find([cells.Tile] == iTile)
+            series = obj.seriesOf(split, cells(iCell).Group, cells(iCell).Sub, ...
+                cells(iCell).Position, cells(iCell).NPositions);
+            artists = obj.drawGroup(ax, x, Y, idx, cells(iCell).Cols, series);
 
-            if isempty(inGroup)
-                continue
-            end
-
-            % One pass per sub-group the group holds anywhere in the
-            % layout, in the order the legend lists them, so that a
-            % sub-group missing from this tile leaves its place empty
-            % rather than shifting its neighbors into it.
-            subs = split.SubsOf{iGroup};
-
-            for iSub = 1:numel(subs)
-                cols = inGroup(split.SubOf(inGroup) == subs(iSub));
-
-                if isempty(cols)
-                    continue
-                end
-
-                series = obj.seriesOf(split, iGroup, subs(iSub), iSub, numel(subs));
-                artists = obj.drawGroup(ax, x, Y, idx, cols, series);
-
-                set(artists, 'ContextMenu', groupMenus(char(groups(iGroup))))
-            end
+            set(artists, 'ContextMenu', groupMenus(char(groups(cells(iCell).Group))))
         end
 
         % Two or more fields name themselves on the edges of the
@@ -210,8 +188,9 @@ function draw(obj, parent)
     % One legend for the layout is built after the tiles rather than
     % inside the loop, because it stands for every group in view rather
     % than for the ones one tile happens to hold.
+    drawn = reshape(ismember(tileOf, [tiles.Index]), [], 1);
+
     if ismember(placement, ["one at top", "one at right"]) && keyed
-        drawn = reshape(ismember(tileOf, [tiles.Index]), [], 1);
         obj.legendFor(firstAx, split, drawn, placement);
     end
 
@@ -234,7 +213,8 @@ function draw(obj, parent)
     % it are already wearing, so it has to be told them once the edges
     % are wearing theirs or it puts "intensity" straight through a
     % row's name.
-    obj.labelLayout(t, groupField, tileBy, numel(tiles), edgeLabels);
+    count = obj.countNote(idx);
+    obj.labelLayout(t, groupField, tileBy, numel(tiles), edgeLabels, count);
 
     % And the names are lined up last of all. Every step above moves
     % the axes about -- a name added to the layout takes room from
@@ -243,9 +223,29 @@ function draw(obj, parent)
     obj.alignLabels(yLabels, 1)
     obj.alignLabels(xLabels, 2)
 
-    obj.setStatus(sprintf("%s | %s | %d group(s)%s%s%s%s", ...
-        obj.countNote(numel(idx)), tile_note(numel(tiles), nWanted), ...
-        numel(groups), obj.matchNote(), ...
-        obj.normNote(), obj.compareNote(), obj.skippedNote()));
+    obj.GroupCounts = strings(1, numel(groups));
+
+    for iGroup = 1:numel(groups)
+        obj.GroupCounts(iGroup) = groups(iGroup) + " " + ...
+            obj.countText(split, drawn & split.GroupOf == groups(iGroup));
+    end
+
+    obj.DrawnBands = [obj.Shortfall.Banded, obj.Shortfall.Means];
+
+    % With no legend to carry it, the number of sections behind the means
+    % goes here.
+    behind = "";
+
+    if ismember(show, ["group mean", "metric summary"]) && ...
+            (placement == "none" || ~keyed)
+        behind = " | " + obj.countText(split, drawn);
+    end
+
+    obj.setStatus(count + " | " + tile_note(numel(tiles), nWanted) + ...
+        " | " + numel(groups) + " group(s)" + behind + ...
+        obj.styleNote(split) + obj.pickNote() + ...
+        obj.metricNote(split.HasData, idx) + obj.matchNote() + ...
+        obj.normNote() + obj.compareNote() + obj.includeNote() + ...
+        obj.unitNote() + obj.skippedNote());
 
 end

@@ -2,9 +2,16 @@ function P = readProfile(obj, row, key)
 %READPROFILE Return the line profile of one of a section's ROIs.
 %
 % The already-loaded COMBINE_VALUES_CSV output is preferred, so the browser
-% shows exactly the data the analysis pipeline sees. Reading the CSV directly
-% is only a fallback for rows that combiner skipped, for example when the
-% filename did not match the tracker.
+% shows exactly the data the analysis pipeline sees. The CSV is read directly
+% for rows that combiner skipped, for example when the filename did not match
+% the tracker, and for a file that was rewritten since the load: the line, the
+% surface mark and the other channels are read as they are now, and the samples
+% have to be of the same line.
+%
+% While an ROI is being edited, the file is the profile of its line only as long
+% as the line and its width are those of the .roi file. One that was moved or
+% given another width has the profile measured under it as it is now, and none
+% when that was not measured.
 %
 % The brain surface mark comes back on the same axis as the samples, so a
 % caller plotting the trace can put a marker on it, or shift the axis so the
@@ -19,10 +26,14 @@ function P = readProfile(obj, row, key)
 %       controls are pointed at.
 %
 % Returns
-%   P: Struct with fields hasData, distance, intensity, surface,
-%      surfaceSource, roiKey, roiLabel, source, and message. The label is what
-%      the ROI is called on screen, which is the key until somebody names it.
-%      The surface is NaN when this ROI has no mark.
+%   P: Struct with fields hasData, distance, unit, intensity, surface,
+%      surfaceSource, surfaceMessage, roiKey, roiLabel, source, and message.
+%      The label is what the ROI is called on screen, which is the key until
+%      somebody names it. The surface is NaN when this ROI has no mark, and when
+%      it has one that was not used, which the surface message then says. The
+%      message says why there are no samples. The unit is what distance
+%      and surface are in: the image's own unit, "pixel", or "unknown" when the
+%      samples do not say, and "" when there are no samples.
 
 arguments
     obj
@@ -33,39 +44,124 @@ end
 P = struct( ...
     "hasData", false, ...
     "distance", zeros(0, 1), ...
+    "unit", "", ...
     "intensity", zeros(0, 1), ...
     "surface", NaN, ...
     "surfaceSource", "", ...
+    "surfaceMessage", "", ...
     "roiKey", key, ...
     "roiLabel", obj.roiName(key), ...
     "source", "", ...
     "message", "");
 
 % An unsaved edit is what the user is looking at, so the profile measured
-% under the moved line takes precedence over whatever is still on disk.
+% under that very line takes precedence over whatever is still on disk.
 P = read_from_preview(P, obj, row, key);
 
 if P.hasData
+    P = attach_unit(P, obj, row, key);
     P = attach_surface(P, obj, row, key);
     return
 end
 
-valuesPath = obj.roiEntry(row, key).valuesPath;
+entry = obj.roiEntry(row, key);
+P.message = unmeasured_line(obj, row, key, entry.roiPath);
+
+if P.message ~= ""
+    return
+end
+
+valuesPath = entry.valuesPath;
 
 if valuesPath == ""
     P.message = "No values file for ROI " + P.roiLabel + " of this section.";
     return
 end
 
-P = read_from_combined(P, obj.Data, valuesPath);
+if obj.valuesFileIsAsRead(valuesPath)
+    P = read_from_combined(P, obj.Data, valuesPath);
+end
 
-if P.hasData
-    P = attach_surface(P, obj, row, key);
+if ~P.hasData
+    P = read_from_csv(P, valuesPath);
+end
+
+P = attach_unit(P, obj, row, key);
+P = attach_surface(P, obj, row, key);
+
+end
+
+function message = unmeasured_line(obj, row, key, roiPath)
+%UNMEASURED_LINE Why the values file is not the profile of the line on screen, or "".
+% Asked when an open edit has no profile measured under its line. The line is
+% compared as a save compares it. An edit that moved nothing is still not of its
+% file when Fiji has rewritten the line since.
+
+message = "";
+
+if ~obj.isEditingRoi(row, key)
     return
 end
 
-P = read_from_csv(P, valuesPath);
-P = attach_surface(P, obj, row, key);
+if line_is_on_disk(obj.RoiEditGeom, roiPath)
+    return
+end
+
+if obj.RoiEditDirty
+    message = "The changed line of ROI " + obj.roiName(key) + " has not been measured.";
+    return
+end
+
+F = read_imagej_roi(roiPath);
+
+if F.isValid && F.isLine
+    message = "The line of ROI " + obj.roiName(key) + " changed on disk since its edit was opened.";
+end
+
+end
+
+function P = attach_unit(P, obj, row, key)
+%ATTACH_UNIT Say which unit the trace's distance axis is in.
+% A values file holds numbers and no unit, so the unit is only known when the
+% spacing of the samples is the pixel size of the image they were measured on.
+% One sample per pixel of an uncalibrated image is a distance in pixels. Any
+% other spacing was written under a calibration the image no longer carries, and
+% is reported as unknown rather than given the unit the image has now. When the
+% image of the ROI's own rendition is gone, the spacing is held against the one
+% the section's ROIs are placed on: the renditions of a section share a scale.
+%
+% An unsaved profile is held to the same rule: on an uncalibrated image it takes
+% the spacing of the file it will replace, which has no known unit either.
+
+if ~P.hasData
+    return
+end
+
+P.unit = "unknown";
+nSamples = numel(P.distance);
+imagePath = obj.measureImagePath(row, key);
+
+if imagePath == ""
+    imagePath = obj.measureImagePath(row);
+end
+
+if nSamples < 2 || imagePath == ""
+    return
+end
+
+C = image_calibration(imagePath);
+
+% The mean spacing as well as the median, because distances are stored to four
+% decimals and steps that small are mostly rounding.
+spacing = [median(diff(P.distance)), ...
+    (P.distance(end) - P.distance(1)) / (nSamples - 1)];
+
+matches = any(abs(spacing - C.pixelSize) <= 0.01 * C.pixelSize);
+
+% A header that could not be read does not make the image uncalibrated.
+if matches && (C.isCalibrated || ~startsWith(C.message, "Could not read"))
+    P.unit = string(C.unit);
+end
 
 end
 
@@ -85,6 +181,7 @@ if ~P.hasData
 end
 
 R = obj.roiForRow(row, key);
+P.surfaceMessage = R.surfaceMessage;
 
 if ~R.isValid || ~R.isLine || ~isfinite(R.surface)
     return
@@ -111,16 +208,13 @@ end
 
 function P = read_from_preview(P, obj, row, key)
 %READ_FROM_PREVIEW Return the profile measured under an unsaved ROI edit.
+% One measured before the line or its width last changed is of another line.
 
-if ~obj.isEditingRoi(row, key)
+if ~obj.isEditingRoi(row, key) || ~profile_fits_line(obj.RoiPreview, obj.RoiEditGeom)
     return
 end
 
 preview = obj.RoiPreview;
-
-if ~isfield(preview, "hasData") || ~preview.hasData
-    return
-end
 
 P.distance = preview.distance;
 P.intensity = preview.intensity;

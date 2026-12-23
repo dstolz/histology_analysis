@@ -1,7 +1,11 @@
 function drawImageTile(obj, ax, row, tileColor, isActive, options)
 %DRAWIMAGETILE Draw one section image, contrast stretched, with its overlay.
-% The image is drawn in full resolution coordinates even though the pixel data
-% may be downsampled, so ROI coordinates need no rescaling.
+% The image is drawn in the full resolution coordinates of the image the section
+% is measured on (MEASUREIMAGEPATH), even though the pixel data may be
+% downsampled or come from a rendition exported at another size. An ROI is in
+% those coordinates, so it needs no rescaling and lies over what it measures. A
+% rendition of another shape cannot be laid over the measured image: it is drawn
+% in its own pixels, with no ROI on it, and the tile says why.
 %
 % Parameters
 %   tileColor: Frame, title and ROI color for this tile, from TILECOLORS.
@@ -12,10 +16,11 @@ function drawImageTile(obj, ax, row, tileColor, isActive, options)
 %       side. NaN, the default, follows the Channel list.
 %   options.ChannelName: Name of that channel, added to the title. "" for none.
 %   options.Handles: False on the side by side tiles that do not carry the
-%       draggable ROI handles, of which there is one set.
+%       draggable ROI handles, of which there is one set, and on every tile
+%       drawn outside the browser.
 %
-% See also DRAWTILES, TILECOLORS, DRAWROIOVERLAY, ATTACHROIEDITOR, DRAWSCALEBAR,
-% ACTIVEROISTEM, MARKTILE.
+% See also DRAWTILES, TILEHEADING, TILECOLORS, DRAWROIOVERLAY, ATTACHROIEDITOR,
+% DRAWSCALEBAR, ACTIVEROISTEM, MARKTILE.
 
 arguments
     obj
@@ -30,15 +35,10 @@ end
 
 % Stamped before the first early return, so a blank tile is still
 % identifiable, and again once the picture is on it; see STAMP_TILE.
-stamp_tile(ax, row, tileColor, options, [], NaN);
-
-title = tile_title(row);
-
-if options.ChannelName ~= ""
-    title = title + " | " + options.ChannelName;
-end
-
 imagePath = obj.resolveImagePath(row);
+[title, label] = obj.tileHeading(row, imagePath, options.Page, options.ChannelName);
+
+stamp_tile(ax, row, tileColor, options, [], true, label, NaN);
 
 ax.Color = obj.ImageBackground;
 
@@ -50,9 +50,9 @@ end
 % Read and stretched by TILEPIXELS, which REFRESHTILEIMAGES also restretches a
 % tile from when only the contrast moves, so the two cannot draw it differently.
 if isnan(options.Page)
-    [img, imageSize, reason] = obj.tilePixels(imagePath);
+    [img, imageSize, reason, centers] = obj.tilePixels(imagePath);
 else
-    [img, imageSize, reason] = obj.tilePixels(imagePath, options.Page);
+    [img, imageSize, reason, centers] = obj.tilePixels(imagePath, options.Page);
 end
 
 if isempty(img)
@@ -62,7 +62,13 @@ end
 
 % The colormap and its limits are set for a color picture too, which ignores
 % them, because REFRESHTILEIMAGES may put a single channel in the same tile.
-hImage = image(ax, [1 imageSize(2)], [1 imageSize(1)], img, CDataMapping = "scaled");
+[frameSize, mismatch] = measured_frame(obj, row, imagePath, imageSize);
+
+% Pixel edges, half a pixel outside the centers, are what the two images share.
+scale = [frameSize(2) / imageSize(2); frameSize(1) / imageSize(1)];
+centers = (centers - 0.5) .* scale + 0.5;
+
+hImage = image(ax, centers(1, :), centers(2, :), img, CDataMapping = "scaled");
 clim(ax, [0 1]);
 colormap(ax, obj.tileColormap(options.Page));
 
@@ -75,19 +81,23 @@ hImage.PickableParts = "none";
 % ends up on the axes.
 hImage.Tag = "tilePicture";
 
+% The size of the file it was read from. An image exported again at another size
+% can come back as a picture of the same size.
+hImage.UserData = imageSize;
+
 % IMAGE goes through NEWPLOT, which resets the axes to its
 % defaults, and UserData is one of the properties reset. Stamping only before
 % the picture is drawn therefore left every tile that actually had an image on
 % it anonymous, and only the blank ones identifiable -- the exact opposite of
 % what the stamp is for.
-stamp_tile(ax, row, tileColor, options, imageSize, ...
-    obj.tilePixelSize(row, imagePath, imageSize));
+stamp_tile(ax, row, tileColor, options, frameSize, all(mismatch == ""), label, ...
+    obj.tilePixelSize(row, imagePath, imageSize, frameSize, all(mismatch == "")));
 
 axis(ax, "image");
 ax.XTick = [];
 ax.YTick = [];
-ax.XLim = [1 imageSize(2)];
-ax.YLim = [1 imageSize(1)];
+ax.XLim = [1 frameSize(2)];
+ax.YLim = [1 frameSize(1)];
 ax.Box = "on";
 ax.XColor = tileColor;
 ax.YColor = tileColor;
@@ -101,12 +111,17 @@ end
 hold(ax, "on");
 obj.drawRoiOverlay(ax, row, tileColor);
 
-if options.Handles
+% The brain surface mark is a second handle on the same line. Only for the row
+% being edited: ATTACHSURFACEEDITOR takes the handle off for any other, and the
+% other tiles of a grid are drawn after the one that has it.
+if options.Handles && obj.isEditingRow(row)
     obj.attachRoiEditor(ax, row);
+    obj.attachSurfaceEditor(ax, row);
 end
 
 obj.drawScaleBar(ax);
 note_missing_metadata(ax, row);
+note_mismatch(ax, mismatch);
 place_title(ax, title, tileColor);
 hold(ax, "off");
 
@@ -161,20 +176,24 @@ handle.UserData = string(label);
 
 end
 
-function stamp_tile(ax, row, tileColor, options, imageSize, pixelSize)
+function stamp_tile(ax, row, tileColor, options, imageSize, isMeasured, label, pixelSize)
 %STAMP_TILE Record on the axes which section it shows and in what color.
 % Anything reaching this axes later -- the ROI editor looking for its own tile,
 % an overlay redrawn mid-drag, a context menu item asked to act on the tile
 % under the pointer -- reads what it needs off the axes rather than
 % recomputing the layout that produced it. TILESTEM, TILECOLOR, TILEPAGE and
 % TILESTAMP are the readers; this is the one writer, but for SETROITARGET, which
-% moves Handles from one channel to another. ImageSize is empty on a tile with
-% no picture, PixelSize is in microns and NaN when the image is not calibrated,
-% and Label is the title without the channel.
+% moves Handles from one channel to another, and REFRESHTILEIMAGES, which
+% rewords Label when the channel changes. ImageSize is the size of the image the
+% axes are in the pixels of, and empty on a tile with no picture. PixelSize is the
+% microns in one of those pixels, NaN when they are not calibrated. Measured is
+% false when that is not the image the ROIs are measured on, so no ROI may be
+% drawn or placed there. Label is the title, without the channel on a side by
+% side tile.
 
 ax.UserData = struct(Stem = string(row.Stem), TileColor = tileColor, ...
     Page = options.Page, Handles = options.Handles, ...
-    ImageSize = imageSize, PixelSize = pixelSize, Label = tile_title(row));
+    ImageSize = imageSize, PixelSize = pixelSize, Measured = isMeasured, Label = label);
 
 end
 
@@ -201,12 +220,80 @@ text(ax, 0.02, 0.02, missing, ...
 
 end
 
+function [frameSize, mismatch] = measured_frame(obj, row, imagePath, imageSize)
+%MEASURED_FRAME Size of the image whose pixels the tile's axes are in.
+% That is the image the section's ROIs are placed and measured on, whichever
+% rendition is on screen, as long as the two are the same shape. When they are
+% not, or the measured image cannot be read to tell, it is the rendition's own
+% size and MISMATCH says why no ROI can be laid over it.
+
+frameSize = imageSize;
+mismatch = "";
+
+measurePath = obj.measureImagePath(row);
+
+if measurePath == "" || measurePath == imagePath
+    return
+end
+
+key = char(HistologyImageBrowser.measureKey(measurePath) + "|1");
+
+if isKey(obj.ImageCache, key)
+    cached = obj.ImageCache(key);
+    measured = cached.imageSize;
+else
+    try
+        info = imfinfo(measurePath);
+        measured = double([info(1).Height, info(1).Width]);
+    catch
+        mismatch = ["ROIs not drawn: the image they are"; "measured on could not be read"];
+        return
+    end
+end
+
+aspect = (imageSize(2) / imageSize(1)) / (measured(2) / measured(1));
+
+if abs(aspect - 1) > 0.01
+    mismatch = [sprintf("ROIs not drawn: this image is %d x %d px,", imageSize(2), imageSize(1)); ...
+        sprintf("not the shape of the %d x %d px one", measured(2), measured(1)); ...
+        "they are measured on"];
+    return
+end
+
+frameSize = measured;
+
+end
+
+function note_mismatch(ax, mismatch)
+%NOTE_MISMATCH Say on the tile why its section's ROIs are not on it.
+% Under the title, clear of the note on missing metadata along the bottom.
+
+if all(mismatch == "")
+    return
+end
+
+text(ax, 0.02, 0.88, mismatch, ...
+    Units = "normalized", ...
+    HorizontalAlignment = "left", ...
+    VerticalAlignment = "top", ...
+    Interpreter = "none", ...
+    FontSize = 8, ...
+    Color = [0.95 0.95 0.95], ...
+    BackgroundColor = [0.35 0.15 0.15], ...
+    Margin = 2, ...
+    Tag = "tileMismatch");
+
+end
+
 function show_placeholder(obj, ax, title, tileColor, isActive, message)
 %SHOW_PLACEHOLDER Explain why a tile is blank instead of leaving it empty.
 % The reason has to stay readable whatever the panel background is, so it takes
 % its color from the background rather than being fixed. The title does not:
 % it sits on its own plate, which is opaque, so it reads the same here as on a
 % tile that has a picture on it.
+%
+% The message's first line is kept in UserData: REFRESHTILEIMAGES rewrites the
+% reason under it when another channel cannot be read either.
 
 cla(ax);
 ax.Color = obj.ImageBackground;
@@ -223,7 +310,9 @@ text(ax, 0.5, 0.5, message, ...
     VerticalAlignment = "middle", ...
     Interpreter = "none", ...
     FontSize = 9, ...
-    Color = obj.tileAlertColor());
+    Color = obj.tileAlertColor(), ...
+    Tag = "tileMessage", ...
+    UserData = message(1));
 
 place_title(ax, title, tileColor);
 
@@ -235,31 +324,6 @@ HistologyImageBrowser.markTile(ax, isActive);
 % the channel are exactly the settings someone would reach for after seeing
 % one, so it raises the same menu the drawn tiles do.
 obj.attachContextMenu(ax, "tile");
-
-end
-
-function label = tile_title(row)
-%TILE_TITLE Build a compact identifying label for one tile.
-
-subject = replace(string(row.SubjectID), "SUBJ-ID-", "");
-
-if subject == ""
-    label = string(row.Stem);
-else
-    label = subject + " " + row.SectionID + " " + row.Hemisphere;
-
-    if row.Stain ~= ""
-        label = label + " " + row.Stain;
-    end
-end
-
-% The plate is always stated, as "n/a" when unknown, so a section whose atlas
-% assignment is simply missing cannot be mistaken for one never checked.
-if isnan(row.AtlasPlate)
-    label = label + " | plate n/a";
-else
-    label = label + sprintf(" | plate %g", row.AtlasPlate);
-end
 
 end
 

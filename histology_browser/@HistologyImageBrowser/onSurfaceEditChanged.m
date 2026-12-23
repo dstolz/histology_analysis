@@ -19,6 +19,7 @@ function onSurfaceEditChanged(obj, position, isFinal)
 % See also ATTACHSURFACEEDITOR, ONROIEDITCHANGED, ONMARKSURFACE.
 
 if obj.RoiEditStem == "" || ~isequal(size(position), [1 2]) || any(~isfinite(position))
+    obj.SurfaceEditDragging = obj.SurfaceEditDragging && ~isFinal;
     return
 end
 
@@ -27,6 +28,7 @@ geometry = obj.RoiEditGeom;
 offset = HistologyImageBrowser.projectOntoLine(geometry, position);
 
 if ~isfinite(offset)
+    obj.SurfaceEditDragging = obj.SurfaceEditDragging && ~isFinal;
     return
 end
 

@@ -3,10 +3,11 @@ function info = parse_histology_filename(filename, options)
 %   info = parse_histology_filename(filename)
 %   info = parse_histology_filename(filename, pattern = "^(?<SubjectID>\w+)_...")
 %
-% Parse the metadata encoded in a histology image or values filename. Unlike
-% the parser embedded in COMBINE_VALUES_CSV, this reports failures through an
-% isValid flag rather than raising, so browsing tools can list files whose
-% names do not follow the convention instead of aborting.
+% Parse the metadata encoded in a histology image or values filename. This is
+% the only parser: the catalog and COMBINE_VALUES_CSV both read names through
+% it. Failures are reported through an isValid flag rather than raised, so
+% browsing tools can list files whose names do not follow the convention
+% instead of aborting.
 %
 % Recognized pattern (parsed from the right so SampleID may contain "_"):
 %   SUBJ-ID-<n><SampleID>_<Section>_<Hemi>_<Stain>_<Z>_<Date>_<ImageNumber>
@@ -15,7 +16,12 @@ function info = parse_histology_filename(filename, options)
 % _values / _proj_<ROI>values / _roi / _proj_<ROI>_roi suffixes written by the
 % Fiji line-measure macro and by the browser's own ROI editor. The projections
 % MAKE_CZI_PROJECTIONS writes name their method, _proj-max, _proj-sum and so on,
-% and so do sidecars measured from one of them (_proj-max_values).
+% and so do sidecars measured from one of them (_proj-max_values). The ROI label
+% may follow any of these markers and may hold any characters. A name ending in
+% _roiCropped, as CROP_ROI_IMAGE writes, is reported as a crop.
+%
+% Only .tif, .tiff, .png, .czi, .roi and .csv are taken off as extensions, so
+% a stem with a dot in it ("Z2.5") reads the same with and without one.
 %
 % A lab whose names follow a different convention supplies its own scheme
 % through pattern: a regular expression whose named tokens (?<Name>...) become
@@ -38,14 +44,17 @@ function info = parse_histology_filename(filename, options)
 %   filename: Image, ROI, or values filename, with or without a path and
 %       extension.
 %   options.pattern: Named-capture regular expression applied to the stem.
-%       Empty (the default) selects the built-in convention above.
+%       Empty (the default) selects the built-in convention above. A token
+%       named isValid, stem, variant or roi is ignored, because those
+%       fields belong to the parser. Case counts: ROI is an ordinary token.
 %
 % Returns
 %   info: Struct with fields
 %      - isValid: True when the stem matched the expected pattern.
 %      - stem: Base name with extension and variant markers removed.
-%      - variant: One of raw, proj, mid, or composite, or proj-<method> (max,
-%        min, mean, median, sum, std) for a projection that names its method.
+%      - variant: One of raw, proj, mid, composite, or crop, or proj-<method>
+%        (max, min, mean, median, sum, std) for a projection that names its
+%        method.
 %      - roi: ROI label recovered from a values or .roi filename, when
 %        present. A section's first ROI carries no label, so this is "" for
 %        it; HISTOLOGY_ROI_KEY turns that into the key it is filed under.
@@ -70,22 +79,26 @@ if baseName == ""
     return
 end
 
-% A name such as "sample.ome" leaves a residual extension after one split.
-if ext == "" && ~contains(baseName, ".")
-    baseName = string(baseName);
+% Anything else after a dot is part of the name.
+if ~ismember(lower(ext), [".tif", ".tiff", ".png", ".czi", ".roi", ".csv"])
+    baseName = baseName + ext;
 end
 
-stem = string(baseName);
-
-[stem, info.variant, info.roi] = strip_markers(stem);
+[stem, info.variant, info.roi] = strip_markers(string(baseName), options.pattern);
 
 info.stem = stem;
+info = read_fields(info, stem, options.pattern);
+
+end
+
+function info = read_fields(info, stem, pattern)
+%READ_FIELDS Fill the result from a stem, and say whether the stem matched.
 
 % A supplied pattern stands in for the whole of the convention below, so the
 % two never run together: the fields it does not name stay at their defaults
 % rather than being filled by a scheme its author did not choose.
-if options.pattern ~= ""
-    info = apply_pattern(info, stem, options.pattern);
+if pattern ~= ""
+    info = apply_pattern(info, stem, pattern);
     return
 end
 
@@ -146,6 +159,14 @@ end
 
 names = string(fieldnames(tokens));
 
+% These fields are the parser's own. A token that took one over would replace
+% the sidecar label or the stem that files are paired on.
+names = names(~ismember(names, ["isValid", "stem", "variant", "roi"]));
+
+if isempty(names)
+    return
+end
+
 for iName = 1:numel(names)
     value = tokens.(names(iName));
 
@@ -183,34 +204,47 @@ info = struct( ...
 
 end
 
-function [stem, variant, roi] = strip_markers(stem)
+function [stem, variant, roi] = strip_markers(stem, pattern)
 %STRIP_MARKERS Remove values/variant markers and report what was found.
-% Tolerates every naming convention emitted by the Fiji macros:
+% Tolerates every naming convention emitted by the Fiji macros, here for _proj
+% and the same for _mid and _composite:
 %   <base>_proj.tif / <base>_mid.tif / <base>_composite.png
 %   <base>_proj_roi.roi / <base>_proj_<ROI>_roi.roi
 %   <base>_values / <base>_proj_values
 %   <base>_proj_<ROI>_values / <base>_proj_<ROI>values   (macro omits the "_")
-% and the <base>_proj-<method> of MAKE_CZI_PROJECTIONS in place of <base>_proj.
+% the <base>_proj-<method> of MAKE_CZI_PROJECTIONS in place of <base>_proj, and
+% the crops CROP_ROI_IMAGE writes beside an image:
+%   <base>_proj_roiCropped.tif / <base>_proj_<ROI>_roiCropped.tif
 
 roi = "";
 variant = "raw";
 
-% A section may hold several line ROIs, and each one's .roi file and values
-% file carry the same label between the projection marker and the suffix. Both
-% tails are matched whole rather than peeled off in stages, so the label
-% cannot be mistaken for part of the stem. The label part is allowed to be
-% empty because a section's first ROI is written without one.
-for suffix = ["values", "roi"]
-    token = regexp(stem, "^(?<base>.*?)_(?<variant>proj(?:-(?:max|min|mean|median|sum|std))?)" + ...
-        "_(?<roi>\w*?)_?" + suffix + "$", "names", "once");
+if endsWith(stem, "_roiCropped")
+    stem = split_at_marker(extractBefore(stem, strlength(stem) - 10), pattern);
+    variant = "crop";
+    return
+end
 
-    if isempty(token)
+% A section may hold several line ROIs, and each one's .roi file and values
+% file carry the same label between the rendition marker and the suffix. The
+% label is allowed to be empty because a section's first ROI is written
+% without one.
+for suffix = ["values", "roi"]
+    body = regexp(stem, "^(.*?)_?" + suffix + "$", "tokens", "once");
+
+    if isempty(body)
         continue
     end
 
-    stem = string(token.base);
-    roi = string(token.roi);
-    variant = string(token.variant);
+    [base, marker, label] = split_at_marker(string(body(1)), pattern);
+
+    if marker == ""
+        continue
+    end
+
+    stem = base;
+    variant = marker;
+    roi = label;
 
     return
 end
@@ -223,8 +257,7 @@ if endsWith(stem, "_roi")
     stem = extractBefore(stem, strlength(stem) - 3);
 end
 
-markers = ["proj", "mid", "composite", ...
-    "proj-" + ["max", "min", "mean", "median", "sum", "std"]];
+markers = ["proj", "mid", "composite", "proj-" + projection_methods()];
 
 for iMarker = 1:numel(markers)
     thisMarker = markers(iMarker);
@@ -235,5 +268,82 @@ for iMarker = 1:numel(markers)
         return
     end
 end
+
+end
+
+function [base, marker, label] = split_at_marker(body, pattern)
+%SPLIT_AT_MARKER Divide <base>_<marker>_<label> into its three parts.
+% The words "mid" and "proj" can also be part of a sample's own name, so the
+% marker is one whose base reads as a name by the scheme in force: the first,
+% for the built-in convention. Another scheme may match any longer name too, so
+% that its own fields can look like markers. There the last _proj_ is taken, or
+% the last marker when there is no _proj_.
+% When no base reads as a name, _proj_ is still taken as the marker, because it
+% is the one the macro writes by default, and a name outside the scheme keeps
+% its label.
+% marker is "" and base is the whole body when there is nothing to divide.
+
+base = body;
+marker = "";
+label = "";
+
+named = "proj-(?:" + join(projection_methods(), "|") + ")";
+expression = "_(" + named + "|proj|mid|composite)(?=_|$)";
+
+% The macro's suffix prompt may be answered without a leading "_", which runs
+% the label into the marker ("_projACx_values"). Read only for the built-in
+% convention: another scheme may use words that begin with "proj". A "-" after
+% it names a method, and one that is not known here is not taken for _proj.
+if pattern == ""
+    expression = "_((?:" + named + "|mid|composite)(?=_|$)|proj(?!-))";
+end
+
+[starts, stops, tokens] = regexp(body, expression, "start", "end", "tokens");
+text = char(body);
+chosen = 0;
+choseProj = false;
+
+for iMatch = 1:numel(starts)
+    candidate = string(text(1:starts(iMatch) - 1));
+    probe = read_fields(initialize_info(), candidate, pattern);
+
+    if ~probe.isValid
+        continue
+    end
+
+    isProj = startsWith(string(tokens{iMatch}(1)), "proj");
+
+    if isProj || ~choseProj
+        chosen = iMatch;
+        choseProj = isProj;
+    end
+
+    if pattern == ""
+        break
+    end
+end
+
+if chosen > 0
+    base = string(text(1:starts(chosen) - 1));
+    marker = string(tokens{chosen}(1));
+    label = regexprep(string(text(stops(chosen) + 1:end)), "^_", "");
+    return
+end
+
+[start, stop, token] = regexp(body, "_(" + named + "|proj)(?=_|$)", ...
+    "start", "end", "tokens", "once");
+
+if ~isempty(start)
+    base = string(text(1:start - 1));
+    marker = string(token(1));
+    label = regexprep(string(text(stop + 1:end)), "^_", "");
+end
+
+end
+
+function methods = projection_methods()
+%PROJECTION_METHODS The methods MAKE_CZI_PROJECTIONS names its files for.
+
+methods = ["max", "min", "mean", "median", "sum", "std"];
 
 end

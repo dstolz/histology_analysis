@@ -21,6 +21,11 @@ function T = batch_detect_brain_surface(rootPath, options)
 % detector placed and fills in missing ones, but leaves marks placed by hand
 % alone, since those are a person's correction of the detector.
 %
+% A mark made against an earlier line (READ_SURFACE_MARK, isStale) says nothing
+% about the line as it is now, so its offset is never reported as this ROI's
+% surface. The file is still somebody's work: Overwrite decides about it as
+% about any other mark, and the Reason of one that is kept says it is stale.
+%
 % Progress is printed one line per ROI, and the returned table (optionally
 % written to CSV) carries, for every ROI, what was done and the surface's
 % distance from the line's top point -- the endpoint with the smaller image y,
@@ -33,22 +38,27 @@ function T = batch_detect_brain_surface(rootPath, options)
 %   options.Overwrite: Which existing marks may be replaced.
 %       "auto" (default): missing marks and marks with source "auto".
 %       "all": every mark, including manual ones.
-%       "none": only ROIs that have no mark.
-%   options.DryRun: Detect and report, but write no sidecar. A dry run is a
-%       preview: it keeps no provenance record and nothing is recorded in
-%       the lab database.
+%       "none": only ROIs that have no mark, not even a stale one.
+%   options.DryRun: Detect and report, but write no sidecar. The results table
+%       is still written to OutputCsv. A dry run is a preview: it keeps no
+%       provenance record and nothing is recorded in the lab database.
 %   options.WriteLowConfidence: Write marks the detector reports as low
 %       confidence. True matches the browser, which marks them too.
 %   options.OutputCsv: Where to write the results table. "" writes none.
-%       Defaults to a timestamped file in rootPath.
+%       Defaults to a timestamped file in rootPath. A name with no extension
+%       is given .txt, as WRITETABLE does.
 %   options.FilenamePattern: Passed through to BUILD_HISTOLOGY_IMAGE_CATALOG.
+%   options.ProgressFcn: Called as ProgressFcn(iRoi, nRois, roiPath) before
+%       each ROI. An error in it stops the batch; the marks written by then
+%       stay, and are named in the record of a failed run.
 %
 % Returns
 %   T: One row per ROI, with columns
 %      - Stem, RoiKey, RoiPath, ImagePath
 %      - Action: "written", "would write" (dry run), "kept", or "skipped".
 %      - Reason: Why a mark was kept or skipped, or the detector's warning.
-%      - PreviousSource, PreviousOffsetPx: The mark on disk before this run.
+%      - PreviousSource, PreviousOffsetPx: The mark on disk before this run,
+%        stale or not.
 %      - Confidence: "high", "low", or "none".
 %      - Contrast: Height of the step at the surface, in noise sigmas.
 %      - OffsetPx: Surface distance from the line's start point (x1,y1), px.
@@ -59,6 +69,9 @@ function T = batch_detect_brain_surface(rootPath, options)
 %      - FromTop: Same, in the image's calibrated unit; NaN if uncalibrated.
 %      - Unit: The unit of FromTop, as the image states it.
 %      - FromTopPercent: FromTopPx as a percentage of the line length.
+%      - PreviousIsStale: True when the mark on disk before this run belongs
+%        to an earlier line. Where it was kept, OffsetPx and the distances
+%        are NaN.
 %
 % See also DETECT_BRAIN_SURFACE, IMAGE_BACKGROUND, MEASURE_LINE_PROFILE,
 % WRITE_SURFACE_MARK, BUILD_HISTOLOGY_IMAGE_CATALOG.
@@ -72,6 +85,15 @@ arguments
     options.OutputCsv (1,1) string = fullfile(rootPath, ...
         "surface_detection_" + string(datetime("now", Format = "yyyyMMdd_HHmmss")) + ".csv")
     options.FilenamePattern (1,1) string = ""
+    options.ProgressFcn = []
+end
+
+if options.OutputCsv ~= ""
+    [~, ~, ext] = fileparts(options.OutputCsv);
+
+    if ext == ""
+        options.OutputCsv = options.OutputCsv + ".txt";   % as writetable would, so that the record names the file written
+    end
 end
 
 fprintf("Scanning %s ...\n", rootPath);
@@ -83,20 +105,27 @@ nJobs = numel(jobs);
 
 fprintf("Found %d line ROI file(s) on %d section(s).\n", nJobs, height(C));
 
-if options.DryRun
-    fprintf("Dry run: nothing will be written.\n");
-end
-
 T = empty_results(nJobs);
 
 if nJobs == 0
     return
 end
 
-% The batch's provenance (histdb.Run): the ROI files and images it read, the
-% marks and report it wrote, the settings and the code version, kept beside
-% the report (or in the fallback folder). Keeping it never changes what the
-% batch writes. Sending to the lab database waits until the batch is done.
+if options.DryRun
+    if options.OutputCsv == ""
+        fprintf("Dry run: nothing will be written.\n");
+    else
+        fprintf("Dry run: no surface mark will be written. The results table will be, to %s\n", ...
+            options.OutputCsv);
+    end
+end
+
+% The batch's provenance (histdb.Run): the ROI files, images and kept marks it
+% read, as they were when it read them, the marks and report it wrote, the
+% settings and the code version, kept beside the report. When the report cannot
+% be written, or the batch is stopped on the way, it is recorded as failed,
+% beside the marks it wrote. Keeping the record never changes what the batch
+% writes. Sending to the lab database waits until the batch is done.
 % A dry run is a preview, and a preview is not recorded: it has no run.
 quiet = histdb.suspend(); %#ok<NASGU>
 markPaths = strings(nJobs, 1);
@@ -104,23 +133,40 @@ for iJob = 1:nJobs
     markPaths(iJob) = string(surface_mark_path(jobs(iJob).roiPath));
 end
 run = [];
+readAs = containers.Map("KeyType", "char", "ValueType", "any");   % path -> histdb.fingerprint of it when it was read
 if ~options.DryRun
     run = histdb.Run("histology_analysis/batch_detect_brain_surface", Parameters = struct( ...
         "Overwrite", options.Overwrite, ...
         "WriteLowConfidence", options.WriteLowConfidence, ...
         "FilenamePattern", options.FilenamePattern));
-    run.willWrite(markPaths);
+    run.willWrite([markPaths; options.OutputCsv]);
+    recordStopped = onCleanup(@() record_stopped(run, markPaths, options.OutputCsv, readAs)); %#ok<NASGU>
 end
 
 % Every ROI of a section is measured off the same page, so it is read once per
 % section rather than once per ROI.
 cache = struct("imagePath", "", "img", [], "background", NaN, "calibration", []);
 
+halfWritten = false(nJobs, 1);   % the mark's own write failed, and the file has other bytes than before
+imagePaths = strings(nJobs, 1);
+
 tStart = tic;
 
 for iJob = 1:nJobs
     job = jobs(iJob);
     row = C(job.row, :);
+
+    if isa(options.ProgressFcn, "function_handle")
+        options.ProgressFcn(iJob, nJobs, job.roiPath);
+    end
+
+    imagePaths(iJob) = measure_image_path(row);
+
+    if ~isempty(run)
+        note_read(readAs, job.roiPath, "roi");
+        note_read(readAs, markPaths(iJob), "surface_mark");
+        note_read(readAs, imagePaths(iJob), "projection_image");
+    end
 
     T.Stem(iJob) = string(row.Stem);
     T.RoiKey(iJob) = job.key;
@@ -131,6 +177,7 @@ for iJob = 1:nJobs
     catch ME
         T.Action(iJob) = "skipped";
         T.Reason(iJob) = "error: " + string(ME.message);
+        halfWritten(iJob) = ~isempty(run) && has_changed(readAs, markPaths(iJob));
     end
 
     print_progress(iJob, nJobs, tStart, T(iJob, :));
@@ -138,21 +185,109 @@ end
 
 print_summary(T, toc(tStart));
 
+% The marks are on disk by now, so they are named before the report is written:
+% a report that fails does not lose them. The report is named first, because the
+% record is kept beside the first output.
+if ~isempty(run)
+    run.output(options.OutputCsv, Kind = "surface_detection_report");
+    run.output(markPaths(T.Action == "written" | halfWritten), Kind = "surface_mark");
+
+    if any(halfWritten)
+        % A cell, so that one file is written as a list too.
+        run.note("marks_not_written_whole", num2cell(struct( ...
+            "path", cellstr(markPaths(halfWritten)), "message", cellstr(T.Reason(halfWritten)))));
+    end
+
+    snapshot = fingerprints(readAs);
+    processed = T.Action ~= "skipped" | T.Confidence ~= "none" | halfWritten;
+    usedImages = T.ImagePath;
+    usedImages(halfWritten) = imagePaths(halfWritten);
+    run.input(T.RoiPath(processed), Kind = "roi", Snapshot = snapshot);
+    run.input(usedImages(processed & usedImages ~= ""), Kind = "projection_image", Hash = false, ...
+        Snapshot = snapshot);
+    run.input(markPaths(T.Action == "kept"), Kind = "surface_mark", Snapshot = snapshot);
+end
+
 if options.OutputCsv ~= ""
-    writetable(T, options.OutputCsv);
+    try
+        writetable(T, options.OutputCsv);
+    catch ME
+        if ~isempty(run)
+            run.fail(ME);
+        end
+        rethrow(ME);
+    end
     fprintf("Results written to %s\n", options.OutputCsv);
 end
 
 if ~isempty(run)
-    if options.OutputCsv ~= ""
-        run.output(options.OutputCsv, Kind = "surface_detection_report");
-    end
-    processed = T.Action ~= "skipped" | T.Confidence ~= "none";
-    run.input(T.RoiPath(processed), Kind = "roi");
-    run.input(T.ImagePath(processed & T.ImagePath ~= ""), Kind = "projection_image", Hash = false);
-    run.output(markPaths(T.Action == "written"), Kind = "surface_mark");
     run.finish();
 end
+
+end
+
+function note_read(readAs, filePath, kind)
+%NOTE_READ Keep what a file is now, about to be read, unless it was read before.
+% The image of a section is read once for all its ROIs, so what it was then is
+% what counts. An image is known by its size and time alone.
+
+if filePath == "" || isKey(readAs, char(filePath))
+    return
+end
+
+F = histdb.fingerprint(filePath, Hash = kind ~= "projection_image", Kind = kind);
+
+if isscalar(F)
+    readAs(char(filePath)) = F; %#ok<NASGU> a handle: the caller's map is the one changed
+end
+
+end
+
+function F = fingerprints(readAs)
+%FINGERPRINTS Everything NOTE_READ kept, as one struct array.
+
+F = histdb.fingerprint();
+kept = values(readAs);
+
+if ~isempty(kept)
+    F = [kept{:}];
+end
+
+end
+
+function tf = has_changed(readAs, markPath)
+%HAS_CHANGED True when a mark is there with other bytes than before its ROI was processed.
+
+now = histdb.fingerprint(markPath);
+tf = isscalar(now) && isfinite(now.bytes);
+
+if tf && isKey(readAs, char(markPath))
+    before = readAs(char(markPath));
+    tf = ~isequaln(before.bytes, now.bytes) || before.sha256 ~= now.sha256;
+end
+
+end
+
+function record_stopped(run, markPaths, outputCsv, readAs)
+%RECORD_STOPPED Record a batch that ended before its run did: an error, or Ctrl+C.
+% Of the files named here a failed run keeps those with other bytes than
+% before, so the marks on the record are the ones this batch changed.
+
+if run.Finished
+    return
+end
+
+run.output(outputCsv, Kind = "surface_detection_report");
+run.output(markPaths, Kind = "surface_mark");
+
+F = fingerprints(readAs);
+paths = string({F.path});
+kinds = string({F.kind});
+run.input(paths(kinds == "roi"), Kind = "roi", Snapshot = F);
+run.input(paths(kinds == "projection_image"), Kind = "projection_image", Hash = false, Snapshot = F);
+
+run.fail(MException("batch_detect_brain_surface:stopped", ...
+    "The batch was stopped after it had come to %d of %d ROIs.", nnz(kinds == "roi"), numel(markPaths)));
 
 end
 
@@ -186,11 +321,11 @@ text = strings(n, 1);
 number = NaN(n, 1);
 
 T = table(text, text, text, text, text, text, text, number, text, number, ...
-    number, number, text, number, number, number, number, text, number, ...
+    number, number, text, number, number, number, number, text, number, false(n, 1), ...
     VariableNames = ["Stem", "RoiKey", "RoiPath", "ImagePath", "Action", ...
     "Reason", "PreviousSource", "PreviousOffsetPx", "Confidence", "Contrast", ...
     "OffsetPx", "LineLengthPx", "TopEnd", "TopX", "TopY", "FromTopPx", ...
-    "FromTop", "Unit", "FromTopPercent"]);
+    "FromTop", "Unit", "FromTopPercent", "PreviousIsStale"]);
 
 T.Confidence(:) = "none";
 
@@ -223,11 +358,12 @@ if ~(lineLength >= 1)
 end
 
 markPath = surface_mark_path(job.roiPath);
-previous = read_surface_mark(markPath);
+previous = read_surface_mark(markPath, roi = R);
 
-if previous.isValid
+if previous.isValid || previous.isStale
     r.PreviousSource = previous.source;
     r.PreviousOffsetPx = previous.offset;
+    r.PreviousIsStale = previous.isStale;
 end
 
 imagePath = measure_image_path(row);
@@ -247,7 +383,14 @@ if ~allowed
         calibration = imagej_pixel_size(imagePath);
     end
 
-    r = fill_distances(r, R, previous.offset, calibration);
+    % A stale mark's offset is a place on another line, not on this one.
+    offset = previous.offset;
+
+    if previous.isStale
+        offset = NaN;
+    end
+
+    r = fill_distances(r, R, offset, calibration);
     return
 end
 
@@ -307,12 +450,21 @@ end
 
 function [allowed, reason] = may_overwrite(previous, policy)
 %MAY_OVERWRITE Decide whether an existing mark may be replaced.
+% A stale mark is decided on like any other, but the reason says that it is
+% stale: a person has to look at it, or ask for it to be replaced.
 
 allowed = true;
 reason = "";
 
-if ~previous.isValid
+if ~previous.isValid && ~previous.isStale
     return
+end
+
+existing = "existing " + describe_source(previous.source) + " mark";
+
+if previous.isStale
+    existing = "stale " + describe_source(previous.source) + " mark, not used and left as it is: " ...
+        + previous.message;
 end
 
 switch policy
@@ -324,10 +476,10 @@ switch policy
         end
 
         allowed = false;
-        reason = "existing " + describe_source(previous.source) + " mark";
+        reason = existing;
     case "none"
         allowed = false;
-        reason = "existing " + describe_source(previous.source) + " mark";
+        reason = existing;
 end
 
 end
@@ -480,5 +632,10 @@ end
 
 fprintf("\nLow-confidence marks written or pending: %d\n", ...
     nnz(ismember(T.Action, ["written", "would write"]) & T.Confidence == "low"));
+
+if any(T.PreviousIsStale)
+    fprintf("Stale marks, made on an earlier line: %d, of which left as they are: %d\n", ...
+        nnz(T.PreviousIsStale), nnz(T.PreviousIsStale & ismember(T.Action, ["kept", "skipped"])));
+end
 
 end

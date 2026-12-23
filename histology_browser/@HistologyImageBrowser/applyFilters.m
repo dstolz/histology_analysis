@@ -13,6 +13,14 @@ function applyFilters(obj)
 % the column sort was made, rather than by giving the dropdown a callback of
 % its own: BUILDFILTERPANEL owns that control and points it straight at this
 % function, so this is the only place both orderings pass through.
+%
+% An ROI edit whose section the filters would hide is settled first, while the
+% view still holds that section. When the user stays with the edit, or its save
+% failed, the filters go back to what they were and the view is left alone. An
+% edit whose section stays in the view is not touched.
+%
+% Subject, section, slide and image number are ordered by the size of the
+% numbers in them, here as in CATALOGSORTORDER, so 2B comes before 10A.
 
 if height(obj.Catalog) == 0
     obj.View = obj.Catalog;
@@ -20,19 +28,20 @@ if height(obj.Catalog) == 0
     return
 end
 
-C = obj.Catalog;
-keep = true(height(C), 1);
+keep = passing_rows(obj);
 
-keep = keep & match_list(obj.SubjectList, C.SubjectID);
-keep = keep & match_list(obj.HemisphereList, C.Hemisphere);
-keep = keep & match_list(obj.StainList, C.Stain);
-keep = keep & match_plates(obj.PlateList, C.AtlasPlate);
+if obj.RoiEditStem ~= "" && ~any(string(obj.Catalog.Stem(keep)) == obj.RoiEditStem)
+    if ~obj.exitRoiEdit(true)
+        restore_filters(obj);
+        obj.setWarning("Filters not applied: they would hide %s, whose ROI %s has unsaved changes.", ...
+            obj.RoiEditStem, obj.roiName(obj.RoiEditKey));
 
-if obj.ProfileOnlyCheck.Value
-    keep = keep & C.NProfiles > 0;
+        return
+    end
+
+    % A save can give the section its first profile, which the filters read.
+    keep = passing_rows(obj);
 end
-
-keep = keep & match_search(obj.SearchField.Value, C);
 
 preset = string(obj.SortDropDown.Value);
 
@@ -41,10 +50,65 @@ if preset ~= obj.CatalogSortPreset
     obj.CatalogSortPreset = preset;
 end
 
-V = sort_view(C(keep, :), preset);
+V = sort_view(obj.Catalog(keep, :), preset);
+
+% Carried by stem, because the row numbers are about to mean something else.
+selected = obj.selectedRows();
+selectedStems = strings(0, 1);
+
+if height(selected) > 0
+    selectedStems = string(selected.Stem);
+end
 
 obj.View = sort_by_column(obj, V);
-obj.refreshCatalogTable();
+obj.AppliedFilters = cellfun(@(control) control.Value, filter_controls(obj), ...
+    UniformOutput = false);
+obj.refreshCatalogTable(selectedStems);
+
+end
+
+function keep = passing_rows(obj)
+%PASSING_ROWS True for each catalog row that passes every active filter.
+
+C = obj.Catalog;
+keep = true(height(C), 1);
+
+keep = keep & match_list(obj.SubjectList, C.SubjectID);
+keep = keep & match_list(obj.HemisphereList, C.Hemisphere);
+keep = keep & match_list(obj.StainList, C.Stain);
+keep = keep & match_list(obj.PlateList, C.AtlasPlate);
+
+if obj.ProfileOnlyCheck.Value
+    keep = keep & C.NProfiles > 0;
+end
+
+keep = keep & match_show(obj.ShowDropDown.Value, C);
+keep = keep & match_search(obj, obj.SearchField.Value, C);
+
+end
+
+function controls = filter_controls(obj)
+%FILTER_CONTROLS The controls this function reads, in AppliedFilters' order.
+
+controls = {obj.SearchField, obj.SubjectList, obj.HemisphereList, ...
+    obj.StainList, obj.PlateList, obj.ProfileOnlyCheck, obj.ShowDropDown, obj.SortDropDown};
+
+end
+
+function restore_filters(obj)
+%RESTORE_FILTERS Put the controls back to the values the view was made with.
+% Writing a Value from code does not run the control's callback, so this does
+% not filter again.
+
+if isempty(obj.AppliedFilters)
+    return
+end
+
+controls = filter_controls(obj);
+
+for iControl = 1:numel(controls)
+    controls{iControl}.Value = obj.AppliedFilters{iControl};
+end
 
 end
 
@@ -59,14 +123,27 @@ end
 
 switch sortMode
     case "plate"
-        V = sortrows(V, ["AtlasPlate", "SubjectID", "SectionID", "Hemisphere"]);
+        keys = ["AtlasPlate", "SubjectID", "SectionID", "Hemisphere"];
     case "stain"
-        V = sortrows(V, ["Stain", "SubjectID", "SectionID", "Hemisphere"]);
+        keys = ["Stain", "SubjectID", "SectionID", "Hemisphere"];
     case "status"
-        V = sortrows(V, ["Status", "SubjectID", "SectionID", "Hemisphere"]);
+        keys = ["Status", "SubjectID", "SectionID", "Hemisphere"];
     otherwise
-        V = sortrows(V, ["SubjectID", "SampleID", "SectionID", "Hemisphere", "Stain"]);
+        keys = ["SubjectID", "SampleID", "SectionID", "Hemisphere", "Stain"];
 end
+
+% Images of one section that differ in nothing else are in the order taken.
+keys(end + 1) = "ImageNumber";
+K = V(:, keys);
+
+for iKey = 1:numel(keys)
+    if ismember(keys(iKey), HistologyImageBrowser.NaturalSortColumns)
+        K.(keys(iKey)) = natural_sort_key(K.(keys(iKey)));
+    end
+end
+
+[~, order] = sortrows(K, keys);
+V = V(order, :);
 
 end
 
@@ -112,6 +189,8 @@ end
 
 function keep = match_list(list, values)
 %MATCH_LIST Keep rows whose value is among the selected list entries.
+% A row with no value is listed under the entry for that. A plate that is not a
+% number (NaN) has none.
 
 selected = string(list.Value);
 
@@ -120,26 +199,38 @@ if isempty(selected)
     return
 end
 
-keep = ismember(string(values), selected);
+labels = string(values);
+labels(ismissing(labels) | labels == "") = HistologyImageBrowser.NoValueLabel;
+
+keep = ismember(labels, selected);
 
 end
 
-function keep = match_plates(list, plates)
-%MATCH_PLATES Keep rows whose atlas plate is among the selected entries.
+function keep = match_show(choice, C)
+%MATCH_SHOW Keep rows with the kind of work left that the Show choice names.
+% Each ROI crosses the brain surface at its own depth, so a section with a mark
+% on only some of its ROIs still has marks to place. One with no ROI has
+% nothing to mark yet, and is listed as having no ROI.
 
-selected = string(list.Value);
-
-if isempty(selected)
-    keep = true(numel(plates), 1);
-    return
+switch string(choice)
+    case "noRoi"
+        keep = C.NRois == 0;
+    case "noProfile"
+        keep = C.NProfiles == 0;
+    case "noSurface"
+        keep = C.NSurfaceMarks < C.NRois;
+    case "notes"
+        [pairing, tracker] = catalog_notes(C);
+        keep = pairing | tracker;
+    otherwise
+        keep = true(height(C), 1);
 end
 
-keep = ismember(string(plates), selected);
-
 end
 
-function keep = match_search(searchText, C)
+function keep = match_search(obj, searchText, C)
 %MATCH_SEARCH Keep rows matching every whitespace-separated search term.
+% ROIs are found by the names the table shows as well as by their keys.
 
 searchText = strtrim(string(searchText));
 
@@ -151,10 +242,15 @@ end
 terms = split(searchText);
 terms = terms(terms ~= "");
 
-haystack = lower(join([ ...
+% A missing value would make the whole joined row missing, and a section with
+% no plate (NaN) would then match no search at all.
+fields = [ ...
     C.Stem, C.SubjectID, C.SectionID, C.Hemisphere, C.Stain, ...
     C.Content, C.ROI, C.Notes, C.ProcessingID, C.Status, ...
-    string(C.AtlasPlate)], " ", 2));
+    C.Slide, C.SliceID, C.ImageDate, obj.roiListText(C), string(C.AtlasPlate)];
+fields(ismissing(fields)) = "";
+
+haystack = lower(join(fields, " ", 2));
 
 keep = true(height(C), 1);
 

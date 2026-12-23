@@ -23,12 +23,10 @@ arguments
     sheetName (1,1) string
 end
 
-token = gsheet.accessToken(credentialsPath);
-
 url = "https://sheets.googleapis.com/v4/spreadsheets/" + spreadsheetId ...
     + "?fields=" + gsheet.encodeSegment("sheets(properties(sheetId,title,gridProperties))");
 
-payload = gsheet.request("GET", url, token = token);
+payload = gsheet.authorizedRequest("GET", url, credentialsPath);
 
 if ~isfield(payload, "sheets") || isempty(payload.sheets)
     error("gsheet:NoSheets", ...

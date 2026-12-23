@@ -3,27 +3,26 @@
 These are standalone functions and interactive helpers at the repository root. Except for
 `make_czi_projections`, they predate the browser and are independent of it.
 
-> **Missing helpers.** Several of these call functions that are **not in this repository**:
-> `use_fig`, `use_fig_tiledlayout`, `titlef`, `ylabelf`, `colorcet`, and `parfor_progress`. The
-> first four come from [`helper_fnc`](https://github.com/dstolz/helper_fnc). `colorcet` and
-> `parfor_progress` are MATLAB File Exchange functions. If you get
-> `Undefined function 'colorcet'` or similar, add those to your path. The table marks which tools
-> need them.
+Several of these call helpers that are in the repository's `tools/` folder: `use_fig`,
+`use_fig_tiledlayout`, `titlef`, `ylabelf`, `colorcet` and `parfor_progress`.
+`addpath_nogit(pwd)`, run in the repository folder, adds them with everything else. A plain
+`addpath` of the repository root does not.
 
 | Tool | Kind | Needs | Summary |
 |---|---|---|---|
 | [`extract_czi_metadata`](#extract_czi_metadata) | function | Bio-Formats | CZI acquisition metadata into a table / Excel |
 | [`make_czi_projections`](#make_czi_projections) | function | Bio-Formats, `histology_browser/` on the path | Project `.czi` Z stacks to calibrated TIFFs |
 | [`InteractiveAffineOverlay`](#interactiveaffineoverlay) | interactive class | IPT, R2022b+ | Align an image (e.g. an atlas plate) over a section with the keyboard |
-| [`InteractiveRotator`](#interactiverotator) | interactive class | IPT, `colorcet` | Rotate and flip an image until it's upright |
-| [`ThresholdAdjuster`](#thresholdadjuster) | interactive class | IPT, `colorcet` | Tune a threshold while watching the boundaries it produces |
-| [`histologyLabeller`](#histologylabeller) | interactive class | IPT, `use_fig`, `colorcet`, `parfor_progress` | Label image crops page by page in a montage |
+| [`InteractiveRotator`](#interactiverotator) | interactive class | IPT | Rotate and flip an image until it's upright |
+| [`ThresholdAdjuster`](#thresholdadjuster) | interactive class | IPT | Tune a threshold while watching the boundaries it produces |
+| [`histologyLabeller`](#histologylabeller) | interactive class | IPT | Label image crops page by page in a montage |
 | [`organize_images_by_section_gui`](#organize_images_by_section_gui) | GUI | — | Move each `X.czi` into its own `X/` folder |
-| [`straightenLine`](#straightenline) | function | Parallel Computing Toolbox, `parfor_progress` | Resample an image along a polyline into a straight strip |
+| [`straightenLine`](#straightenline) | function | Parallel Computing Toolbox | Resample an image along a polyline into a straight strip |
 | [`extract_equal_area_profiles`](#extract_equal_area_profiles) | function | IPT | Metrics inside equal-width trapezoids along a curve |
 | [`parabola_offset`](#parabola_offset) | function | Curve Fitting Toolbox | Offset curves parallel to a fitted polynomial |
 | [`straighten_cortex`, `straighten_cortex2`](#straighten_cortex-and-straighten_cortex2) | pipelines | many; see below | Older interactive cortex straightening pipelines |
 | [`parseBfTiff`](#parsebftiff) | function | Bio-Formats | Read an OME-TIFF's planes and metadata |
+| `runImageJMacro` | function | Fiji | Run a Fiji macro headless |
 | `addpath_nogit` | function | — | Add a folder tree to the path, skipping `.git` |
 
 IPT = Image Processing Toolbox.
@@ -137,7 +136,7 @@ ia = InteractiveAffineOverlay("GerbilAtlas_Plate_30.tif", "section.png", scale =
 | `[` / `]` | Lower/raise the upper color limit by 10 | 2 | ×2 |
 | `i` | Toggle the position readout | | |
 | `m` | Pick a colormap | | |
-| `r` | Reset (the view updates on the next key press) | | |
+| `r` | Reset | | |
 | `t` | Save the transform (`tx, ty, scale, thetaDeg, flipH, flipV`) to a `.mat` | | |
 | `w` | Save a screenshot | | |
 | `o` | Save the object to a `.mat` | | |
@@ -210,9 +209,9 @@ labels = L.subimageLabel;              % one per crop; 0 = unlabelled
 | `r` | Reset contrast, gamma and filters |
 | `?` | Print this list |
 
-**Caution.** With the default `ignoreOutOfBounds = true` in `computesubImages`, crops that fall
-off the image edge are **dropped**. After that, `subimageLabel(i)` no longer corresponds to
-`XY(i,:)`. Keep points away from the edge, or check the crop count against `size(XY,1)`.
+Points whose crop leaves the image are dropped. `XY` and `subimageLabel` then hold the remaining
+points, so `subimageLabel(i)` belongs to `XY(i,:)`, and the number dropped is printed. Images
+must be grayscale, and `ImgB` must cover every kept point.
 
 ## organize_images_by_section_gui
 
@@ -220,9 +219,10 @@ off the image edge are **dropped**. After that, `subimageLabel(i)` no longer cor
 organize_images_by_section_gui("D:/Scans")
 ```
 
-This lists the subfolders with their `.czi` counts. Select rows and click **Process**: each
-`X.czi` is **moved** into a new subfolder `X/`. A file whose destination already exists is
-skipped.
+This lists the subfolders with their `.czi` counts. Select rows and click **Process**. It asks
+before moving. Each `X.czi` is then **moved** into a new subfolder `X/`. A file already in a
+folder of its own name is left where it is, and one whose destination already exists is skipped.
+The summary is printed in the Command Window.
 
 ## straightenLine
 
@@ -233,7 +233,7 @@ S = straightenLine(I, x, y, width = 30, align = "top");   % S is width × numel(
 At each point of the polyline `(x, y)` (row vectors), this samples `width` pixels along the
 perpendicular. `align` sets where the polyline sits in the output strip: `"center"` (the
 default), `"top"` (the polyline is the top edge), or `"bottom"` (the polyline is the bottom
-edge). It starts a parallel pool.
+edge). Samples outside the image count as 0. It starts a parallel pool.
 
 ## extract_equal_area_profiles
 
@@ -244,9 +244,9 @@ edge). It starts a parallel pool.
 
 This resamples the curve `(x, y)` every `segmentSpacing` pixels. Between each pair of consecutive
 points it builds a trapezoid of the given `height` and applies each metric to the pixels inside.
-`approach` places the trapezoid centered on the curve (`"middle"`) or to one side.
-
-Pass `metrics` as `{'mean'}`, not `{{'mean'}}` as the function's own help example shows.
+`approach` places the trapezoid centered on the curve (`"middle"`) or to one side (`"above"`,
+`"below"`). The last segment may be shorter than the rest, since it covers only the length left
+over. A trapezoid that leaves the image is measured on the pixels inside it.
 
 ## parabola_offset
 
@@ -274,12 +274,21 @@ M = straighten_cortex2("section.ome.tiff", surfaceWindow = [-2000 4000], ...
                        profileWidth = 1000, polyOrder = 4);
 ```
 
-Options are **name-value arguments**. The help text shows a struct being passed, which doesn't
-work. These pipelines need:
+Options are **name-value arguments**. The `straighten_cortex` help text shows a struct being
+passed, which doesn't work.
+
+Before trusting distances from these two:
+
+- `straighten_cortex2` applies `surfaceWindow` in image pixels, measured from the reference
+  point, not in µm.
+- The resolution both read from the file (`GlobalXResolution`, `GlobalYResolution`) may not be
+  µm per pixel, so check the units of `M.x` and `M.y`.
+- The last equal-area segment of a profile may be shorter than the rest.
+
+These pipelines need:
 
 - Bio-Formats;
-- the Image Processing, Curve Fitting and Parallel Computing toolboxes;
-- `use_fig`, `colorcet` and `parfor_progress`.
+- the Image Processing, Curve Fitting and Parallel Computing toolboxes.
 
 For new work, the [Histology Browser](Histology-Browser) plus [ECM Analysis](ECM-Analysis) path
 is the maintained one. See [Troubleshooting and FAQ](Troubleshooting-and-FAQ#known-issues-in-the-older-tools)
@@ -291,5 +300,5 @@ for known issues.
 [img, info, xy_res, nChannels] = parseBfTiff("sample.ome.tiff");
 ```
 
-Note the output order: `xy_res` is **third** and `nChannels` fourth. The function's help text
-lists them the other way round. Every plane (Z × C × T) is counted as a channel.
+`xy_res` is `[GlobalXResolution, GlobalYResolution]` from the file's metadata. Every plane
+(Z × C × T) is counted as a channel.

@@ -21,14 +21,40 @@ classdef HistologyCodeVersionTest < matlab.unittest.TestCase
 
         function namesTheMatlabRelease(testCase)
             info = histology_code_version();
-            testCase.verifyTrue(startsWith(info.MatlabRelease, "R20") || info.MatlabRelease ~= "");
+            testCase.verifyMatches(info.MatlabRelease, "^R20\d\d[ab]", "The release is not named as R20xxa or R20xxb.");
         end
 
         function answersFromTheCacheWithinAMinute(testCase)
-            histology_code_version(Refresh = true);
-            t = tic;
-            histology_code_version();
-            testCase.verifyLessThan(toc(t), 0.05, "A second call within a minute should not ask git again.");
+            % In a repository of its own, whose state changes between the calls.
+            folder = string(tempname);
+            code = fullfile(folder, "histology_browser");
+            mkdir(code);
+            testCase.addTeardown(@() removeFolder(folder));
+            copyfile(which("histology_code_version"), code);
+            for command = ["init -q", "add -A", "commit -q -m first"]
+                [status, ~] = system(sprintf(['git -C "%s" -c user.name=t -c user.email=t@example.org ' ...
+                    '-c commit.gpgsign=false %s'], folder, command));
+                testCase.assumeEqual(status, 0, "No git on this machine.");
+            end
+            addpath(code);
+            testCase.addTeardown(@() rmpath(code));
+            testCase.assertEqual(string(which("histology_code_version")), ...
+                string(fullfile(code, "histology_code_version.m")));
+
+            first = histology_code_version(Refresh = true);
+            testCase.assertMatches(first.Version, "^[0-9a-f]{7,}$");
+            writelines("% an edit", fullfile(folder, "edited.m"));
+
+            testCase.verifyEqual(histology_code_version(), first, ...
+                "A second call within a minute should not ask git again.");
+            testCase.verifyEqual(histology_code_version(Refresh = true).Version, first.Version + "-dirty", ...
+                "Refresh asks git, whatever is kept.");
         end
     end
+end
+
+
+function removeFolder(folder)
+%REMOVEFOLDER Delete a repository; what git keeps read-only is left to the system.
+[~, ~] = rmdir(folder, "s");
 end
