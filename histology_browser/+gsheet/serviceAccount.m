@@ -22,7 +22,7 @@ credentialsPath = strtrim(credentialsPath);
 if credentialsPath == ""
     error("gsheet:NoCredentials", ...
         "No service account key file is configured. See README.md, " + ...
-        "'Reading the tracker from Google Sheets', for how to create one.")
+        "'Reading the tracker over the Sheets API', for how to create one.")
 end
 
 if ~isfile(credentialsPath)

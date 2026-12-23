@@ -6,18 +6,24 @@ function report = applyUpdates(obj, uids, updates, options)
 %
 % The whole batch, values and timestamps together, goes out as a single request
 % so a row can never be left carrying a new value under an old stamp.
+%
+% options.originals comes from READORIGINALS, read before the tab was. It is
+% needed whenever options.verify is true.
 
 arguments
     obj (1,1) SectionTracker
     uids (:,1) string
     updates cell
     options.verify (1,1) logical = true
+    options.originals struct = struct()
 end
 
 pairs = validate_updates(obj, updates);
 
 rows = obj.rowsForUids(uids);
 sheetRows = obj.SheetRows(rows);
+keys = obj.column(obj.KeyColumn);
+keys = keys(rows);
 
 stamp = SectionTracker.timestamp();
 
@@ -31,22 +37,37 @@ end
 
 batch = build_batch(obj.SheetName, sheetRows, writeSheetColumns, writeValues);
 
-obj.Transport.updateValues(batch);
+shortfall = obj.sendCells(batch);
+
+if options.verify
+    written = list_cells(uids, keys, sheetRows, writeColumns, ...
+        writeSheetColumns, writeValues, obj.UpdatedColumn, stamp);
+
+    % The write has been sent by now, so whatever goes wrong in checking it
+    % must not read as though it had not been.
+    try
+        sheetRows = verify_write(obj, uids, keys, writeColumns, writeValues, ...
+            written, options.originals);
+    catch ME
+        if startsWith(ME.identifier, "SectionTracker:Write")
+            rethrow(ME)
+        end
+
+        error("SectionTracker:WriteUnconfirmed", ...
+            "The sheet could not be checked afterwards: %s", ME.message)
+    end
+end
+
+if shortfall ~= ""
+    error("SectionTracker:WriteUnconfirmed", "%s", shortfall)
+end
 
 report = table( ...
     uids(:), sheetRows(:), ...
     repmat(strjoin(writeColumns, ", "), numel(rows), 1), ...
     repmat(stamp, numel(rows), 1), ...
-    VariableNames = ["Uid", "SheetRow", "Columns", "UpdatedAt"]);
-
-if obj.hasColumn(obj.KeyColumn)
-    keys = obj.column(obj.KeyColumn);
-    report.ImageFilename = keys(rows);
-end
-
-if options.verify
-    verify_write(obj, uids, sheetRows, writeColumns, writeValues);
-end
+    keys(:), ...
+    VariableNames = ["Uid", "SheetRow", "Columns", "UpdatedAt", "ImageFilename"]);
 
 end
 
@@ -72,9 +93,14 @@ for iPair = 1:2:numel(updates)
     columnName = string(updates{iPair});
     value = updates{iPair + 1};
 
-    if ~(isstring(value) || ischar(value) || isnumeric(value)) || ~isscalar(string(value))
+    % A number would be stored as rounded text, which sums and sorts in the
+    % sheet then pass over. The caller says how it should read instead.
+    if ~(isstring(value) || ischar(value)) || ~isscalar(string(value)) ...
+            || ismissing(string(value))
         error("SectionTracker:BadUpdateValue", ...
-            "The value for '%s' must be a single piece of text or one number.", ...
+            "The value for '%s' must be a single piece of text. A number is " + ...
+            "not accepted, because it would be stored as rounded text; pass " + ...
+            "the exact text the cell should hold. Pass """" to clear a cell.", ...
             columnName)
     end
 
@@ -143,49 +169,83 @@ end
 
 end
 
-function verify_write(obj, uids, sheetRows, writeColumns, writeValues)
-%VERIFY_WRITE Confirm the cells landed in the rows they were aimed at.
-% This is the answer to the gap the Sheets API leaves open. It cannot prevent a
-% row moving between the read and the write, but it does mean such a write is
-% reported rather than passing for a success, which is the difference between a
-% problem someone can go and fix and one nobody knows about.
+function written = list_cells(uids, keys, sheetRows, columns, sheetColumns, values, anchorHeader, anchorValue)
+%LIST_CELLS Every cell of a write, as RECOVERCELLS takes them.
+% The time stamp is what marks a row of this write.
+
+anchorColumn = sheetColumns(columns == anchorHeader);
+written = struct(sheetRow = {}, sheetColumn = {}, header = {}, value = {}, ...
+    uid = {}, key = {}, anchorColumn = {}, anchorHeader = {}, anchorValue = {});
+
+for iRow = 1:numel(sheetRows)
+    for iColumn = 1:numel(columns)
+        written(end+1) = struct( ...
+            sheetRow = sheetRows(iRow), ...
+            sheetColumn = sheetColumns(iColumn), ...
+            header = columns(iColumn), ...
+            value = values(iColumn), ...
+            uid = uids(iRow), ...
+            key = keys(iRow), ...
+            anchorColumn = anchorColumn, ...
+            anchorHeader = anchorHeader, ...
+            anchorValue = anchorValue); %#ok<AGROW>
+    end
+end
+
+end
+
+function sheetRows = verify_write(obj, uids, keys, columns, values, written, originals)
+%VERIFY_WRITE Confirm that every row holds the values that were meant for it.
+% This is the answer to the gap the Sheets API leaves open. It cannot prevent
+% the tab changing between the read and the write, so what the rows hold
+% afterwards is what decides. A row that has moved since is no failure as long
+% as its values moved with it.
+%
+% Returns where each row sits now.
 
 obj.read();
 
-moved = strings(0, 1);
-unexpected = strings(0, 1);
+present = obj.column(obj.UidColumn);
+names = obj.column(obj.KeyColumn);
+
+sheetRows = zeros(numel(uids), 1);
+lost = strings(0, 1);
+different = strings(0, 1);
 
 for iUid = 1:numel(uids)
-    row = find(strcmp(obj.column(obj.UidColumn), uids(iUid)), 1);
+    row = find(present == uids(iUid));
 
-    if isempty(row) || obj.SheetRows(row) ~= sheetRows(iUid)
-        moved(end+1) = uids(iUid); %#ok<AGROW>
+    if numel(row) ~= 1 || ~strcmp(names(row), keys(iUid))
+        lost(end+1) = keys(iUid); %#ok<AGROW>
         continue
     end
 
-    for iColumn = 1:numel(writeColumns)
-        actual = strtrim(obj.Table.(char(writeColumns(iColumn)))(row));
+    sheetRows(iUid) = obj.SheetRows(row);
 
-        if ~strcmpi(actual, strtrim(writeValues(iColumn)))
-            unexpected(end+1) = uids(iUid) + " (" + writeColumns(iColumn) ...
-                + ": wrote '" + writeValues(iColumn) + "', reads '" + actual + "')"; %#ok<AGROW>
+    for iColumn = 1:numel(columns)
+        actual = obj.column(columns(iColumn));
+
+        if ~obj.hasColumn(columns(iColumn)) ...
+                || ~strcmp(actual(row), strtrim(values(iColumn)))
+            different(end+1) = keys(iUid) + " (" + columns(iColumn) ...
+                + ": wrote '" + values(iColumn) + "', reads '" + actual(row) + "')"; %#ok<AGROW>
         end
     end
 end
 
-if ~isempty(moved)
-    error("SectionTracker:RowMovedDuringWrite", ...
-        "The tab changed while it was being written. These rows are no " + ...
-        "longer where the values were sent, so the wrong rows may now hold " + ...
-        "them; check the sheet's version history: %s", strjoin(moved, ", "))
+if isempty(lost) && isempty(different)
+    return
 end
 
-% A value that reads back differently is usually the cell's own formatting
-% rather than a lost write, so it is carried out as a warning rather than
-% raised as an error over what may be a display difference.
-if ~isempty(unexpected)
-    obj.Warnings = [obj.Warnings; ...
-        "Written values read back differently: " + strjoin(unexpected, "; ")];
+outcome = obj.recoverCells(written, originals);
+
+if isempty(lost) && outcome.nStray == 0
+    error("SectionTracker:WriteUnconfirmed", ...
+        "The sheet reads back differently: %s", strjoin(different, "; "))
 end
+
+error("SectionTracker:WriteMisplaced", ...
+    "The tab changed while it was being written. Meant for: %s. %s", ...
+    strjoin(unique(keys), ", "), outcome.text)
 
 end

@@ -12,11 +12,11 @@ function report = updateRows(obj, criteria, updates, options)
 %
 % Parameters
 %   criteria: Cell array of column name and value pairs. See FINDROWS.
-%   updates: Cell array of column name and value pairs to write.
+%   updates: Cell array of column name and text value pairs to write.
 %   options.expected: Number of rows the caller expects to match. A different
 %     count refuses the write. Use it whenever the count is known in advance.
-%   options.verify: Read the tab again afterwards and confirm the values
-%     landed in the rows they were aimed at.
+%   options.verify: Read the tab again afterwards and confirm that each row
+%     holds the values meant for it.
 %
 % Returns
 %   report: Table of what was written, one row per tracker row touched.
@@ -34,6 +34,12 @@ arguments
     updates cell
     options.expected (1,1) double = NaN
     options.verify (1,1) logical = true
+end
+
+originals = struct();
+
+if options.verify
+    originals = obj.readOriginals();
 end
 
 obj.read();
@@ -55,7 +61,8 @@ end
 
 uids = obj.requireUids(idx);
 
-report = obj.applyUpdates(uids, updates, verify = options.verify);
+report = obj.applyUpdates(uids, updates, ...
+    verify = options.verify, originals = originals);
 
 end
 

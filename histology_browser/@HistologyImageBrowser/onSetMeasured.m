@@ -28,8 +28,26 @@ else
     description = "not measured";
 end
 
-obj.writeReview(target.uids, ...
+ok = obj.writeReview(target.uids, ...
     {SectionTracker.MeasuredColumn, SectionTracker.measuredText(measured)}, ...
     description);
+
+if ~ok
+    return
+end
+
+summary = sprintf("Marked %d section(s) %s", numel(target.writableRows), description);
+
+if target.skipped ~= ""
+    summary = summary + "; " + target.skipped;
+end
+
+summary = summary + ".";
+
+if target.shared ~= ""
+    summary = summary + " " + target.shared + ".";
+end
+
+obj.pushStatus("success", "%s", summary);
 
 end

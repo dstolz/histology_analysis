@@ -33,7 +33,7 @@ nFailed = nFailed + run_case("write stamps the time", @check_timestamp_written);
 nFailed = nFailed + run_case("write refuses a surprising match count", @check_expected_count);
 nFailed = nFailed + run_case("maintained columns are protected", @check_protected_columns);
 nFailed = nFailed + run_case("deleted row is not written over", @check_deleted_row);
-nFailed = nFailed + run_case("a row moving mid-write is caught", @check_row_moved);
+nFailed = nFailed + run_case("a write is judged by what the rows hold", @check_row_moved);
 nFailed = nFailed + run_case("tracker feeds the catalog", @check_metadata_table);
 nFailed = nFailed + run_case("measured flag round trip", @check_measured_flag);
 
@@ -79,15 +79,19 @@ for column = [1 13 26 27 52 53 702 703]
         "Column %d did not survive the round trip", column);
 end
 
-assert(gsheet.a1Range("Sections", 5, 14) == "Sections!N5", ...
+assert(gsheet.a1Range("Sections", 5, 14) == "'Sections'!N5", ...
     "A single cell range was built wrongly");
-assert(gsheet.a1Range("Sections", 5, 14, 5, 15) == "Sections!N5:O5", ...
+assert(gsheet.a1Range("Sections", 5, 14, 5, 15) == "'Sections'!N5:O5", ...
     "A multi-cell range was built wrongly");
 
-% A tab name that is not an identifier has to be quoted, or the range parses as
-% a cell reference on whichever sheet happens to come first.
+% Every tab name is quoted. A bare one with a space does not parse, and a bare
+% one such as ECM26 is a cell on whichever tab happens to come first.
 assert(gsheet.a1Range("Section notes", 1, 1) == "'Section notes'!A1", ...
     "A tab name with a space was not quoted");
+assert(gsheet.a1Range("ECM26", 1, 1) == "'ECM26'!A1", ...
+    "A tab name that reads as a cell was not quoted");
+assert(gsheet.quoteSheetName("Bob's notes") == "'Bob''s notes'", ...
+    "A quote in a tab name was not doubled");
 
 % The range travels in the URL path, where a space is not a plus sign.
 assert(gsheet.encodeSegment("Section notes!A1") == "Section%20notes%21A1", ...
@@ -593,21 +597,38 @@ assert_error(@() tracker.updateByUid(uid, {"Notes", "x"}), ...
 end
 
 function check_row_moved()
-%CHECK_ROW_MOVED A reorder during the write itself is caught afterwards.
-% Nothing can prevent this: the Sheets API has no conditional write, so between
-% resolving a row and writing to it there is a window. What can be done is to
-% notice, so the write is reported rather than passing for a success.
+%CHECK_ROW_MOVED A reorder around the write is judged by where the values are.
+% The Sheets API has no conditional write, so between resolving a row and
+% writing to it there is a window. A sort inside it puts the values on another
+% section's row, which is an error and is put right. A sort just after the
+% write carries the values along with their row, which is a success.
+
+target = "SUBJ-ID-896_2A_L_DAPI_Z1_250408_1";
 
 [tracker, state] = fake_section_tracker();
 tracker.ensureSchema();
 
-% Reorder the tab the instant the write lands, which is the worst case the
-% window allows for.
-state("sabotage") = true;
+reverse_entries(state);
+sorted = state("grid");
+reverse_entries(state);
 
-assert_error(@() tracker.updateRows({"Hemisphere", "LR"}, {"Notes", "x"}), ...
-    "SectionTracker:RowMovedDuringWrite", ...
-    "A row that moved during the write was not noticed");
+state("beforeWrite") = @reverse_entries;
+
+assert_error(@() tracker.updateRows({"Image Filename", target}, {"Notes", "x"}), ...
+    "SectionTracker:WriteMisplaced", ...
+    "A row that moved before the write reached it was not noticed");
+assert(isequal(state("grid"), sorted), ...
+    "The cells the misplaced write went over were not put back");
+
+state("afterWrite") = @reverse_entries;
+
+report = tracker.updateRows({"Image Filename", target}, {"Notes", "x"});
+
+grid = state("grid");
+row = find(strtrim(grid(:, 4)) == target);
+assert(strtrim(grid(row, 6)) == "x", "The value did not stay with its row");
+assert(report.SheetRow == row, ...
+    "The report names row %d but the row now sits at %d", report.SheetRow, row);
 
 end
 

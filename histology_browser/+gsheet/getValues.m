@@ -8,7 +8,8 @@ function grid = getValues(credentialsPath, spreadsheetId, range)
 % Parameters
 %   credentialsPath: Path to the service account JSON key file.
 %   spreadsheetId: Spreadsheet ID, not a full URL.
-%   range: A1 notation, e.g. "Sections" for a whole tab or "Sections!A1:C9".
+%   range: A1 notation, e.g. "'Sections'!A1:C9", or a quoted tab name for the
+%     whole tab.
 %
 % Returns
 %   grid: Struct with fields
@@ -25,13 +26,11 @@ arguments
     range (1,1) string
 end
 
-token = gsheet.accessToken(credentialsPath);
-
 url = "https://sheets.googleapis.com/v4/spreadsheets/" + spreadsheetId ...
     + "/values/" + gsheet.encodeSegment(range) ...
     + "?majorDimension=ROWS&valueRenderOption=FORMATTED_VALUE";
 
-payload = gsheet.request("GET", url, token = token);
+payload = gsheet.authorizedRequest("GET", url, credentialsPath);
 
 grid = struct();
 grid.range = "";

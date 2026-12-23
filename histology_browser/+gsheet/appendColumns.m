@@ -19,8 +19,6 @@ arguments
     nColumns (1,1) double {mustBeInteger, mustBePositive}
 end
 
-token = gsheet.accessToken(credentialsPath);
-
 body = struct(requests = {{struct(appendDimension = struct( ...
     sheetId = sheetId, ...
     dimension = "COLUMNS", ...
@@ -28,6 +26,6 @@ body = struct(requests = {{struct(appendDimension = struct( ...
 
 url = "https://sheets.googleapis.com/v4/spreadsheets/" + spreadsheetId + ":batchUpdate";
 
-gsheet.request("POST", url, token = token, body = string(jsonencode(body)));
+gsheet.authorizedRequest("POST", url, credentialsPath, body = string(jsonencode(body)));
 
 end

@@ -12,8 +12,16 @@ classdef SectionTracker < handle
     % row, or inserts above it, and none of those leave a trace this app could
     % notice. So a write is never aimed at a row index carried over from an
     % earlier read: UPDATEROWS re-reads the tab, resolves the criteria against
-    % what is there now, writes, and then reads back the identifiers it wrote
-    % to confirm they landed where it meant them to.
+    % what is there now, writes, and then reads back to confirm that every value
+    % is in the row it was meant for, wherever that row now sits. Values that
+    % landed anywhere else are an error, and the cells they went over are put
+    % back where that can be done without guessing.
+    %
+    % What a failed write did is in the error identifier:
+    % SectionTracker:WriteUnconfirmed means the write was sent and what it did
+    % is not known, SectionTracker:WriteMisplaced and
+    % SectionTracker:UidWriteFailed that it did not go as intended. Any other
+    % error means nothing was written.
     %
     % Two columns exist to make that possible. Row UID gives every row a name
     % of its own that survives sorting, so a row stays findable even when the
@@ -61,6 +69,13 @@ classdef SectionTracker < handle
         Transport struct = struct()
     end
 
+    properties (SetAccess = private)
+        % The whole tab as last read, text only: values, firstRow, firstColumn.
+        % Table leaves out unnamed columns and blank rows, and a write that
+        % went astray may have landed in one of those.
+        Grid struct = struct()
+    end
+
     properties (Constant)
         % The column already used to join the tracker to images on disk.
         KeyColumn = "Image Filename"
@@ -86,7 +101,7 @@ classdef SectionTracker < handle
     methods
         % Declared here because their bodies live in separate files in this
         % class folder, which is how MATLAB is told they are methods at all.
-        % The private block below does the same for the three it holds.
+        % The private block below does the same for the ones it holds.
 
         read(obj)                       % Read the tab into Table.
 
@@ -143,6 +158,8 @@ classdef SectionTracker < handle
             transport = struct( ...
                 getValues = @(range) gsheet.getValues( ...
                     obj.CredentialsPath, obj.SpreadsheetId, range), ...
+                getCells = @(range) gsheet.getCells( ...
+                    obj.CredentialsPath, obj.SpreadsheetId, range), ...
                 updateValues = @(updates) gsheet.updateValues( ...
                     obj.CredentialsPath, obj.SpreadsheetId, updates), ...
                 sheetInfo = @() gsheet.sheetInfo( ...
@@ -157,7 +174,7 @@ classdef SectionTracker < handle
             % is about to build a range and a silent miss would write into the
             % wrong column.
 
-            match = find(strcmpi(obj.ColumnNames, columnName), 1);
+            match = find_column(obj.ColumnNames, columnName);
 
             if isempty(match)
                 error("SectionTracker:NoSuchColumn", ...
@@ -171,13 +188,13 @@ classdef SectionTracker < handle
         function tf = hasColumn(obj, columnName)
             %HASCOLUMN True when the tab carries a column of that name.
 
-            tf = any(strcmpi(obj.ColumnNames, columnName));
+            tf = ~isempty(find_column(obj.ColumnNames, columnName));
         end
 
         function values = column(obj, columnName)
             %COLUMN One column of the last read, as text.
 
-            match = find(strcmpi(obj.ColumnNames, columnName), 1);
+            match = find_column(obj.ColumnNames, columnName);
 
             if isempty(match)
                 values = strings(height(obj.Table), 1);
@@ -188,12 +205,12 @@ classdef SectionTracker < handle
         end
 
         function name = canonicalColumn(obj, columnName)
-            %CANONICALCOLUMN The header's own spelling of a column name.
+            %CANONICALCOLUMN The spelling a column has in Table.
             % Callers name columns in whatever case reads well; the table is
-            % indexed by the exact text in the header. This is where the two
-            % meet, so nothing downstream has to search case-insensitively.
+            % indexed by exact name. This is where the two meet, so nothing
+            % downstream has to search case-insensitively.
 
-            match = find(strcmpi(obj.ColumnNames, columnName), 1);
+            match = find_column(obj.ColumnNames, columnName);
 
             if isempty(match)
                 error("SectionTracker:NoSuchColumn", ...
@@ -210,6 +227,9 @@ classdef SectionTracker < handle
         % immediately after a read, and enforcing that is the whole reason the
         % public writes are the two that read first.
         report = applyUpdates(obj, uids, updates, options)
+        originals = readOriginals(obj)
+        shortfall = sendCells(obj, updates)
+        outcome = recoverCells(obj, written, originals)
         rows = rowsForUids(obj, uids)
         uids = requireUids(obj, rows)
     end
@@ -219,7 +239,10 @@ classdef SectionTracker < handle
             %NEWUID Mint row identifiers that no sort or edit can invalidate.
             % A timestamp prefix makes the order rows were first seen readable
             % at a glance in the sheet; the random tail is what actually keeps
-            % them distinct, including across two machines writing at once.
+            % them distinct, including across two machines writing at once. It
+            % comes from Java rather than from RANDI, which starts every MATLAB
+            % session with the same sequence and would repeat the identifiers
+            % of an earlier one, and which belongs to the user's own code.
 
             arguments
                 n (1,1) double {mustBeInteger, mustBePositive} = 1
@@ -229,8 +252,8 @@ classdef SectionTracker < handle
             uid = strings(n, 1);
 
             for iUid = 1:n
-                uid(iUid) = "SEC-" + stamp + "-" + string(dec2hex(randi([0 2^24 - 1]), 6)) ...
-                    + string(dec2hex(randi([0 2^24 - 1]), 6));
+                random = string(char(java.util.UUID.randomUUID().toString()));
+                uid(iUid) = "SEC-" + stamp + "-" + upper(erase(random, "-"));
             end
         end
 
@@ -239,6 +262,40 @@ classdef SectionTracker < handle
 
             stamp = string(datetime("now", TimeZone = "UTC"), ...
                 SectionTracker.TimestampFormat);
+        end
+
+        function names = consumedColumns()
+            %CONSUMEDCOLUMNS Columns the browser and the exports read by name.
+            % A tab without one of them still loads, with that field blank for
+            % every section, so READ says which are absent.
+
+            names = ["Atlas Plate #", "Content", "Slide #", "Slice ID", ...
+                "Image Date", "Laser power", "Notes", "Processing ID"];
+        end
+
+        function names = canonicalHeader(names)
+            %CANONICALHEADER The spelling the rest of the code gives a header.
+            % Headers are typed by hand, and the code that reads the table
+            % matches them exactly. Case and stray spaces are never meant as
+            % distinctions, so a header that differs from a known one only in
+            % those takes the known spelling. Any other header is left as it is
+            % apart from surrounding space.
+
+            names = string(names);
+            names(ismissing(names)) = "";
+            names = strtrim(replace(names, string(char(160)), " "));
+
+            if isempty(names)
+                return
+            end
+
+            folded = lower(regexprep(names, "\s+", " "));
+            known = [SectionTracker.KeyColumn, SectionTracker.provisionedColumns(), ...
+                SectionTracker.consumedColumns(), "Hemisphere"];
+
+            for iName = 1:numel(known)
+                names(folded == lower(known(iName))) = known(iName);
+            end
         end
 
         function names = provisionedColumns()
@@ -278,4 +335,11 @@ classdef SectionTracker < handle
             end
         end
     end
+end
+
+function match = find_column(names, columnName)
+%FIND_COLUMN Position of a named column, however the caller spells it.
+
+match = find(strcmpi(names, SectionTracker.canonicalHeader(columnName)), 1);
+
 end
