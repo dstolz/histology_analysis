@@ -123,7 +123,10 @@ classdef InteractiveRotator < handle
             if ~isempty(obj.Clim)
                 clim(ax, obj.Clim);
             else
-                clim(ax, [min(img(:)),0.2*max(img(:))]);
+                lo = double(min(img(:)));
+                hi = 0.2*double(max(img(:)));
+                if hi <= lo, hi = max(double(max(img(:))), lo+1); end
+                clim(ax, [lo hi]);
             end
             title(ax, sprintf('Rotation: %.1f°  •  Flip V=%d, H=%d', obj.Angle, obj.Flipped(1), obj.Flipped(2)), 'FontWeight','bold');
             % Subtitle with keyboard bindings

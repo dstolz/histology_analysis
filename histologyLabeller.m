@@ -69,20 +69,50 @@ classdef histologyLabeller < handle
             obj.cmapA = options.cmapA;
             obj.cmapB = options.cmapB;
 
+            % Crops are cut from a grayscale image: the third dimension of
+            % the crop stack is the crop number, not a colour plane.
+            if ~isempty(XY) && (ndims(ImgA) > 3 || size(ImgA,3) == 3)
+                error('histologyLabeller:RGBImage', ...
+                    'ImgA must be a grayscale image. Convert it, or pass one channel.');
+            end
+
             if ndims(ImgA) == 3 && isempty(XY)
                 nSlices = size(ImgA, 3);
                 obj.subImagesA = ImgA;
                 obj.XY = [ones(nSlices,1), ones(nSlices,1)]; % Dummy XY for consistency
             else
-                obj.XY = XY;
-                obj.subImagesA = obj.computesubImages(ImgA, XY, obj.halfWidth, obj.halfHeight);
+                [obj.subImagesA, ~, inside] = obj.computesubImages(ImgA, XY, obj.halfWidth, obj.halfHeight);
+
+                % Keep only the points that have a crop, so that XY(k,:) and
+                % subimageLabel(k) refer to the same point.
+                if ~isempty(XY) && ~any(inside)
+                    error('histologyLabeller:NoPointsInside', ...
+                        'Every point is too close to the edge of ImgA for a crop of this size.');
+                end
+                obj.XY = XY(inside,:);
+                if ~all(inside)
+                    fprintf(['Dropped %d of %d points whose crop leaves the image. ' ...
+                        'XY and subimageLabel hold the remaining points.\n'], ...
+                        sum(~inside), numel(inside));
+                end
             end
 
             if ~isempty(obj.ImgB)
+                if ~isempty(XY) && size(obj.ImgB,3) == 3 && ...
+                        ~isequal(size(obj.ImgB,[1 2]), size(obj.subImagesA,[1 2]))
+                    error('histologyLabeller:RGBImage', ...
+                        'ImgB must be a grayscale image. Convert it, or pass one channel.');
+                end
                 if ndims(obj.ImgB) == 3 && isequal(size(obj.ImgB,3), size(obj.subImagesA,3))
                     obj.subImagesB = obj.ImgB;
                 else
-                    obj.subImagesB = obj.computesubImages(obj.ImgB, obj.XY, obj.halfWidth, obj.halfHeight);
+                    [obj.subImagesB, ~, insideB] = obj.computesubImages(obj.ImgB, obj.XY, obj.halfWidth, obj.halfHeight);
+                    if ~all(insideB)
+                        error('histologyLabeller:ImagesNotAligned', ...
+                            ['%d crops of ImgA have no match in ImgB, so the two sets would not line up. ' ...
+                            'Use images of the same size, remove those points, or pass stacks with the same number of crops.'], ...
+                            sum(~insideB));
+                    end
                 end
             end
 
@@ -90,11 +120,15 @@ classdef histologyLabeller < handle
         end
 
         function delete(obj)
-            set(groot,'defaultAxesToolbarVisible', obj.orignalState)
+            if ~isempty(obj.orignalState)
+                set(groot,'defaultAxesToolbarVisible', obj.orignalState)
+            end
         end
 
         function showMontage(obj)
-            obj.orignalState = get(groot,'defaultAxesToolbarVisible');
+            if isempty(obj.orignalState)
+                obj.orignalState = get(groot,'defaultAxesToolbarVisible');
+            end
             set(groot,'defaultAxesToolbarVisible', 'off')
             obj.FigHandle = use_fig('histologyLabeller');
             set(obj.FigHandle, 'KeyPressFcn', @(src,evt)obj.keyPressCallback(evt));
@@ -110,7 +144,8 @@ classdef histologyLabeller < handle
             startIdx = obj.currentStartIdx;
             stopIdx = min(startIdx + obj.nUp - 1, total);
 
-            if ~updateOnly && isempty(obj.ImageHandles)
+            % Build the tiles the first time, and again if the figure has been cleared.
+            if ~updateOnly && (isempty(obj.ImageHandles) || ~isgraphics(obj.ImageHandles{1}))
                 delete(findobj(obj.FigHandle,'type','axes'));
                 drawnow
                 NR = ceil(sqrt(obj.nUp));
@@ -121,16 +156,17 @@ classdef histologyLabeller < handle
                 obj.ImageTextHandles = cell(obj.nUp, 1);
                 obj.ImageHandles = cell(obj.nUp, 1);
 
-                v = 1:(stopIdx - startIdx + 1);
+                % All nUp tiles are made, even on a short page, for later pages to use.
+                v = 1:obj.nUp;
                 fprintf('Rendering images ...\n')
                 parfor_progress(length(v));
                 for j = v
-                    idx = startIdx + j - 1;
+                    idx = min(startIdx + j - 1, total);
                     ax = nexttile(j);
                     img = obj.applyFilter(obj.subImages(:,:,idx));
                     img = imadjust(img,stretchlim(img,obj.limTol),[],obj.gamma);
                     hImg = imagesc(img);
-                    hImg.UserData = idx;
+                    hImg.UserData = j; % tile number
                     hImg.ButtonDownFcn = @(s,e) obj.clickCallback(s,e);
                     axis image off;
                     labelStr = sprintf('%d [%d]', idx, obj.subimageLabel(idx));
@@ -141,10 +177,23 @@ classdef histologyLabeller < handle
                     parfor_progress;
                 end
                 parfor_progress(0);
+                if obj.showCenterPoint
+                    obj.plot_centerPoint;
+                end
             end
 
-            for j = 1:(stopIdx - startIdx + 1)
+            for j = 1:numel(obj.ImageHandles)
                 idx = startIdx + j - 1;
+                % Tiles past the last crop are hidden.
+                if isgraphics(obj.ImageHandles{j})
+                    isUsed = idx <= stopIdx;
+                    obj.ImageHandles{j}.Visible = isUsed;
+                    obj.ImageTextHandles{j}.Visible = isUsed;
+                    set(findobj(obj.ImageHandles{j}.Parent,'Tag','CenterPoint'), 'Visible', isUsed);
+                end
+                if idx > stopIdx
+                    continue
+                end
                 if isgraphics(obj.ImageHandles{j})
                     img = obj.applyFilter(obj.subImages(:,:,idx));
                     img = imadjust(img,stretchlim(img,obj.limTol),[],obj.gamma);
@@ -189,9 +238,6 @@ classdef histologyLabeller < handle
 
                 case {'+','='}
                     switch (MK)
-                        case "shift"
-                            x = obj.contrastLim - [0 0.05];
-                            obj.contrastLim = [max(x(1),0) min(x(2),1)];
                         case "control"
                             obj.gamma = max(obj.gamma+0.05,0);
                         otherwise
@@ -201,9 +247,6 @@ classdef histologyLabeller < handle
                     obj.renderMontage(true);
                 case {'-','_'}
                     switch (MK)
-                        case "shift"
-                            x = obj.contrastLim + [0 0.05];
-                            obj.contrastLim = [max(x(1),0) min(x(2),1)];
                         case "control"
                             obj.gamma = max(obj.gamma-0.05,0);
                         otherwise
@@ -241,10 +284,8 @@ classdef histologyLabeller < handle
                     fprintf(' q           : Show Image A\n');
                     fprintf(' w           : Show Image B (if available)\n');
                     fprintf(' + or =      : Increase display tolerance\n');
-                    fprintf('   Shift     : Expand contrast limits\n');
                     fprintf('   Ctrl      : Increase gamma correction\n');
                     fprintf(' - or _      : Decrease display tolerance\n');
-                    fprintf('   Shift     : Contract contrast limits\n');
                     fprintf('   Ctrl      : Decrease gamma correction\n');
                     fprintf(' r           : Reset contrast and gamma\n');
                     fprintf(' g           : Toggle Gaussian filter\n');
@@ -282,12 +323,15 @@ classdef histologyLabeller < handle
         function plot_centerPoint(obj)
 
             if obj.showCenterPoint
-                [m,n,~,~] = size(obj.ImgA);
-                m = m /2;
-                n = n /2;
+                % The centre of a crop, as x (column) then y (row).
+                [h,w,~] = size(obj.subImagesA);
                 for i = 1:length(obj.ImageHandles)
+                    if ~isgraphics(obj.ImageHandles{i})
+                        continue
+                    end
                     ax = obj.ImageHandles{i}.Parent;
-                    line(m,n,Marker = "+",Color = "k",Tag = "CenterPoint",Parent = ax,LineWidth = 2);
+                    line((w+1)/2,(h+1)/2,Marker = "+",Color = "k",Tag = "CenterPoint",Parent = ax,LineWidth = 2, ...
+                        Visible = obj.ImageHandles{i}.Visible);
                 end
             else
                 h = findobj(obj.FigHandle,"Tag","CenterPoint");
@@ -348,6 +392,9 @@ classdef histologyLabeller < handle
         function clickCallback(obj, src, evt)
             idx = src.UserData;
             cidx = idx + obj.currentStartIdx - 1;
+            if cidx > size(obj.subImages,3)
+                return
+            end
             switch evt.Button
                 case 1
                     obj.subimageLabel(cidx) = obj.activeID;
@@ -375,9 +422,9 @@ classdef histologyLabeller < handle
     end
 
     methods (Static)
-        function [subImages, rects] = computesubImages(Img, XY, halfWidth, halfHeight, options)
+        function [subImages, rects, inside] = computesubImages(Img, XY, halfWidth, halfHeight, options)
             % COMPUTESUBIMAGES Extract fixed-size sub-images centered at XY.
-            %   [subImages, rects] = computesubImages(Img, XY, halfWidth, halfHeight, options)
+            %   [subImages, rects, inside] = computesubImages(Img, XY, halfWidth, halfHeight, options)
             %   - Img: grayscale or RGB image.
             %   - XY: [N x 2] centers as [x y] in pixel coordinates.
             %   - halfWidth, halfHeight: half sizes (pixels). Output size is
@@ -385,6 +432,7 @@ classdef histologyLabeller < handle
             %   - options.ignoreOutOfBounds (default = true): if true, drop any crop
             %     that would extend beyond image edges. If false, crops are zero-padded
             %     to the requested size while keeping the specified centers.
+            %   - inside: [N x 1] logical, true for each point that has a crop.
 
             arguments
                 Img
@@ -405,6 +453,7 @@ classdef histologyLabeller < handle
 
             rects = [x - halfWidth, y - halfHeight, repmat(w, nPoints, 1), repmat(h, nPoints, 1)];
 
+            inside = true(nPoints,1);
             if options.ignoreOutOfBounds
                 [rows, cols, ~] = size(Img);
                 xmin = rects(:,1);

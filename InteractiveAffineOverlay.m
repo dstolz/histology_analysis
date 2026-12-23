@@ -188,7 +188,9 @@ classdef InteractiveAffineOverlay < handle
                 case 'i', obj.showInfo = ~obj.showInfo;
                 case 'm', obj.selectColormap(); return;
                 case 'leftbracket'
-                    obj.climVal(2) = obj.climVal(2) - (10*(~isCtrl)+2*isCtrl)*(isShift+1);
+                    % The upper limit stays above the lower one.
+                    hi = obj.climVal(2) - (10*(~isCtrl)+2*isCtrl)*(isShift+1);
+                    if hi > obj.climVal(1), obj.climVal(2) = hi; end
                     clim(obj.ax,obj.climVal); return;
                 case 'rightbracket'
                     obj.climVal(2) = obj.climVal(2) + (10*(~isCtrl)+2*isCtrl)*(isShift+1);
@@ -202,7 +204,7 @@ classdef InteractiveAffineOverlay < handle
                     obj.flipV     = false;
                     obj.climVal   = o.clim;
                     colormap(obj.ax,obj.bgColormap);
-                    clim(obj.ax,obj.climVal); return;
+                    clim(obj.ax,obj.climVal); % then redraw the overlay below
                 case 't', obj.saveTransform(); return;
                 case 'w', obj.saveComposite(); return;
                 case 'o', obj.saveObject(); return;

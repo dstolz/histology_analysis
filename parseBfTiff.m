@@ -1,7 +1,7 @@
 function [img, info, xy_res, nChannels] = parseBfTiff(tiffFile)
 %PARSEBFTIFF Read an OME-TIFF using Bio-Formats and extract image data and metadata.
 %   
-%   [img, info, nChannels, xy_res] = parseBfTiff(tiffFile) opens the specified
+%   [img, info, xy_res, nChannels] = parseBfTiff(tiffFile) opens the specified
 %   OME-TIFF file using the Bio-Formats library and returns:
 %     img       - a 3D array where each slice along the third dimension
 %                 corresponds to one image channel.
@@ -14,7 +14,7 @@ function [img, info, xy_res, nChannels] = parseBfTiff(tiffFile)
 %     tiffFile  - path to the OME-TIFF file (char array or string).
 %
 %   Example:
-%     [img, info, nCh, res] = parseBfTiff('sample.ome.tiff');
+%     [img, info, res, nCh] = parseBfTiff('sample.ome.tiff');
 
 arguments
     tiffFile (1,:) char

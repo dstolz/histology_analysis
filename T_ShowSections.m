@@ -48,8 +48,15 @@ for i = 1:length(subjects)
 
         imgL = []; imgR = [];
         
-        try imgL = parseBfTiff(ffnTif(1)); end
-        try imgR = parseBfTiff(ffnTif(2)); end
+        % A slice may have only one hemisphere, so each side is found by name.
+        iL = find(Pij.Hemisphere == "L", 1);
+        iR = find(Pij.Hemisphere == "R", 1);
+        if ~isempty(iL)
+            try imgL = parseBfTiff(ffnTif(iL)); end
+        end
+        if ~isempty(iR)
+            try imgR = parseBfTiff(ffnTif(iR)); end
+        end
 
         if isempty(imgL), imgL = zeros(size(imgR),"like",imgR); end
         if isempty(imgR), imgR = zeros(size(imgL),"like",imgL); end

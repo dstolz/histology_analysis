@@ -240,13 +240,14 @@ clear AP
 for p = 1:length(targetAtlasPlates)
     fprintf('Atlas Plate %d\n',targetAtlasPlates(p))
     for k = 1:length(subjects)
-        d = dir(fullfile(root,sprintf('**\\%s*ECManalysis.mat',subjects(k))));
-        if isempty(d), continue; end
-
+        % Every subject gets an entry, so that row k of AP is always subjects(k).
         AP(k,p).subjectID = subjects(k);
         AP(k,p).atlasPlate = targetAtlasPlates(p);
 
         AP(k,p).dataAvailable = false;
+
+        d = dir(fullfile(root,sprintf('**\\%s*ECManalysis.mat',subjects(k))));
+        if isempty(d), continue; end
 
         ffn = cellfun(@fullfile,{d.folder},{d.name},'uni',0);
         ffn = string(ffn)';
@@ -260,7 +261,6 @@ for p = 1:length(targetAtlasPlates)
             if ~any(ind), continue; end
 
             AP(k,p).dataAvailable = true;
-            AP(k,p).x = M.x;
 
             s = S(ind,:);
 
@@ -268,6 +268,7 @@ for p = 1:length(targetAtlasPlates)
             disp(ffn(i))
 
             load(ffn(i));
+            AP(k,p).x = M.x;
 
             % Mg = imgaussfilt(M.data,[1 2]);
 
