@@ -70,9 +70,9 @@ end
 
 function tf = is_remeasured(obj, row, key)
 %IS_REMEASURED True when the ROI's profile is the one of its unsaved line.
+% READPROFILE takes the unsaved profile under the same condition.
 
-tf = obj.isEditingRoi(row, key) ...
-    && isfield(obj.RoiPreview, "hasData") && obj.RoiPreview.hasData;
+tf = obj.isEditingRoi(row, key) && profile_fits_line(obj.RoiPreview, obj.RoiEditGeom);
 
 end
 

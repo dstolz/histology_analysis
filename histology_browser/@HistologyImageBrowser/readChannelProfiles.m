@@ -171,7 +171,7 @@ function note = newer_line_note(obj, row, key)
 
 note = "";
 
-if obj.isEditingRoi(row, key) && isfield(obj.RoiPreview, "hasData") && obj.RoiPreview.hasData
+if obj.isEditingRoi(row, key) && profile_fits_line(obj.RoiPreview, obj.RoiEditGeom)
     return
 end
 

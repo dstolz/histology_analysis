@@ -235,10 +235,47 @@ classdef BrowserExportTest < BrowserTestCase
             testCase.verifyFalse(app.detectSurface(Announce = false), ...
                 "A surface was found in the old line's profile");
 
-            % A band of another width is another measurement too.
+            % Looking for it measured the line where it is, and that is its profile.
+            testCase.assertTrue(isfield(app.RoiPreview, "measuredLine"), "The moved line was not measured");
+            testCase.verifyEqual(app.RoiPreview.measuredLine, [G.x1, G.y1 + 5, G.x2, G.y2, G.strokeWidth]);
+            testCase.verifyEqual(app.readProfile(row).intensity, app.RoiPreview.intensity);
+
+            % A band of another width is another measurement too: neither the profile
+            % just measured nor the file's is of it.
+            measured = app.RoiPreview;
             app.RoiEditGeom = G;
             app.RoiEditGeom.strokeWidth = G.strokeWidth + 4;
-            testCase.verifyFalse(app.readProfile(row).hasData);
+
+            for preview = {measured, struct()}
+                app.RoiPreview = preview{1};
+                P = app.readProfile(row);
+                testCase.verifyFalse(P.hasData, "Another band's profile was given for the changed width");
+                testCase.verifySubstring(char(P.message), 'has not been measured');
+
+                T = app.exportTable(row);
+                testCase.verifyEqual(T.RoiWidth, G.strokeWidth + 4);
+                testCase.verifyEqual([T.NSamples, T.NChannels], [0 0], "Another band's samples were exported");
+                testCase.verifyEqual(height(T.Profile{1}), 0);
+                testCase.verifyEqual(height(T.ChannelProfiles{1}), 0);
+
+                app.renderProfilePlot();
+                testCase.verifyEmpty(findobj(app.ProfileAxes, Type = "line"), ...
+                    "Another band's trace is plotted");
+            end
+
+            % Detection measures the new band before it reads anything.
+            app.RoiPreview = measured;
+            app.detectSurface(Announce = false);
+            testCase.verifyEqual(app.RoiPreview.measuredLine, ...
+                [G.x1, G.y1, G.x2, G.y2, G.strokeWidth + 4], "Detection read another band's profile");
+            testCase.verifyTrue(app.readProfile(row).hasData, "The measured band has no profile");
+
+            % Back on the line and width of the file, the file's profile is its own
+            % again, whatever was measured meanwhile.
+            app.RoiEditGeom = G;
+            back = app.readProfile(row);
+            testCase.verifyEqual(back.source, onFile.source);
+            testCase.verifyEqual(back.intensity, onFile.intensity);
         end
 
         function aMarkOfAnEarlierLineIsSaidToNeedRedoing(testCase)

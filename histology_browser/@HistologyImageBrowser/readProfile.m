@@ -9,8 +9,9 @@ function P = readProfile(obj, row, key)
 % have to be of the same line.
 %
 % While an ROI is being edited, the file is the profile of its line only as long
-% as the line and its width are those of the .roi file. One that was moved and
-% could not be measured has no profile.
+% as the line and its width are those of the .roi file. One that was moved or
+% given another width has the profile measured under it as it is now, and none
+% when that was not measured.
 %
 % The brain surface mark comes back on the same axis as the samples, so a
 % caller plotting the trace can put a marker on it, or shift the axis so the
@@ -54,7 +55,7 @@ P = struct( ...
     "message", "");
 
 % An unsaved edit is what the user is looking at, so the profile measured
-% under the moved line takes precedence over whatever is still on disk.
+% under that very line takes precedence over whatever is still on disk.
 P = read_from_preview(P, obj, row, key);
 
 if P.hasData
@@ -92,9 +93,9 @@ end
 
 function message = unmeasured_line(obj, row, key, roiPath)
 %UNMEASURED_LINE Why the values file is not the profile of the line on screen, or "".
-% Asked when an open edit has no measured profile. The line is compared as a
-% save compares it: the width whole, and at least one pixel. An edit that moved
-% nothing is still not of its file when Fiji has rewritten the line since.
+% Asked when an open edit has no profile measured under its line. The line is
+% compared as a save compares it. An edit that moved nothing is still not of its
+% file when Fiji has rewritten the line since.
 
 message = "";
 
@@ -102,20 +103,18 @@ if ~obj.isEditingRoi(row, key)
     return
 end
 
-G = obj.RoiEditGeom;
-F = read_imagej_roi(roiPath);
-hasLine = F.isValid && F.isLine;
-
-isOnDisk = hasLine && isequal([F.x1, F.y1, F.x2, F.y2], [G.x1, G.y1, G.x2, G.y2]) ...
-    && max(1, round(F.strokeWidth)) == max(1, round(G.strokeWidth));
-
-if isOnDisk
+if line_is_on_disk(obj.RoiEditGeom, roiPath)
     return
 end
 
 if obj.RoiEditDirty
-    message = "The moved line of ROI " + obj.roiName(key) + " has not been measured.";
-elseif hasLine
+    message = "The changed line of ROI " + obj.roiName(key) + " has not been measured.";
+    return
+end
+
+F = read_imagej_roi(roiPath);
+
+if F.isValid && F.isLine
     message = "The line of ROI " + obj.roiName(key) + " changed on disk since its edit was opened.";
 end
 
@@ -209,16 +208,13 @@ end
 
 function P = read_from_preview(P, obj, row, key)
 %READ_FROM_PREVIEW Return the profile measured under an unsaved ROI edit.
+% One measured before the line or its width last changed is of another line.
 
-if ~obj.isEditingRoi(row, key)
+if ~obj.isEditingRoi(row, key) || ~profile_fits_line(obj.RoiPreview, obj.RoiEditGeom)
     return
 end
 
 preview = obj.RoiPreview;
-
-if ~isfield(preview, "hasData") || ~preview.hasData
-    return
-end
 
 P.distance = preview.distance;
 P.intensity = preview.intensity;
