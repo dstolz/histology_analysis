@@ -97,7 +97,7 @@ if ~P.hasData
     return
 end
 
-[background, M] = measure_background(obj);
+[background, M] = measure_background(obj, row, isMeasured);
 S = detect_brain_surface(P.distance, P.intensity, Background = background);
 
 if isMeasured
@@ -139,18 +139,29 @@ end
 
 end
 
-function [level, M] = measure_background(obj)
+function [level, M] = measure_background(obj, row, isMeasured)
 %MEASURE_BACKGROUND The slide level of the page the profile was measured from.
 % The darkest part of that page, so the step is measured against the slide the
 % section lies on rather than against the dimmest stretch of the trace, which
 % for a line drawn inside tissue is only dim tissue. The page is the one the
-% preview was just measured from and is already in memory. Without one, NaN
-% hands the choice back to DETECT_BRAIN_SURFACE, which reads the background off
-% the trace instead.
+% preview was just measured from and is already in memory. A values file whose
+% own image is gone has no such page, and another one is not read in its place.
+% Without one, NaN hands the choice back to DETECT_BRAIN_SURFACE, which reads the
+% background off the trace instead.
 
 level = NaN;
 
-M = obj.loadMeasureImage(obj.editedRow());
+M = struct("hasImage", false);
+
+if ~isMeasured
+    [~, ownIsMissing] = edited_roi_image(obj, row);
+
+    if ownIsMissing
+        return
+    end
+end
+
+M = obj.loadMeasureImage(row);
 
 if M.hasImage
     level = image_background(M.img);

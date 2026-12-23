@@ -23,12 +23,18 @@ function [caution, wrote] = onSaveRoiEdits(obj, options)
 % save that changed only the surface mark writes only the sidecar: the line and
 % its width are what the .roi file holds already, and nothing is measured.
 %
+% The profile is measured on the image the ROI's files are named for, whatever
+% other renditions the section has: *_mid_values.csv is written from the mid
+% plane. When that image is not there, the line can only be measured on another
+% one. The save then asks, writes files named for the image it measured, and moves
+% the ones the ROI had to .roi_backup, all as one unit. It refuses when no such
+% name can be given.
+%
 % It asks first when it would replace files the line on screen did not come
 % from: those of an ROI whose own line could not be read, or ones that changed
-% on disk since the edit opened. It also asks when the section has no
-% projection, because the profile is then measured from another image, and when
-% the ROI's files are named for another rendition than the image it is measured
-% from.
+% on disk since the edit opened. It also asks for a new ROI of a section without
+% a projection, because the image measured is then a choice, and when the files
+% have to be named for another rendition than the image measured.
 %
 % The two files of an ROI share one rendition and label, which is what
 % BUILD_HISTOLOGY_IMAGE_CATALOG pairs them by. A file that is missing is named
@@ -36,8 +42,8 @@ function [caution, wrote] = onSaveRoiEdits(obj, options)
 % are measured from.
 %
 % The profile written is always the one of the line written. A preview measured
-% under another position of the line is measured again, and nothing is saved
-% while the mouse still holds the line or its surface mark.
+% under another position of the line, or on another image, is measured again, and
+% nothing is saved while the mouse still holds the line or its surface mark.
 %
 % A sidecar is removed only when the mark on screen came from it and was taken
 % off. One that could not be read, or belongs to an earlier line, is left.
@@ -54,7 +60,8 @@ function [caution, wrote] = onSaveRoiEdits(obj, options)
 % of what each overwrote, the line and the code version. Keeping it never
 % changes what is written or stops a save.
 %
-% What the save wrote and what was there before is kept for ONUNDOLASTSAVE.
+% What the save wrote and what was there before is kept for ONUNDOLASTSAVE,
+% except by a save that gave the files new names, which cannot be undone there.
 %
 % Parameters
 %   options.Automatic: The browser is saving a line it has just placed or taken
@@ -107,7 +114,7 @@ if hypot(geometry.x2 - geometry.x1, geometry.y2 - geometry.y1) < 1
     return
 end
 
-imagePath = obj.measureImagePath(row);
+[imagePath, ownIsMissing] = edited_roi_image(obj, row);
 paths = resolve_output_paths(obj, row, key, imagePath);
 
 if paths.roiPath == ""
@@ -149,47 +156,63 @@ if hasBoth && (~obj.RoiEditDirty || (surfaceOnly && ~changesMark))
 end
 
 P = struct();
-onProjection = true;
 writes = surfacePath;
+own = paths;                    % the files the ROI has, or would have
+retired = strings(0, 1);        % those that leave because they cannot name the image
 
 if ~surfaceOnly
-    writes = [paths.roiPath; paths.valuesPath; surfacePath];
-
-    % Without a projection the image follows the Images dropdown, so the profile
-    % on screen may be of another one than would be named here.
-    onProjection = imagePath ~= "" && imagePath == string(row.ProjPath);
-
-    if ~onProjection || ~profile_fits_line(obj.RoiPreview, geometry) ...
-            || obj.RoiPreview.imagePath ~= imagePath
+    % The image can have changed since the preview: one that was missing is back,
+    % or the Images dropdown chose another.
+    if ~is_profile_to_write(obj.RoiPreview, geometry, imagePath)
         obj.updateRoiPreview();
     end
 
     P = obj.RoiPreview;
 
-    if ~profile_fits_line(P, geometry)
+    if ~is_profile_to_write(P, geometry, imagePath)
         obj.setError("Could not measure a profile for %s, so nothing was saved.", row.Stem);
-        uialert(obj.Fig, ...
-            "The profile could not be measured, so neither file was written.", ...
-            "Save Failed");
+        uialert(obj.Fig, could_not_measure(imagePath), "Save Failed");
 
         return
     end
+
+    if ownIsMissing
+        [paths, retired, refusal] = names_for_image(obj, row, key, own, imagePath);
+
+        if refusal ~= ""
+            obj.setError("ROI %s of %s was not saved: %s", obj.roiName(key), row.Stem, refusal);
+            uialert(obj.Fig, refusal, "Save Failed");
+
+            return
+        end
+
+        surfacePath = string(surface_mark_path(paths.roiPath));
+    end
+
+    writes = [paths.roiPath; paths.valuesPath; surfacePath; retired];
 end
 
-question = overwrite_question(obj, row, key, geometry, paths, writes);
+isRenamed = paths.roiPath ~= own.roiPath;
+question = overwrite_question(obj, row, key, geometry, own, writes);
 
 misnamed = strings(1, 0);
+isChosen = false;
 
 if ~surfaceOnly
     misnamed = named_for_another_image(obj, paths, imagePath);
-    question = [rendition_question(obj, key, paths, imagePath, misnamed), question];
+    question = [rendition_question(obj, key, paths, imagePath, misnamed), ...
+        rename_question(obj, key, own, paths, imagePath, retired, isRenamed), question];
+
+    % Not said of an ROI that has files named for the image measured.
+    isChosen = imagePath ~= string(row.ProjPath) ...
+        && ((paths.isNewRoi && paths.isNewValues) || ~isempty(misnamed));
 end
 
-if ~isempty(question) && any(isfile(writes))
+if ~isempty(question) && ~isRenamed && any(isfile(writes))
     question(end + 1) = "The versions on disk are copied to .roi_backup beside them first.";
 end
 
-if ~onProjection
+if isChosen && ~isRenamed
     question(end + 1) = "This section has no projection (_proj) image, so the profile is " ...
         + "measured from " + filename(imagePath) + "." + new_names(paths, misnamed);
 end
@@ -219,6 +242,11 @@ elseif geometry.surfaceSource == "auto" && isfield(geometry, "surfaceReadFrom")
     record_detection(run, paths.roiPath, geometry.surfaceReadFrom);
 end
 
+% The name Fiji shows is the file's own unless somebody gave it another.
+if isRenamed && names_the_section(obj, geometry.name, string(row.Stem))
+    geometry.name = "";
+end
+
 run.willWrite(writes);
 
 if ~surfaceOnly
@@ -226,11 +254,16 @@ if ~surfaceOnly
 end
 
 try
-    written = write_roi_set(paths, geometry, P, ...
-        name = roi_name(obj, geometry, paths), ...
-        removeSurface = geometry.surfaceOnDisk, ...
-        surfaceOnly = surfaceOnly, ...
-        moveFcn = options.MoveFcn);
+    if isRenamed
+        written = write_under_new_names(paths, geometry, P, retired, ...
+            roi_name(obj, geometry, paths), options.MoveFcn);
+    else
+        written = write_roi_set(paths, geometry, P, ...
+            name = roi_name(obj, geometry, paths), ...
+            removeSurface = geometry.surfaceOnDisk, ...
+            surfaceOnly = surfaceOnly, ...
+            moveFcn = options.MoveFcn);
+    end
 catch ME
     % A failed run names only those that are not what they were.
     run.output(surfacePath, Role = "derived", Kind = "surface_mark");
@@ -262,17 +295,29 @@ elseif written.surfaceRemoved
     end
 end
 
+run.removed(retired);
 run.finish();
 
-% In Data because a load replaces that, and with it what could be undone.
-obj.Data.lastRoiSave = struct( ...
-    "stem", string(row.Stem), ...
-    "key", string(key), ...
-    "files", written.files, ...
-    "samples", samples_of(obj, paths.valuesPath));
+% In Data because a load replaces that, and with it what could be undone. An undo
+% puts files back under the names the catalog has, so it cannot undo new names,
+% and it must not reach past this save to an earlier one.
+if ~isRenamed
+    obj.Data.lastRoiSave = struct( ...
+        "stem", string(row.Stem), ...
+        "key", string(key), ...
+        "files", written.files, ...
+        "samples", samples_of(obj, paths.valuesPath));
+elseif isfield(obj.Data, "lastRoiSave")
+    obj.Data = rmfield(obj.Data, "lastRoiSave");
+end
 
 if ~surfaceOnly
     apply_saved_paths(obj, row, paths);
+
+    if isRenamed
+        forget_old_names(obj, string(row.Stem), string(key), own);
+    end
+
     update_combined_profile(obj, paths.valuesPath, P);
     geometry.fileWidth = geometry.strokeWidth;
 end
@@ -315,7 +360,7 @@ if surfaceOnly
     return
 end
 
-caution = save_caution(obj, P, geometry, written, imagePath, onProjection, misnamed);
+caution = save_caution(obj, P, geometry, written, imagePath, isChosen, misnamed, retired);
 
 message = sprintf("Saved %s and %s for ROI %s: %d samples, %s, measured from %s, " ...
     + "channel 1, band %s.%s", ...
@@ -328,6 +373,199 @@ if caution == ""
 else
     obj.setWarning(message + caution);
 end
+
+end
+
+function tf = is_profile_to_write(P, geometry, imagePath)
+%IS_PROFILE_TO_WRITE True for a profile of this line, measured on this image.
+
+tf = profile_fits_line(P, geometry) && imagePath ~= "" && P.imagePath == imagePath;
+
+end
+
+function text = could_not_measure(imagePath)
+%COULD_NOT_MEASURE Say that there is no profile to write, and which image was tried.
+
+if imagePath == ""
+    text = "There is no image to measure the profile on, so neither file was written.";
+    return
+end
+
+text = "The profile could not be measured on " + filename(imagePath) ...
+    + ", so neither file was written.";
+
+end
+
+function [paths, retired, refusal] = names_for_image(obj, row, key, own, imagePath)
+%NAMES_FOR_IMAGE Name an ROI's files for the image measured, when theirs is missing.
+% The names are the ones a new ROI measured on that image would get, in the
+% folder the ROI's files are in.
+%
+% Returns
+%   paths: As RESOLVE_OUTPUT_PATHS gives them. OWN unchanged when the image can
+%       be given no name of its own and the ROI already has the name used then.
+%   retired: The ROI's files that are on disk, which leave with the save. Empty
+%       when the names do not change.
+%   refusal: Why the save cannot be made, "" when it can.
+
+paths = own;
+retired = strings(0, 1);
+refusal = "";
+
+existing = [own.roiPath, own.valuesPath];
+existing = existing(~[own.isNewRoi, own.isNewValues]);
+stem = string(row.Stem);
+before = rendition_of(obj, existing(1));
+measured = rendition_of(obj, imagePath);
+base = sidecar_base(obj, stem, measured, key_label(key));
+
+if rendition_of(obj, base + "_roi.roi") ~= measured
+    % A second ROI measured on a raw image has the projection's name from the start.
+    if before == "proj"
+        return
+    end
+
+    refusal = "Its files are named for the " + before + " image, which is not there, and files " ...
+        + "of this ROI cannot be named for " + filename(imagePath) + ", the only image to " ...
+        + "measure. Put the " + before + " image back beside the files and save again.";
+    return
+end
+
+folder = string(fileparts(existing(1)));
+paths.roiPath = string(fullfile(folder, base + "_roi.roi"));
+paths.valuesPath = string(fullfile(folder, base + "_values.csv"));
+paths.isNewRoi = true;
+paths.isNewValues = true;
+
+% A mark left beside a .roi that is gone would be taken for the new line's.
+created = [paths.roiPath; paths.valuesPath; string(surface_mark_path(paths.roiPath))];
+occupied = created(isfile(created));
+
+if ~isempty(occupied)
+    refusal = "Its files are named for the " + before + " image, which is not there, and " ...
+        + join(filename(occupied'), " and ") + ", the name for a line measured on " ...
+        + filename(imagePath) + ", is taken. Put the " + before + " image back, or move that " ...
+        + "file away, and save again.";
+    return
+end
+
+retired = [own.roiPath; own.valuesPath; string(surface_mark_path(own.roiPath))];
+retired = retired(isfile(retired));
+
+end
+
+function question = rename_question(obj, key, own, paths, imagePath, retired, isRenamed)
+%RENAME_QUESTION What to ask before the ROI's files are replaced by ones of another name.
+
+question = strings(1, 0);
+
+if ~isRenamed
+    return
+end
+
+existing = [own.roiPath, own.valuesPath];
+existing = existing(~[own.isNewRoi, own.isNewValues]);
+
+question = "The files of ROI " + obj.roiName(key) + " are named for the " ...
+    + rendition_of(obj, existing(1)) + " image of this section, which is not there, so the line " ...
+    + "cannot be measured on it. Save measures it on " + filename(imagePath) + " and writes " ...
+    + join(filename([paths.roiPath, paths.valuesPath]), " and ") + ", named for that image. Undo " ...
+    + "Last Save cannot take this back.";
+
+if ~isempty(retired)
+    question = question + " Moved to .roi_backup beside them: " ...
+        + join(filename(retired'), ", ") + ".";
+end
+
+end
+
+function tf = names_the_section(obj, name, stem)
+%NAMES_THE_SECTION True when the name inside a .roi file is a file name of its section.
+% Such a name says a rendition as well.
+
+name = string(name);
+tf = name ~= "";
+
+if tf
+    info = parse_histology_filename(name + ".roi", pattern = obj.FilenamePattern);
+    tf = info.stem == stem;
+end
+
+end
+
+function info = write_under_new_names(paths, geometry, profile, retired, name, moveFcn)
+%WRITE_UNDER_NEW_NAMES Write an ROI's files and take its old ones away, as one unit.
+% As WRITE_ROI_SET does: everything is written beside its destination first, and
+% REPLACE_ROI_FILES then changes all of it or nothing. The old files are copied to
+% .roi_backup before they go.
+%
+% Returns
+%   info: The fields of WRITE_ROI_SET's a save reads, but for files.
+
+targets = [paths.roiPath; paths.valuesPath; string(surface_mark_path(paths.roiPath))];
+partial = targets + ".partial";
+dropPartial = onCleanup(@() remove_files(partial));
+
+write_imagej_roi(partial(1), geometry, template = paths.template, name = name);
+write_values_csv(partial(2), profile.distance, profile.intensity);
+mark = write_surface_mark(partial(3), geometry);
+
+isWritten = [true; true; mark.written];
+backups = replace_roi_files([targets(isWritten); retired], ...
+    [partial(isWritten); strings(numel(retired), 1)], moveFcn = moveFcn);
+
+info = struct( ...
+    "surfaceWritten", mark.written, ...
+    "surfaceOffset", mark.offset, ...
+    "surfaceRemoved", ~mark.written && any(endsWith(retired, "_surface.json")), ...
+    "surfaceKept", false, ...
+    "backups", backups(backups ~= ""));
+
+end
+
+function remove_files(files)
+%REMOVE_FILES Delete those of these files that are there.
+
+for iFile = 1:numel(files)
+    if isfile(files(iFile))
+        delete(files(iFile));
+    end
+end
+
+end
+
+function forget_old_names(obj, stem, key, own)
+%FORGET_OLD_NAMES Take the files a save replaced under new names out of the dataset.
+% The catalog has the new ones by now, so the ROI keeps its place in its section.
+
+obj.Catalog = drop_rendition_note(obj.Catalog, stem, key);
+obj.View = drop_rendition_note(obj.View, stem, key);
+obj.forgetRoiFiles(stem, key, [own.roiPath; own.valuesPath]);
+
+end
+
+function T = drop_rendition_note(T, stem, key)
+%DROP_RENDITION_NOTE Take off the remark on which rendition an ROI's old files were of.
+
+if height(T) == 0
+    return
+end
+
+index = find(string(T.Stem) == stem, 1);
+
+if isempty(index)
+    return
+end
+
+remarks = split(T.PairingNote(index), "; ");
+remarks = remarks(~startsWith(remarks, "ROI " + key + ": its files are of"));
+note = "";
+
+if ~isempty(remarks)
+    note = join(reshape(remarks, 1, []), "; ");
+end
+
+T.PairingNote(index) = note;
 
 end
 
@@ -349,6 +587,8 @@ end
 
 function question = rendition_question(obj, key, paths, imagePath, misnamed)
 %RENDITION_QUESTION What to ask before a measurement goes under another rendition's name.
+% Only an image that no name of this ROI can say is left to this: a second ROI
+% measured on a raw image.
 
 question = strings(1, 0);
 
@@ -357,7 +597,8 @@ if isempty(misnamed)
 end
 
 question = "The files of ROI " + obj.roiName(key) + " are named for another image than the " ...
-    + "one measured. Save writes this line and a profile measured from " + filename(imagePath) ...
+    + "one measured, because no name of theirs can say which it is. Save writes this line and " ...
+    + "a profile measured from " + filename(imagePath) ...
     + " to " + join(filename([paths.roiPath, paths.valuesPath]), " and ") + ".";
 
 if paths.isNewRoi ~= paths.isNewValues
@@ -423,15 +664,16 @@ parameters.FractionOutside = mean(P.fractionOutside);
 
 end
 
-function question = overwrite_question(obj, row, key, geometry, paths, writes)
+function question = overwrite_question(obj, row, key, geometry, own, writes)
 %OVERWRITE_QUESTION What to ask before replacing files this line is not from.
 % One paragraph for each reason, none when the save replaces what was opened.
-% WRITES are the files the save writes; a change in another does not matter.
+% OWN has the files the ROI has now. WRITES are the files the save writes or takes
+% away; a change in another does not matter.
 
 question = strings(1, 0);
 
 if geometry.isNew
-    existing = [paths.roiPath, paths.valuesPath];
+    existing = [own.roiPath, own.valuesPath];
     existing = existing(isfile(existing));
 
     if ~isempty(existing)
@@ -477,7 +719,7 @@ recorded = rmfield(geometry, dropped(isfield(geometry, dropped)));
 
 end
 
-function caution = save_caution(obj, P, geometry, written, imagePath, onProjection, misnamed)
+function caution = save_caution(obj, P, geometry, written, imagePath, isChosen, misnamed, retired)
 %SAVE_CAUTION What to check about the files just written, or "".
 
 caution = "";
@@ -485,8 +727,13 @@ caution = "";
 if ~isempty(misnamed)
     caution = caution + " The file names say " + rendition_of(obj, misnamed(1)) ...
         + ", but the profile is from " + filename(imagePath) + ".";
-elseif ~onProjection
+elseif isChosen
     caution = caution + " The profile is from " + filename(imagePath) + ", not a projection.";
+end
+
+if ~isempty(retired)
+    caution = caution + " The image the ROI's files were named for is not there. " ...
+        + "Moved to .roi_backup: " + join(filename(retired'), ", ") + ".";
 end
 
 if any(P.fractionOutside > 0)

@@ -502,19 +502,19 @@ classdef BrowserRoiSaveTest < BrowserTestCase
         end
 
         function aLineOfTheMidPlaneGetsAProfileBesideIt(testCase)
-            testCase.checkMissingHalf("roi", "_mid_roi.roi", "_mid_values.csv", true);
+            testCase.checkMissingHalf("roi", "_mid_roi.roi", "_mid_values.csv", "_mid.tif");
         end
 
         function aProfileOfTheMidPlaneGetsALineBesideIt(testCase)
-            testCase.checkMissingHalf("values", "_mid_values.csv", "_mid_roi.roi", true);
+            testCase.checkMissingHalf("values", "_mid_values.csv", "_mid_roi.roi", "_mid.tif");
         end
 
         function aLineWithoutARenditionGetsAProfileBesideIt(testCase)
-            testCase.checkMissingHalf("roi", "_roi.roi", "_values.csv", true);
+            testCase.checkMissingHalf("roi", "_roi.roi", "_values.csv", ".tif");
         end
 
         function aLabelledLineGetsAProfileWithItsLabel(testCase)
-            testCase.checkMissingHalf("roi", "_proj_S1_roi.roi", "_proj_S1_values.csv", false);
+            testCase.checkMissingHalf("roi", "_proj_S1_roi.roi", "_proj_S1_values.csv", "_proj.tif");
         end
 
         function newFilesAreNamedForTheImageMeasured(testCase)
@@ -584,25 +584,180 @@ classdef BrowserRoiSaveTest < BrowserTestCase
             s = testCase.selectForEdit(app, app.View.Stem == stem);
             testCase.assertEqual(s.projPath, "", "the section still has a projection in " + rootPath);
             before = testCase.contents(s);
+            row = app.selectedRows();
+            midPath = string(row.MidPath);
+            renamed = testCase.named(s, "_mid_roi.roi", "_mid_values.csv");
 
             testCase.edit(app);
-            testCase.moveEnd(app);
+            G = testCase.moveEnd(app);
 
             testCase.answerWith(app, "Cancel");
             app.onSaveRoiEdits();
             testCase.assertNumElements(testCase.Asked, 1);
             testCase.verifySubstring(char(testCase.Asked), '_mid.tif');
+            testCase.verifySubstring(char(testCase.Asked), '_mid_values.csv');
+            testCase.verifySubstring(char(testCase.Asked), '_proj_values.csv');
             testCase.verifyEqual(testCase.contents(s), before, "Cancel did not cancel");
+            testCase.verifyFalse(isfile(renamed.roiPath) || isfile(renamed.valuesPath));
 
             testCase.answerWith(app, "Save");
             app.onSaveRoiEdits();
             testCase.verifyFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'measured from');
             testCase.verifySubstring(char(app.StatusLabel.Text), '_mid.tif');
-            testCase.verifySubstring(char(app.StatusLabel.Text), 'The file names say proj');
+            testCase.verifyFalse(isfile(s.roiPath) || isfile(s.valuesPath), ...
+                "a file still says that its line was measured on the projection");
+            testCase.verifyMeasured(renamed, G, midPath);
+
             C = build_histology_image_catalog(rootPath);
             row = C(C.Stem == s.stem, :);
-            testCase.verifyEqual([row.RoiPaths{1}, row.RoiValues{1}], [s.roiPath, s.valuesPath], ...
-                "the ROI did not keep its files");
+            testCase.verifyEqual([row.RoiPaths{1}, row.RoiValues{1}], ...
+                [renamed.roiPath, renamed.valuesPath], "the ROI is not under its new names");
+        end
+
+        function aRoiOfTheMidPlaneIsMeasuredOnTheMidPlane(testCase)
+            [app, s, midPath, rootPath] = testCase.openWithMidRoi();
+            testCase.edit(app);
+            G = testCase.moveEnd(app);
+            testCase.verifyEqual(app.RoiPreview.imagePath, midPath, "the preview is of another image");
+            app.onSaveRoiEdits();
+
+            testCase.assertFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+            testCase.verifyEmpty(testCase.Asked, "names and image agree, so there is nothing to ask");
+            testCase.verifySubstring(char(app.StatusLabel.Text), '_mid.tif');
+            testCase.verifyFalse(contains(app.StatusLabel.Text, "The file names say"));
+            testCase.verifyMeasured(s, G, midPath);
+
+            wrong = measure_line_profile(s.projPath, G);
+            T = readtable(s.valuesPath);
+            testCase.verifyGreaterThan(max(abs(T.intensity - wrong.intensity)), 100, ...
+                "the two images give one profile here, so the test shows nothing");
+
+            C = build_histology_image_catalog(rootPath);
+            onDisk = C(C.Stem == s.stem, :);
+            testCase.assertEqual(onDisk.NRois, 1);
+            testCase.verifyEqual([onDisk.RoiPaths{1}, onDisk.RoiValues{1}], [s.roiPath, s.valuesPath]);
+
+            app.exitRoiEdit(false);
+            app.onLoadData();
+            app.onResetFilters();
+            testCase.selectStem(app, s.stem);
+            T = app.exportTable(app.selectedRows());
+            testCase.assertEqual(height(T), 1);
+            testCase.verifyEqual(T.MeasuredImagePath, midPath);
+            P = measure_line_profile(midPath, G);
+            testCase.verifyEqual(T.Profile{1}.Intensity, P.intensity, "RelTol", 1e-6);
+        end
+
+        function aRoiOfTheProjectionIsMeasuredOnTheProjection(testCase)
+            % Beside a mid plane, with that one on screen.
+            [app, rootPath] = testCase.openBrowser();
+            s = testCase.selectForEdit(app, app.View.MidPath ~= "" & app.View.ROI == "A");
+            app.VariantDropDown.Value = "mid";
+            testCase.selectStem(app, s.stem);
+            testCase.edit(app);
+            G = testCase.moveEnd(app);
+            app.onSaveRoiEdits();
+
+            testCase.assertFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+            testCase.verifyEmpty(testCase.Asked);
+            testCase.verifySubstring(char(app.StatusLabel.Text), '_proj.tif');
+            testCase.verifyFalse(contains(app.StatusLabel.Text, ["not a projection", "The file names say"]));
+            testCase.verifyMeasured(s, G);
+            C = build_histology_image_catalog(rootPath);
+            row = C(C.Stem == s.stem, :);
+            testCase.verifyEqual([row.RoiPaths{1}, row.RoiValues{1}], [s.roiPath, s.valuesPath]);
+        end
+
+        function aPreviewOfAnotherImageIsMeasuredAgain(testCase)
+            [app, s, midPath] = testCase.openWithMidRoi();
+            away = midPath + ".away";
+            movefile(midPath, away);
+            testCase.edit(app);
+            G = testCase.moveEnd(app);
+            testCase.assertEqual(app.RoiPreview.imagePath, s.projPath);
+
+            movefile(away, midPath);
+            app.onSaveRoiEdits();
+
+            testCase.assertFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+            testCase.verifyEmpty(testCase.Asked);
+            testCase.verifyMeasured(s, G, midPath);
+        end
+
+        function aSaveUnderNewNamesThatFailsLeavesEveryFile(testCase)
+            [app, s, midPath] = testCase.openWithMidRoi();
+            testCase.markOnDisk(s, 0);
+            delete(midPath);
+            before = testCase.contents(s);
+            renamed = testCase.named(s, "_proj_roi.roi", "_proj_values.csv");
+            testCase.edit(app);
+            testCase.moveEnd(app);
+
+            % The new files are in place, and one old file gone, by the time
+            % this one will not go.
+            testCase.answerWith(app, "Save");
+            moves = containers.Map("KeyType", "char", "ValueType", "logical");
+            app.onSaveRoiEdits(MoveFcn = @(varargin) BrowserRoiSaveTest.moveUnless( ...
+                moves, s.valuesPath + ".removed", varargin{:}));
+
+            testCase.assertTrue(isKey(moves, char(renamed.roiPath)) ...
+                && isKey(moves, char(renamed.valuesPath)) && isKey(moves, char(s.roiPath + ".removed")), ...
+                "the save failed before it changed a file");
+            testCase.verifyEqual(testCase.contents(s), before, "an old file is not as it was");
+            testCase.verifyEqual(testCase.contents(renamed), cell(3, 1), "a new file stayed");
+            testCase.verifyEqual(string(app.StatusLevel), "error");
+            testCase.verifyTrue(app.RoiEditDirty);
+            left = [dir(fullfile(s.folder, "*.partial")); dir(fullfile(s.folder, "*.removed"))];
+            testCase.verifyEmpty(left, "a temporary file stayed");
+        end
+
+        function aNewNameThatIsTakenStopsTheSave(testCase)
+            [app, s, midPath] = testCase.openWithMidRoi();
+            delete(midPath);
+            taken = testCase.named(s, "_proj_roi.roi", "_proj_values.csv");
+            testCase.writeBytes(taken.valuesPath, uint8('another profile')');
+            before = testCase.contents(s);
+            other = testCase.contents(taken);
+            testCase.edit(app);
+            testCase.moveEnd(app);
+            app.onSaveRoiEdits();
+
+            testCase.verifyEqual(string(app.StatusLevel), "error");
+            testCase.verifySubstring(char(app.StatusLabel.Text), '_proj_values.csv');
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'is taken');
+            testCase.verifyEmpty(testCase.Asked);
+            testCase.verifyEqual(testCase.contents(s), before);
+            testCase.verifyEqual(testCase.contents(taken), other);
+            testCase.verifyTrue(app.RoiEditDirty);
+        end
+
+        function anImageThatCannotBeNamedStopsTheSave(testCase)
+            % A second ROI of the mid plane, with only a raw image left.
+            [app, s] = testCase.openMeasured();
+            renamed = testCase.named(s, "_mid_B_roi.roi", "_mid_B_values.csv");
+            movefile(s.roiPath, renamed.roiPath);
+            movefile(s.valuesPath, renamed.valuesPath);
+            movefile(s.projPath, fullfile(s.folder, s.stem + ".tif"));
+            delete(fullfile(s.folder, s.stem + "_composite.png"));
+            app.onLoadData();
+            app.onResetFilters();
+            app.VariantDropDown.Value = "raw";
+            s = testCase.selectForEdit(app, app.View.Stem == s.stem);
+            testCase.assertEqual(s.roiPath, renamed.roiPath);
+            before = testCase.contents(s);
+
+            testCase.edit(app);
+            testCase.assertEqual(app.RoiEditKey, "B");
+            testCase.moveEnd(app);
+            app.onSaveRoiEdits();
+
+            testCase.verifyEqual(string(app.StatusLevel), "error");
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'cannot be named for');
+            testCase.verifyEmpty(testCase.Asked);
+            testCase.verifyEqual(testCase.contents(s), before);
+            testCase.verifyEmpty(dir(fullfile(s.folder, "*_proj_B_*")));
+            testCase.verifyTrue(app.RoiEditDirty);
         end
     end
 
@@ -631,11 +786,18 @@ classdef BrowserRoiSaveTest < BrowserTestCase
             s.roiPath = string(fullfile(s.folder, s.stem + "_proj_S1_roi.roi"));
         end
 
-        function checkMissingHalf(testCase, kept, keptName, madeName, asks)
+        function checkMissingHalf(testCase, kept, keptName, madeName, imageName)
             %CHECKMISSINGHALF Save an ROI that has one file, and read the folder again.
             %   KEPT is "roi" or "values", the half that is there, under
-            %   KEPTNAME; MADENAME is what the other half must be called.
+            %   KEPTNAME; MADENAME is what the other half must be called, and
+            %   IMAGENAME the image both are named for, beside the projection.
             [app, s, rootPath] = testCase.openMeasured();
+            imagePath = string(fullfile(s.folder, s.stem + imageName));
+
+            if imagePath ~= s.projPath
+                BrowserRoiSaveTest.writeOtherImage(s.projPath, imagePath);
+            end
+
             keptPath = fullfile(s.folder, s.stem + keptName);
             madePath = fullfile(s.folder, s.stem + madeName);
 
@@ -661,12 +823,13 @@ classdef BrowserRoiSaveTest < BrowserTestCase
             app.onSaveRoiEdits();
 
             testCase.assertFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
-            testCase.verifyNumElements(testCase.Asked, double(asks));
-            if asks
-                testCase.verifySubstring(char(testCase.Asked), char(s.stem + madeName));
-                testCase.verifySubstring(char(testCase.Asked), '_proj.tif');
-                testCase.verifySubstring(char(app.StatusLabel.Text), 'The file names say');
-            end
+
+            % A profile whose line is made up is asked about, the image never.
+            testCase.verifyNumElements(testCase.Asked, double(kept == "values"));
+            testCase.verifyFalse(any(contains(testCase.Asked, ["named for", "no projection"])));
+            testCase.verifyFalse(contains(app.StatusLabel.Text, "The file names say"));
+            written = struct("roiPath", wanted(1), "valuesPath", wanted(2));
+            testCase.verifyMeasured(written, read_imagej_roi(wanted(1)), imagePath);
 
             C = build_histology_image_catalog(rootPath);
             onDisk = C(C.Stem == s.stem, :);
@@ -677,16 +840,43 @@ classdef BrowserRoiSaveTest < BrowserTestCase
             testCase.verifyEqual([shown.RoiPaths{1}, shown.RoiValues{1}], wanted);
         end
 
-        function verifyMeasured(testCase, s, G)
-            %VERIFYMEASURED The files hold the line G and the projection's profile under it.
+        function [app, s, midPath, rootPath] = openWithMidRoi(testCase)
+            %OPENWITHMIDROI A section with a projection, whose one ROI is of its mid plane.
+            [app, s, rootPath] = testCase.openMeasured();
+            midPath = string(fullfile(s.folder, s.stem + "_mid.tif"));
+            BrowserRoiSaveTest.writeOtherImage(s.projPath, midPath);
+            renamed = testCase.named(s, "_mid_roi.roi", "_mid_values.csv");
+            movefile(s.roiPath, renamed.roiPath);
+            movefile(s.valuesPath, renamed.valuesPath);
+            app.onLoadData();
+            app.onResetFilters();
+            s = testCase.selectForEdit(app, app.View.Stem == s.stem);
+            testCase.assertEqual([s.roiPath, s.valuesPath], [renamed.roiPath, renamed.valuesPath]);
+        end
+
+        function s = named(~, s, roiName, valuesName)
+            %NAMED The same section, with the ROI's files under other names.
+            s.roiPath = string(fullfile(s.folder, s.stem + roiName));
+            s.valuesPath = string(fullfile(s.folder, s.stem + valuesName));
+            s.surfacePath = string(surface_mark_path(s.roiPath));
+        end
+
+        function verifyMeasured(testCase, s, G, imagePath)
+            %VERIFYMEASURED The files hold the line G and an image's profile under it.
+            %   The image is the projection when none is given.
+            if nargin < 4
+                imagePath = s.projPath;
+            end
+
             R = read_imagej_roi(s.roiPath);
             testCase.verifyEqual([R.x1 R.y1 R.x2 R.y2], [G.x1 G.y1 G.x2 G.y2], ...
                 "the .roi is not the line on screen");
-            P = measure_line_profile(s.projPath, G);
+            P = measure_line_profile(imagePath, G);
             T = readtable(s.valuesPath);
             testCase.assertEqual(height(T), P.nSamples, "the profile is of another line");
+            testCase.verifyEqual(T.distance_pixel_index, P.distance, "AbsTol", 6e-5);
             testCase.verifyEqual(T.intensity, P.intensity, "RelTol", 1e-6, ...
-                "the profile is of another line");
+                "the profile is of another line or image");
         end
 
         function s = selectForEdit(testCase, app, wanted)
@@ -796,6 +986,15 @@ classdef BrowserRoiSaveTest < BrowserTestCase
 
             [ok, message] = movefile(source, destination, flag);
             moves(char(destination)) = logical(ok); %#ok<NASGU> A handle.
+        end
+
+        function writeOtherImage(projPath, imagePath)
+            %WRITEOTHERIMAGE Another rendition of a projection: mirrored and darker, at its scale.
+            info = imfinfo(projPath);
+            img = fliplr(imread(projPath, 1));
+            imwrite(uint16(0.5 * double(img)), imagePath, "tif", ...
+                Description = sprintf("ImageJ=1.54f\nimages=1\nunit=um\n"), ...
+                Resolution = info(1).XResolution);
         end
 
         function width = savedWidth()

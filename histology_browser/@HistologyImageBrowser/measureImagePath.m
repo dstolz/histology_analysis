@@ -11,8 +11,9 @@ function imagePath = measureImagePath(obj, row, key)
 % With a key it is the image the ROI's own line and profile belong to, which is
 % the rendition its files are named for: a *_mid_values.csv is a profile of the
 % mid plane whether or not the section has a projection too. "" when that image
-% is not there, because no other one is what was measured. An ROI without files,
-% and one measured afresh under an unsaved line, go by the section.
+% is not there, because no other one is what was measured. An ROI measured afresh
+% under an unsaved line is of the image that measurement was taken from. An ROI
+% without files goes by the section.
 %
 % Parameters
 %   row: One catalog row.
@@ -27,6 +28,12 @@ arguments
     obj
     row
     key (1,1) string = ""
+end
+
+if key ~= "" && is_remeasured(obj, row, key) && isfield(obj.RoiPreview, "imagePath") ...
+        && string(obj.RoiPreview.imagePath) ~= ""
+    imagePath = string(obj.RoiPreview.imagePath);
+    return
 end
 
 if key ~= "" && ~is_remeasured(obj, row, key)

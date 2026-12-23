@@ -1,10 +1,10 @@
 function M = loadMeasureImage(obj, row)
 %LOADMEASUREIMAGE Load the full resolution page a profile is measured from.
-% Measurements come from the first channel of the image MEASUREIMAGEPATH
-% picks, the same pixels MACRO_Batch_LineMeasure profiled. The page is kept in
-% memory because remeasuring on every drag would otherwise reread tens of
-% megabytes. It is kept for the file as it was read: a projection exported
-% again under the same name is read again (MEASUREKEY).
+% Measurements come from the first channel of the image the edited ROI's files
+% are named for (EDITED_ROI_IMAGE), the same pixels MACRO_Batch_LineMeasure
+% profiled. The page is kept in memory because remeasuring on every drag would
+% otherwise reread tens of megabytes. It is kept for the file as it was read: a
+% projection exported again under the same name is read again (MEASUREKEY).
 %
 % Returns
 %   M: Struct with fields hasImage, img, imagePath, fingerprint, pixelSize,
@@ -20,7 +20,7 @@ M = struct( ...
     "pixelSizeSource", "", ...
     "message", "");
 
-imagePath = obj.measureImagePath(row);
+imagePath = edited_roi_image(obj, row);
 
 if imagePath == ""
     M.message = "no image file to measure from";
@@ -61,7 +61,11 @@ if isempty(img)
     return
 end
 
-[pixelSize, pixelSizeSource] = resolve_pixel_size(imagePath, row);
+% The ROI's own profile first: one of another rendition may be spaced otherwise.
+entry = obj.roiEntry(row, obj.RoiEditKey);
+valuesPaths = [entry.valuesPath; reshape(string(row.ValuesPaths{1}), [], 1)];
+
+[pixelSize, pixelSizeSource] = resolve_pixel_size(imagePath, valuesPaths);
 
 obj.MeasureImage = img;
 obj.MeasureKey = key;
@@ -91,7 +95,7 @@ img = imread(imagePath);
 
 end
 
-function [pixelSize, source] = resolve_pixel_size(imagePath, row)
+function [pixelSize, source] = resolve_pixel_size(imagePath, valuesPaths)
 %RESOLVE_PIXEL_SIZE Settle the distance calibration of the rewritten profile.
 % The image's own calibration comes first. An uncalibrated image falls back to
 % the spacing of the profile already beside it, so a rewritten file keeps the
@@ -106,7 +110,7 @@ if C.isCalibrated
     return
 end
 
-pixelSize = spacing_from_values(row);
+pixelSize = spacing_from_values(valuesPaths);
 
 if isfinite(pixelSize)
     source = "spacing of the existing profile";
@@ -118,15 +122,13 @@ source = "uncalibrated, distance in pixels";
 
 end
 
-function pixelSize = spacing_from_values(row)
+function pixelSize = spacing_from_values(valuesPaths)
 %SPACING_FROM_VALUES Recover the pixel size from an existing values file.
-% Every ROI of a section was measured off the same image, so any of their
-% profiles answers this. They are tried in turn rather than only the first,
-% because the first may be the one that could not be read.
+% The renditions of a section share a scale, so any of its ROIs' profiles
+% answers this. They are tried in turn rather than only the first, because the
+% first may be the one that could not be read.
 
 pixelSize = NaN;
-
-valuesPaths = row.ValuesPaths{1};
 
 for iPath = 1:numel(valuesPaths)
     pixelSize = spacing_of(valuesPaths(iPath));

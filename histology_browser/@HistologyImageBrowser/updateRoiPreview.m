@@ -4,9 +4,12 @@ function updateRoiPreview(obj)
 % is being moved, and it is what gets written when the edit is saved, so the
 % picture on screen and the file on disk cannot disagree.
 %
+% It is measured on the image the ROI's files are named for (EDITED_ROI_IMAGE),
+% as the save is.
+%
 % It carries the line it was measured under (measuredLine: both endpoints and
 % the width) and the image it was measured from (imagePath and fingerprint), so
-% a save can tell whether it is the profile of the line being written, and
+% a save can tell whether it is the profile it would write, and
 % record the image as it was when this was measured.
 
 obj.RoiPreview = struct();

@@ -139,15 +139,16 @@ function F = input_snapshot(obj, files)
 %
 % An image is known by its size and time alone: hashing every projection would
 % make the export wait for the whole of each to be read. A snapshot that cannot
-% be taken costs the provenance record its detail and never the export.
+% be taken costs the provenance record its detail and never the export. Each
+% file is kept with its kind, which HISTDB.TABLEINPUTS gives back.
 
 F = [];
 
 try
     [paths, kinds] = histdb.tableInputs(files);
     isImage = kinds == "projection_image";
-    F = [histdb.fingerprint(paths(~isImage)), ...
-        histdb.fingerprint(paths(isImage), Hash = false)];
+    F = [histdb.fingerprint(paths(~isImage), Kind = "histology_section_files"), ...
+        histdb.fingerprint(paths(isImage), Hash = false, Kind = "projection_image")];
     F = as_loaded(obj, F, files);
 catch ME
     warning("histdb:Provenance", ...

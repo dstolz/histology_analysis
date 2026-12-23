@@ -212,6 +212,34 @@ classdef BrowserExportFileTest < BrowserTestCase
                 "The record does not say which file changed after it was read");
         end
 
+        function theTableSaysWhatKindEachOfItsFilesIs(testCase)
+            [root, files] = testCase.makeDataset();
+            testCase.addMarkedRoi(files, "B");
+            app = testCase.openOn(root);
+            testCase.selectStems(app, testCase.Stem);
+            T = app.exportTable(app.selectedRows());
+
+            F = T.Properties.UserData.InputSnapshot;
+            isImage = endsWith(string({F.path}), ".tif");
+            kinds = repmat("histology_section_files", 1, 6);
+            kinds(isImage) = "projection_image";
+            testCase.assertNumElements(F, 6);
+            testCase.assertEqual(sum(isImage), 1);
+            testCase.verifyEqual(string({F.kind}), kinds, "A fingerprint was taken without its kind");
+            testCase.verifyEqual(string({F.sha256}) == "", isImage, "Only the image goes unhashed");
+
+            % The values files are described as they were at load, kinds and all.
+            [isAsRead, atLoad] = app.valuesFileIsAsRead(app.roiEntry(app.selectedRows(), "A").valuesPath);
+            testCase.assertTrue(isAsRead);
+            isValues = string({F.path}) == atLoad.path;
+            testCase.assertEqual(sum(isValues), 1);
+            testCase.verifyEqual(F(isValues).sha256, atLoad.sha256);
+
+            [paths, given] = histdb.tableInputs(T);
+            testCase.verifyEqual(paths, reshape(string({F.path}), [], 1));
+            testCase.verifyEqual(given, kinds(:));
+        end
+
         function aLineMeasuredAgainInFijiIsReadWithItsOwnValues(testCase)
             [root, files] = testCase.makeDataset();
             app = testCase.openOn(root);

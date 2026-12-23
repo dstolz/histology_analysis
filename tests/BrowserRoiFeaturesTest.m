@@ -92,15 +92,22 @@ classdef BrowserRoiFeaturesTest < BrowserTestCase
         end
 
         function filesOfAnotherRenditionAreAskedAbout(testCase)
+            % The ROI is of the mid plane, and the section has no such image.
             [app, s, rootPath] = testCase.openMeasured();
-            roiPath = replace(s.roiPath, "_proj_", "_mid_");
-            valuesPath = replace(s.valuesPath, "_proj_", "_mid_");
-            movefile(s.roiPath, roiPath);
-            movefile(s.valuesPath, valuesPath);
+            projection = s;
+            s.roiPath = replace(s.roiPath, "_proj_", "_mid_");
+            s.valuesPath = replace(s.valuesPath, "_proj_", "_mid_");
+            s.surfacePath = string(surface_mark_path(s.roiPath));
+            write_imagej_roi(s.roiPath, read_imagej_roi(projection.roiPath), ...
+                template = projection.roiPath, name = s.stem + "_mid_roi");
+            delete(projection.roiPath);
+            movefile(projection.valuesPath, s.valuesPath);
+            testCase.markOnDisk(s);
+            wanted = [s.roiPath, s.valuesPath];
             app.onLoadData();
             app.onResetFilters();
             s = testCase.selectForEdit(app, app.View.Stem == s.stem);
-            testCase.assertEqual([s.roiPath, s.valuesPath], [roiPath, valuesPath]);
+            testCase.assertEqual([s.roiPath, s.valuesPath], wanted);
             before = testCase.contents(s);
 
             testCase.edit(app);
@@ -109,33 +116,65 @@ classdef BrowserRoiFeaturesTest < BrowserTestCase
             testCase.answerWith(app, "Cancel");
             app.onSaveRoiEdits();
             testCase.assertNumElements(testCase.Asked, 1);
-            testCase.verifySubstring(char(testCase.Asked), '_mid_roi.roi');
-            testCase.verifySubstring(char(testCase.Asked), '_mid_values.csv');
-            testCase.verifySubstring(char(testCase.Asked), '_proj.tif');
+            for name = ["_mid_roi.roi", "_mid_values.csv", "_mid_roi_surface.json", ...
+                    "_proj.tif", "_proj_roi.roi", "_proj_values.csv"]
+                testCase.verifySubstring(char(testCase.Asked), char(s.stem + name));
+            end
             testCase.verifyEqual(testCase.Defaults, "Cancel");
             testCase.verifyEqual(testCase.contents(s), before, "Cancel did not cancel");
+            testCase.verifyEqual(testCase.contents(projection), cell(3, 1), "Cancel wrote a file");
             testCase.verifyTrue(app.RoiEditDirty);
 
             testCase.answerWith(app, "Save");
             app.onSaveRoiEdits();
             testCase.verifyFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
             testCase.verifyNumElements(testCase.Asked, 1);
-            testCase.verifySubstring(char(app.StatusLabel.Text), 'The file names say mid');
+            testCase.verifyEqual(string(app.StatusLevel), "warning");
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'measured from');
+            testCase.verifySubstring(char(app.StatusLabel.Text), '_proj.tif');
+            testCase.verifySubstring(char(app.StatusLabel.Text), '.roi_backup');
 
-            R = read_imagej_roi(roiPath);
+            % No file says it is of the mid plane, and those there are the projection's.
+            testCase.verifyEqual(testCase.contents(s), cell(3, 1), "a file still names the mid plane");
+            R = read_imagej_roi(projection.roiPath);
             testCase.verifyEqual([R.x1 R.y1 R.x2 R.y2], [G.x1 G.y1 G.x2 G.y2]);
+            testCase.verifyFalse(contains(R.name, "_mid"), "the name Fiji shows says the mid plane");
             P = measure_line_profile(s.projPath, G);
-            T = readtable(valuesPath);
+            T = readtable(projection.valuesPath);
             testCase.verifyEqual(T.intensity, P.intensity, "RelTol", 1e-6);
+            mark = jsondecode(fileread(projection.surfacePath));
+            testCase.verifyEqual(mark.surfaceOffsetPx, 5, "AbsTol", 1e-9);
 
             copies = testCase.backups(s);
-            testCase.assertNumElements(copies, 2);
+            testCase.assertNumElements(copies, 3);
+            testCase.verifyTrue(all(contains(copies, "_mid_")));
             testCase.verifyEqual(testCase.readBytes(copies(contains(copies, "_roi.roi."))), before{1});
             testCase.verifyEqual(testCase.readBytes(copies(contains(copies, "values.csv."))), before{2});
+            testCase.verifyEqual(testCase.readBytes(copies(contains(copies, "_surface.json."))), before{3});
 
+            % What the browser shows is what the next load gives.
             C = build_histology_image_catalog(rootPath);
-            row = C(C.Stem == s.stem, :);
-            testCase.verifyEqual([row.RoiPaths{1}, row.RoiValues{1}], [roiPath, valuesPath]);
+            onDisk = C(C.Stem == s.stem, :);
+            testCase.verifyEqual([onDisk.RoiPaths{1}, onDisk.RoiValues{1}], ...
+                [projection.roiPath, projection.valuesPath]);
+            shown = app.View(app.View.Stem == s.stem, :);
+            for name = ["RoiKeys", "RoiPaths", "RoiValues", "ValuesPaths", "ROILabels", "RoiPath", ...
+                    "NRois", "NProfiles", "NSurfaceMarks", "PairingNote", "Status"]
+                testCase.verifyEqual(shown.(name), onDisk.(name), name);
+            end
+            Q = app.readProfile(shown, "A");
+            testCase.verifyEqual(Q.intensity, T.intensity, "RelTol", 1e-6);
+
+            rec = testCase.lastRecord(fullfile(s.folder, ".provenance"), "roi_edit");
+            testCase.verifyEqual(string(rec.inputs.path), s.projPath);
+            testCase.verifyEqual(sort(string({rec.outputs.path})), ...
+                sort([projection.roiPath, projection.valuesPath, projection.surfacePath]));
+            testCase.verifyEqual(sort(string({rec.removed.path})), ...
+                sort([s.roiPath, s.valuesPath, s.surfacePath]));
+
+            app.onUndoLastSave();
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'no ROI save to undo');
+            testCase.verifyTrue(isfile(projection.roiPath));
         end
 
         function theImageIsRecordedAsItWasRead(testCase)
@@ -205,6 +244,39 @@ classdef BrowserRoiFeaturesTest < BrowserTestCase
             testCase.verifyEqual(strlength(string(rec.inputs(2).sha256)), 64);
             listing = dir(s.projPath);
             testCase.verifyEqual(double(rec.inputs(3).bytes), double(listing.bytes));
+        end
+
+        function aMarkIsNotReadAgainstAnotherImage(testCase)
+            % The profile is of a mid plane that is not there: the projection's
+            % background is not the one it starts from.
+            [app, s] = testCase.openMeasured();
+            T = readtable(s.valuesPath);
+            n = height(T);
+            step = [1000 * ones(floor(n / 2), 1); 40000 * ones(n - floor(n / 2), 1)];
+            valuesPath = replace(s.valuesPath, "_proj_", "_mid_");
+            write_values_csv(valuesPath, T.distance_pixel_index, step);
+            delete(s.valuesPath);
+            movefile(s.roiPath, replace(s.roiPath, "_proj_", "_mid_"));
+            app.onLoadData();
+            app.onResetFilters();
+            s = testCase.selectForEdit(app, app.View.Stem == s.stem);
+            testCase.assertEqual(s.valuesPath, valuesPath);
+            before = testCase.contents(s);
+
+            testCase.edit(app);
+            app.onDetectSurface();
+            testCase.assertEqual(string(app.RoiEditGeom.surfaceSource), "auto", ...
+                char(app.StatusLabel.Text));
+            app.onSaveRoiEdits();
+
+            % The mark alone is written, so nothing is measured or renamed.
+            testCase.assertFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+            after = testCase.contents(s);
+            testCase.verifyEqual(after(1:2), before(1:2));
+            testCase.verifyTrue(isfile(s.surfacePath));
+            rec = testCase.lastRecord(fullfile(s.folder, ".provenance"), "roi_edit");
+            testCase.verifyEqual(string({rec.inputs.path}), [s.roiPath, s.valuesPath], ...
+                "the record names an image the mark was not read from");
         end
 
         function detectMeasuresALineThatMovedSince(testCase)
