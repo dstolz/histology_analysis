@@ -1,6 +1,6 @@
-function onSaveRoiEdits(obj)
+function caution = onSaveRoiEdits(obj, options)
 %ONSAVEROIEDITS Write the edited ROI and its remeasured profile back to disk.
-% The two files are rewritten together, because a moved line and the profile
+% The files are rewritten together, because a moved line and the profile
 % beside it are only meaningful as a pair. The ROI goes out in Fiji's own
 % format, so the next run of the line-measure macro, and anyone opening the
 % section in Fiji, sees exactly the line that was dragged here.
@@ -16,8 +16,18 @@ function onSaveRoiEdits(obj)
 % ROI either has a surface beside it or does not. Being named after the .roi
 % file, the sidecar is per ROI as well.
 %
-% All three files are overwritten in place. Nothing is backed up, so a profile
-% is only ever as recoverable as the images it was measured from.
+% All three files change as a unit or not at all, and the versions they replace
+% are kept in .roi_backup beside them (WRITE_ROI_SET). A save with nothing
+% changed and both files there writes nothing, so looking at a line never
+% replaces Fiji's profile with a remeasurement of it.
+%
+% It asks first when it would replace files the line on screen did not come
+% from: those of an ROI whose own line could not be read, or ones that changed
+% on disk since the edit opened. It also asks when the section has no
+% projection, because the profile is then measured from another image.
+%
+% A sidecar is removed only when the mark on screen came from it and was taken
+% off. One that could not be read, or belongs to an earlier line, is left.
 %
 % Files that do not exist yet are created without asking. A new line is saved
 % the moment it is placed (see ONTOGGLEEDITROI and ONDRAWROI), so a prompt here
@@ -29,6 +39,30 @@ function onSaveRoiEdits(obj)
 % "histology_analysis/roi_edit", the section folder's .provenance): the image
 % measured, the files written, the SHA-256 of what each overwrote, the line and
 % the code version. Keeping it never changes what is written or stops a save.
+%
+% Parameters
+%   options.Automatic: The browser is saving a line it has just placed or taken
+%       from DRAWLINE, rather than the user pressing Save ROI. A save by the
+%       user ends the time in which a line drawn for a new ROI is saved at once.
+%
+% Returns
+%   caution: What the user should check about the files just written, or "".
+%       It is in the message this leaves, and for a caller that replaces it.
+%
+% See also WRITE_ROI_SET, ROIFILESTAMPS.
+
+arguments
+    obj
+    options.Automatic (1,1) logical = false
+end
+
+caution = "";
+
+% The line on screen is about to be replaced by the one being placed.
+if obj.RoiPlacing
+    obj.setWarning("Finish or cancel (Esc) the line or point being placed before saving.");
+    return
+end
 
 row = obj.editedRow();
 
@@ -42,22 +76,6 @@ geometry = obj.RoiEditGeom;
 
 if hypot(geometry.x2 - geometry.x1, geometry.y2 - geometry.y1) < 1
     obj.setError("The ROI line has no length. Drag one end before saving.");
-    return
-end
-
-P = obj.RoiPreview;
-
-if ~(isfield(P, "hasData") && P.hasData)
-    obj.updateRoiPreview();
-    P = obj.RoiPreview;
-end
-
-if ~(isfield(P, "hasData") && P.hasData)
-    obj.setError("Could not measure a profile for %s, so nothing was saved.", row.Stem);
-    uialert(obj.Fig, ...
-        "The profile could not be measured, so neither file was written.", ...
-        "Save Failed");
-
     return
 end
 
@@ -80,31 +98,80 @@ if occupied ~= ""
     return
 end
 
+if ~obj.RoiEditDirty && isfile(paths.roiPath) && isfile(paths.valuesPath)
+    obj.RoiEditCreated = obj.RoiEditCreated && options.Automatic;
+    obj.setStatus("Nothing changed on ROI %s, so its files were left as they are.", ...
+        obj.roiName(key));
+    return
+end
+
+% Without a projection the image follows the Images dropdown, so the profile
+% on screen may be of another one than would be named here.
+imagePath = obj.measureImagePath(row);
+onProjection = imagePath ~= "" && imagePath == string(row.ProjPath);
+
+if ~onProjection
+    obj.updateRoiPreview();
+end
+
+P = obj.RoiPreview;
+
+if ~(isfield(P, "hasData") && P.hasData)
+    obj.updateRoiPreview();
+    P = obj.RoiPreview;
+end
+
+if ~(isfield(P, "hasData") && P.hasData)
+    obj.setError("Could not measure a profile for %s, so nothing was saved.", row.Stem);
+    uialert(obj.Fig, ...
+        "The profile could not be measured, so neither file was written.", ...
+        "Save Failed");
+
+    return
+end
+
+question = overwrite_question(obj, row, key, geometry, paths);
+
+if ~onProjection
+    question(end + 1) = "This section has no projection (_proj) image, so the profile is " ...
+        + "measured from " + filename(imagePath) + ".";
+end
+
+if ~isempty(question)
+    choice = obj.confirm(join(question, string(newline) + newline), "Save ROI", ...
+        ["Save", "Cancel"], "Cancel", "Cancel");
+
+    if choice ~= "Save"
+        obj.setWarning("ROI %s of %s was not saved; no file was changed.", ...
+            obj.roiName(key), row.Stem);
+        return
+    end
+end
+
 obj.setBusy("Saving ROI %s of %s ...", obj.roiName(key), row.Stem);
 
 surfacePath = string(surface_mark_path(paths.roiPath));
 run = histdb.Run("histology_analysis/roi_edit", ...
     SubjectId = subject_of(row), ...
-    Parameters = struct("RoiKey", string(key), "Geometry", geometry, ...
+    Parameters = struct("RoiKey", string(key), "Geometry", recorded_geometry(geometry), ...
         "PixelSize", field_or(P, "pixelSize", NaN), ...
-        "PixelSizeSource", string(field_or(P, "pixelSizeSource", ""))));
-run.input(obj.measureImagePath(row), Kind = "projection_image", Hash = false);
+        "PixelSizeSource", string(field_or(P, "pixelSizeSource", "")), ...
+        "FractionOutside", mean(P.fractionOutside)));
+run.input(imagePath, Kind = "projection_image", Hash = false);
 run.willWrite([paths.roiPath; paths.valuesPath; surfacePath]);
 
 try
-    write_imagej_roi(paths.roiPath, geometry, ...
-        template = paths.template, ...
-        name = roi_name(obj, geometry, paths));
-
-    write_values_csv(paths.valuesPath, P.distance, P.intensity);
-
-    % Last of the three, and the only one that can remove a file: a geometry
-    % whose surface is NaN takes the sidecar away rather than leaving one
-    % behind that says nothing.
-    surface = write_surface_mark(surface_mark_path(paths.roiPath), geometry);
+    written = write_roi_set(paths, geometry, P, ...
+        name = roi_name(obj, geometry, paths), ...
+        removeSurface = geometry.surfaceOnDisk);
 catch ME
     run.fail(ME);
-    remove_new_files(paths);
+
+    % The files are back as they were, under new times.
+    if string(ME.identifier) ~= "write_roi_set:NotRestored"
+        obj.RoiEditFiles = obj.roiFileStamps(row, key);
+    end
+
     obj.setError("Could not save %s: %s", row.Stem, ME.message);
     uialert(obj.Fig, ME.message, "Save Failed");
 
@@ -112,7 +179,7 @@ catch ME
 end
 
 run.output([paths.roiPath; paths.valuesPath], Role = "derived", Kind = "roi_profile");
-if surface.written
+if written.surfaceWritten
     run.output(surfacePath, Role = "derived", Kind = "surface_mark");
 end
 run.finish();
@@ -121,14 +188,24 @@ apply_saved_paths(obj, row, paths);
 update_combined_profile(obj, paths.valuesPath, P);
 
 obj.RoiEditDirty = false;
+obj.RoiEditCreated = obj.RoiEditCreated && options.Automatic;
 
 % The line now has a file behind it, so it is no longer a new one, and the ROI
 % is flagged so the tile shows the write rather than only reporting it in a
 % status message that the next action pushes off the bar.
-if isfield(geometry, "isNew")
-    geometry.isNew = false;
-    obj.RoiEditGeom = geometry;
+geometry.isNew = false;
+geometry.hasFiles = true;
+geometry.fileWidth = geometry.strokeWidth;
+geometry.surfaceOnDisk = written.surfaceWritten;
+
+if ~written.surfaceKept
+    geometry.surfaceMessage = "";
+elseif geometry.surfaceMessage == ""
+    geometry.surfaceMessage = "The brain surface mark beside this ROI belongs to an earlier line.";
 end
+
+obj.RoiEditGeom = geometry;
+obj.RoiEditFiles = obj.roiFileStamps(obj.editedRow(), key);
 
 obj.RoiSavedStem = string(row.Stem);
 obj.RoiSavedKey = key;
@@ -140,9 +217,92 @@ obj.RoiPreview = struct();
 obj.updateRoiEditControls();
 obj.refreshRoiEdit();
 
-obj.setSuccess("Saved %s and %s for ROI %s: %d samples, %s.%s", ...
+caution = save_caution(P, geometry, written, onProjection, imagePath);
+
+message = sprintf("Saved %s and %s for ROI %s: %d samples, %s, measured from %s, " ...
+    + "channel 1, band %s.%s", ...
     filename(paths.roiPath), filename(paths.valuesPath), obj.roiName(key), ...
-    P.nSamples, describe_calibration(P), surface_note(surface));
+    P.nSamples, describe_calibration(P), filename(imagePath), ...
+    obj.describeRoiWidth(geometry.strokeWidth), surface_note(written));
+
+if caution == ""
+    obj.setSuccess(message);
+else
+    obj.setWarning(message + caution);
+end
+
+end
+
+function question = overwrite_question(obj, row, key, geometry, paths)
+%OVERWRITE_QUESTION What to ask before replacing files this line is not from.
+% One paragraph for each reason, none when the save replaces what was opened.
+
+question = strings(1, 0);
+
+if geometry.isNew
+    existing = [paths.roiPath, paths.valuesPath];
+    existing = existing(isfile(existing));
+
+    if ~isempty(existing)
+        question(end + 1) = "ROI " + obj.roiName(key) + " of " + string(row.Stem) ...
+            + " has files on disk, but its line could not be read, so the line on screen " ...
+            + "is a new one. Save replaces " + join(filename(existing), " and ") + ".";
+    end
+end
+
+changed = changed_files(obj.RoiEditFiles, obj.roiFileStamps(row, key));
+
+if ~isempty(changed)
+    question(end + 1) = "Changed on disk since this edit was opened: " ...
+        + join(filename(changed), ", ") + ". Save replaces what is there now.";
+end
+
+if ~isempty(question)
+    question(end + 1) = "The versions on disk are copied to .roi_backup beside them first.";
+end
+
+end
+
+function changed = changed_files(before, now)
+%CHANGED_FILES Files whose size or time is not what it was when the edit opened.
+
+changed = strings(1, 0);
+
+for iNow = 1:numel(now)
+    for iBefore = 1:numel(before)
+        if before(iBefore).path == now(iNow).path && ~isequal(before(iBefore), now(iNow))
+            changed(end + 1) = now(iNow).path; %#ok<AGROW>
+        end
+    end
+end
+
+end
+
+function recorded = recorded_geometry(geometry)
+%RECORDED_GEOMETRY The line as the provenance record keeps it.
+% Without the fields that only say what the edit found on disk.
+
+recorded = rmfield(geometry, ["hasFiles", "fileWidth", "surfaceOnDisk", "surfaceMessage"]);
+
+end
+
+function caution = save_caution(P, geometry, written, onProjection, imagePath)
+%SAVE_CAUTION What to check about the files just written, or "".
+
+caution = "";
+
+if ~onProjection
+    caution = caution + " The profile is from " + filename(imagePath) + ", not a projection.";
+end
+
+if any(P.fractionOutside > 0)
+    caution = caution + sprintf(" %.2g%% of the band is outside the image, where the edge " ...
+        + "pixels are repeated; Fiji counts 0 for anything over a pixel out.", 100 * mean(P.fractionOutside));
+end
+
+if written.surfaceKept
+    caution = caution + " " + geometry.surfaceMessage + " Its file was left as it was.";
+end
 
 end
 
@@ -177,7 +337,9 @@ if paths.roiPath == ""
     paths.isNewRoi = true;
 end
 
-if isfile(paths.roiPath)
+% A file that holds something other than a line has display settings that mean
+% something else on one, so nothing is taken over from it.
+if isfile(paths.roiPath) && ~obj.RoiEditGeom.isNew
     paths.template = paths.roiPath;
 end
 
@@ -201,21 +363,6 @@ if paths.isNewRoi && isfile(paths.roiPath)
     occupied = paths.roiPath;
 elseif paths.isNewValues && isfile(paths.valuesPath)
     occupied = paths.valuesPath;
-end
-
-end
-
-function remove_new_files(paths)
-%REMOVE_NEW_FILES Take away what a failed save had created.
-% OCCUPIED_PATH found nothing at these paths, so whatever is there now came from
-% the save that failed. Left behind, it would stop the next try.
-
-if paths.isNewRoi && isfile(paths.roiPath)
-    delete(paths.roiPath);
-end
-
-if paths.isNewValues && isfile(paths.valuesPath)
-    delete(paths.valuesPath);
 end
 
 end
@@ -326,19 +473,18 @@ end
 stem = string(row.Stem);
 
 obj.Catalog = adopt_paths(obj.Catalog, stem, paths);
-[obj.View, viewIndex] = adopt_paths(obj.View, stem, paths);
+obj.View = adopt_paths(obj.View, stem, paths);
 
-refresh_table_row(obj, viewIndex);
+% Not REFRESHCATALOGTABLE, which would select the first row and end the edit.
+obj.writeCatalogTable();
 
 end
 
-function [T, index] = adopt_paths(T, stem, paths)
+function T = adopt_paths(T, stem, paths)
 %ADOPT_PATHS Record the new files on one catalog row.
 % The ROI may be one the section did not have at all a moment ago, so it is
 % added to the section's ROI list when it is not already on it, and the two
 % path columns beside that list are filled in for it either way.
-
-index = [];
 
 if height(T) == 0
     return
@@ -396,28 +542,6 @@ end
 
 end
 
-function refresh_table_row(obj, viewIndex)
-%REFRESH_TABLE_ROW Update the results table without disturbing the selection.
-% REFRESHCATALOGTABLE would reset the selection to the first row and end the
-% edit, so the cells that can change here are written in place instead.
-
-if isempty(viewIndex) || isempty(obj.CatalogTable) || ~isvalid(obj.CatalogTable)
-    return
-end
-
-data = obj.CatalogTable.Data;
-
-if ~istable(data) || height(data) < viewIndex
-    return
-end
-
-data.ROIs(viewIndex) = obj.describeRoiList(obj.View(viewIndex, :));
-data.Status(viewIndex) = obj.View.Status(viewIndex);
-
-obj.CatalogTable.Data = data;
-
-end
-
 function update_combined_profile(obj, valuesPath, P)
 %UPDATE_COMBINED_PROFILE Put the new samples into the loaded dataset.
 % READPROFILE prefers the COMBINE_VALUES_CSV output, so leaving the old rows
@@ -459,12 +583,13 @@ function note = surface_note(surface)
 % two filenames the message already names and both change what the profile
 % plot can align on.
 
-if surface.written
-    note = sprintf(" Brain surface at %.0f px written beside it.", surface.offset);
-    return
+if surface.surfaceWritten
+    note = sprintf(" Brain surface at %.0f px written beside it.", surface.surfaceOffset);
+elseif surface.surfaceRemoved
+    note = " Its brain surface mark was removed.";
+else
+    note = " No brain surface marked.";
 end
-
-note = " No brain surface marked.";
 
 end
 

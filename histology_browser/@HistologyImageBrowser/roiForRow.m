@@ -12,7 +12,9 @@ function R = roiForRow(obj, row, key)
 %
 % Returns
 %   R: Struct with fields isValid, isLine, isEditing, state, key, x1, y1, x2,
-%      y2, strokeWidth, name, surface, surfaceSource, and roiPath. The name is
+%      y2, strokeWidth, name, surface, surfaceSource, surfaceMessage, and
+%      roiPath. The surface message says why a sidecar that is there gives no
+%      surface: it belongs to an earlier line, or cannot be read. The name is
 %      the one stored inside the .roi file, which Fiji shows; what the browser
 %      calls the ROI comes from ROINAME and the key. The state is what the
 %      overlay draws itself from: "none" when there is no line, "file" for one
@@ -49,6 +51,7 @@ R = struct( ...
     "name", "", ...
     "surface", NaN, ...
     "surfaceSource", "", ...
+    "surfaceMessage", "", ...
     "roiPath", entry.roiPath);
 
 justSaved = obj.RoiSavedStem ~= "" && height(row) == 1 ...
@@ -68,6 +71,10 @@ if obj.isEditingRoi(row, key)
     R.strokeWidth = geometry.strokeWidth;
     R.name = geometry.name;
     [R.surface, R.surfaceSource] = edit_surface(geometry);
+
+    if ~isfinite(R.surface) && isfield(geometry, "surfaceMessage")
+        R.surfaceMessage = geometry.surfaceMessage;
+    end
 
     return
 end
@@ -91,7 +98,7 @@ R.y2 = F.y2;
 R.strokeWidth = F.strokeWidth;
 R.name = F.name;
 
-[R.surface, R.surfaceSource] = file_surface(R.roiPath);
+[R.surface, R.surfaceSource, R.surfaceMessage] = file_surface(R);
 
 % An ROI written a moment ago keeps its confirmation after the edit session
 % ends, so the save stays visible on the line it was made on.
@@ -130,18 +137,26 @@ end
 
 end
 
-function [surface, source] = file_surface(roiPath)
+function [surface, source, message] = file_surface(R)
 %FILE_SURFACE Read the surface mark stored beside a line ROI on disk.
 % A damaged or absent sidecar leaves the line unmarked rather than raising:
 % these files sit in a data folder beside ones written by Fiji and by hand,
-% and one bad sidecar must not stop a section from being drawn.
+% and one bad sidecar must not stop a section from being drawn. So does one
+% made against another line, whose offset would be somewhere else on this one.
+% An absent one is the ordinary case and has no message.
 
 surface = NaN;
 source = "";
+message = "";
 
-M = read_surface_mark(surface_mark_path(roiPath));
+markPath = surface_mark_path(R.roiPath);
+M = read_surface_mark(markPath, roi = R);
 
 if ~M.isValid
+    if isfile(markPath)
+        message = M.message;
+    end
+
     return
 end
 

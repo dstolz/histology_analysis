@@ -69,7 +69,13 @@ apply_dropdown(obj.ProfileNormDropDown, read_text(group, "ProfileNorm", ""));
 apply_dropdown(obj.ProfileScopeDropDown, read_text(group, "ProfileScope", ""));
 apply_dropdown(obj.ProfileDistanceDropDown, read_text(group, "ProfileDistance", ""));
 apply_dropdown(obj.ProfileChannelsDropDown, read_text(group, "ProfileChannels", ""));
-apply_numeric(obj.RoiWidthField, read_pref(group, "RoiWidth", []));
+
+% During an edit the field belongs to the ROI being edited.
+if obj.RoiEditStem == ""
+    apply_numeric(obj.RoiWidthField, read_pref(group, "RoiWidth", []));
+    obj.NewLineWidth = obj.RoiWidthField.Value;
+end
+
 apply_background(obj, read_pref(group, "ImageBackground", []));
 apply_figure_geometry(obj, group);
 

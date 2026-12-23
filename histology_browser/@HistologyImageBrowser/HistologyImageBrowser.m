@@ -363,13 +363,28 @@ classdef HistologyImageBrowser < handle
         % channels are side by side: the one last clicked, or NaN for the first.
         RoiTargetPage double = NaN
 
-        RoiEditGeom struct = struct()   % Unsaved x1, y1, x2, y2, strokeWidth, name.
+        RoiEditGeom struct = struct()   % Unsaved line; see INITIALROIGEOMETRY.
         RoiEditDirty logical = false    % True when the edit differs from the file.
 
         % True when the ROI had no files when this edit session opened. Such a
         % line is saved as soon as it is placed or drawn, so adding an ROI
-        % creates its data without a separate Save.
+        % creates its data without a separate Save, until the user saves it.
         RoiEditCreated logical = false
+
+        % The ROI's files as they were when the edit opened or last saved
+        % (ROIFILESTAMPS). A save compares them with what is there by then.
+        RoiEditFiles struct = struct("path", {}, "bytes", {}, "datenum", {})
+
+        % The geometry a line drag started from, [] between drags. The brain
+        % surface is carried from this one on every move, so the steps of a
+        % drag cannot add up to a shift.
+        RoiDragFrom = []
+
+        % Band width a new line is drawn at, in pixels. It is the user's
+        % setting, kept between sessions, and is changed only by typing in the
+        % Width field with no edit open; during an edit that field shows the
+        % width of the ROI being edited.
+        NewLineWidth double = HistologyImageBrowser.DefaultRoiWidth
         RoiPreview struct = struct()    % Profile measured from the unsaved geometry.
         RoiEditor = []              % images.roi.Line drawn on the edited tile.
 
@@ -809,7 +824,11 @@ classdef HistologyImageBrowser < handle
 
         onDrawRoi(obj)                  % Draw a new line ROI on the image.
 
+        used = applyDrawnLine(obj, stem, key, position, width)  % Take the line just drawn.
+
         onMarkSurface(obj)              % Click on the image to place the surface mark.
+
+        used = applySurfaceClick(obj, stem, key, position)  % Take the point just clicked.
 
         onDetectSurface(obj)            % Find the surface from the profile, and mark it.
 
@@ -831,7 +850,9 @@ classdef HistologyImageBrowser < handle
 
         M = loadMeasureImage(obj, row)  % Load the page profiles are measured from.
 
-        onSaveRoiEdits(obj)             % Write the ROI and its profile back to disk.
+        caution = onSaveRoiEdits(obj, options)  % Write the ROI and its profile back to disk.
+
+        stamps = roiFileStamps(obj, row, key)   % Size and time of one ROI's files on disk.
 
         onRevertRoiEdits(obj)           % Go back to the ROI on disk.
 
@@ -2876,12 +2897,17 @@ classdef HistologyImageBrowser < handle
         end
 
         function pixelSize = roiEditPixelSize(obj)
-            % Pixel size of the image the edited profile is measured from.
-            % NaN when the image carries no calibration, in which case
+            % Pixel size of the image the edited profile is measured from, or
+            % would be: with no edit open it is the section the ROI buttons
+            % act on. NaN when the image carries no calibration, in which case
             % distances are only ever reported in pixels.
             pixelSize = NaN;
 
-            row = obj.editedRow();
+            if obj.RoiEditStem ~= ""
+                row = obj.editedRow();
+            else
+                row = obj.rowForStem(obj.activeRoiStem());
+            end
 
             if height(row) ~= 1
                 return

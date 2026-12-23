@@ -3,6 +3,8 @@ function imagePath = measureImagePath(obj, row)
 % Profiles always come from the projection, the rendition the Fiji line-measure
 % macro profiled, whatever rendition is on screen. Anything else the section
 % has is only a fallback, so a section without a projection is still workable.
+% That fallback follows the Images dropdown, so ONSAVEROIEDITS names the image
+% and asks before it writes a profile measured from one.
 
 imagePath = string(row.ProjPath);
 

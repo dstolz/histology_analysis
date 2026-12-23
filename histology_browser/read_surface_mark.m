@@ -1,7 +1,8 @@
-function M = read_surface_mark(markPath)
+function M = read_surface_mark(markPath, options)
 % read_surface_mark
 %   M = read_surface_mark(markPath)
 %   M = read_surface_mark(surface_mark_path(roiPath))
+%   M = read_surface_mark(surface_mark_path(roiPath), roi = R)
 %
 % Read the brain surface mark stored beside a line ROI, the inverse of
 % WRITE_SURFACE_MARK.
@@ -11,7 +12,8 @@ function M = read_surface_mark(markPath)
 % the far end of a line leaves the surface where it was, which a fraction of
 % the line length would not. The endpoints the mark was made against are
 % stored with it so a mark left behind by a line that has since moved can be
-% recognized rather than silently believed.
+% recognized rather than silently believed. Given the line as it is now, a mark
+% made against another one comes back with isStale true and isValid false.
 %
 % A file that is missing, unreadable, or not a surface mark comes back with
 % isValid false and a message, never an error. These sit in a data folder
@@ -20,12 +22,19 @@ function M = read_surface_mark(markPath)
 %
 % Parameters
 %   markPath: Path to a *_surface.json sidecar.
+%   options.roi: Struct with x1, y1, x2 and y2 of the line the mark should
+%       belong to, as READ_IMAGEJ_ROI returns it. Without it nothing is
+%       compared.
 %
 % Returns
 %   M: Struct with fields
 %      - isValid: True when a surface offset was decoded.
 %      - message: Empty on success, otherwise why nothing was read.
 %      - markPath: Path that was read.
+%      - isStale: True when an offset was decoded but belongs to another line:
+%        an endpoint is more than a pixel from the one recorded with it, or
+%        the offset runs more than a pixel past the line's end. An endpoint the
+%        sidecar does not record is not compared.
 %      - offset: Distance from the line start to the surface, in pixels.
 %      - x1, y1, x2, y2: Line the mark was made against, when recorded.
 %      - source: How the mark was placed -- "auto", "manual", or "".
@@ -35,10 +44,12 @@ function M = read_surface_mark(markPath)
 
 arguments
     markPath (1,1) string
+    options.roi (1,1) struct = struct()
 end
 
 M = struct( ...
     "isValid", false, ...
+    "isStale", false, ...
     "message", "", ...
     "markPath", markPath, ...
     "offset", NaN, ...
@@ -78,7 +89,30 @@ M.x2 = read_number(S, "x2");
 M.y2 = read_number(S, "y2");
 M.source = read_text(S, "source");
 M.version = read_number(S, "version");
-M.isValid = true;
+M.message = mismatch(M, options.roi);
+M.isStale = M.message ~= "";
+M.isValid = ~M.isStale;
+
+end
+
+function message = mismatch(M, roi)
+%MISMATCH Say why a mark does not belong to a line, or "" when it does.
+% A comparison with NaN is false, so an endpoint nobody recorded passes.
+
+tolerance = 1;
+message = "";
+
+if ~all(isfield(roi, ["x1", "y1", "x2", "y2"]))
+    return
+end
+
+current = double([roi.x1, roi.y1, roi.x2, roi.y2]);
+
+if any(abs([M.x1, M.y1, M.x2, M.y2] - current) > tolerance)
+    message = "The brain surface mark beside this ROI belongs to an earlier line.";
+elseif M.offset > hypot(current(3) - current(1), current(4) - current(2)) + tolerance
+    message = "The brain surface mark beside this ROI lies past the end of the line.";
+end
 
 end
 

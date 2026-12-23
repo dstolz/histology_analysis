@@ -1,8 +1,8 @@
 function updateRoiEditControls(obj)
 %UPDATEROIEDITCONTROLS Enable the ROI controls that make sense right now, say
 % which ROIs the section has, and say what the band width currently is. The
-% width governs every line drawn from here on, so it is stated whether or not
-% an edit is under way.
+% Width field holds the width of the ROI being edited, or, with no edit open,
+% the width a new line gets, and this is where it is put in step.
 %
 % The brain surface controls below them follow the same rule and are stated the
 % same way: the three that change a line are live only inside an edit session,
@@ -14,9 +14,11 @@ if isempty(obj.EditRoiButton) || ~isvalid(obj.EditRoiButton)
 end
 
 editing = obj.RoiEditStem ~= "";
+show_band_width(obj, editing);
 
 % Saving an unchanged ROI is still worth allowing: it is how a section that
-% has a line but no profile beside it gets one.
+% has a line but no profile beside it gets one. With both there it writes
+% nothing.
 obj.SaveRoiButton.Enable = on_off(editing);
 obj.RevertRoiButton.Enable = on_off(editing && obj.RoiEditDirty);
 
@@ -47,6 +49,29 @@ obj.SurfaceLabel.Text = surface_hint(obj, editing);
 % is the one place they are decided.
 obj.syncDisplayMenu();
 
+if ismethod(obj, "refreshWindowTitle")
+    obj.refreshWindowTitle();
+end
+
+end
+
+function show_band_width(obj, editing)
+%SHOW_BAND_WIDTH Put the width that applies now into the Width field.
+% Written only when it differs, so a number being typed is left alone.
+
+width = obj.NewLineWidth;
+
+if editing && isfield(obj.RoiEditGeom, "strokeWidth")
+    width = obj.RoiEditGeom.strokeWidth;
+end
+
+limits = obj.RoiWidthField.Limits;
+width = min(max(width, limits(1)), limits(2));
+
+if obj.RoiWidthField.Value ~= width
+    obj.RoiWidthField.Value = width;
+end
+
 end
 
 function text = roi_list_text(obj, rows, onOneSection)
@@ -60,7 +85,8 @@ if ~onOneSection
         return
     end
 
-    text = sprintf("%d sections selected; ROI editing needs one.", height(rows));
+    text = sprintf("%d sections selected. Edit ROI and Draw Line act on the marked " ...
+        + "tile; Add ROI needs one section.", height(rows));
     return
 end
 
@@ -80,7 +106,11 @@ function text = hint(obj, editing)
 % The wording tracks the same states the overlay is stroked from, so the panel
 % and the tile never disagree about whether the line is on disk.
 
-width = obj.describeRoiWidth(obj.RoiWidthField.Value);
+if editing
+    width = obj.describeRoiWidth(obj.RoiEditGeom.strokeWidth);
+else
+    width = obj.describeRoiWidth(obj.NewLineWidth);
+end
 
 if ~editing
     % With several sections on screen, which one the buttons act on is the
@@ -92,11 +122,11 @@ if ~editing
     target = obj.activeRoiStem();
 
     if target == ""
-        text = "Band " + width + ". Select a section, then Edit ROI or Draw Line.";
+        text = "New lines: band " + width + ". Select a section, then Edit ROI or Draw Line.";
         return
     end
 
-    text = "Band " + width + ". Edit ROI and Draw Line act on " + target + ".";
+    text = "New lines: band " + width + ". Edit ROI and Draw Line act on " + target + ".";
 
     if numel(obj.drawnStems()) > 1
         text = text + " Click another tile to move the target.";
@@ -106,6 +136,12 @@ if ~editing
 end
 
 name = obj.roiName(obj.RoiEditKey);
+
+if obj.RoiEditDirty && obj.RoiEditGeom.isNew && obj.RoiEditGeom.hasFiles
+    text = "ROI " + name + ", band " + width ...
+        + ", UNSAVED new line. Save ROI replaces the files this ROI already has.";
+    return
+end
 
 if obj.RoiEditDirty
     text = "ROI " + name + ", band " + width ...
@@ -148,6 +184,11 @@ if editing
 
     text = "No brain surface on this line. Detect reads one off the profile; " + ...
         "Mark Surface takes one from a click.";
+
+    if obj.RoiEditGeom.surfaceMessage ~= ""
+        text = obj.RoiEditGeom.surfaceMessage + " Detect or Mark Surface places a new one.";
+    end
+
     return
 end
 
@@ -173,6 +214,11 @@ name = obj.roiName(R.key);
 
 if ~R.isValid || ~R.isLine
     text = stem + " ROI " + name + " has no line to mark a brain surface on.";
+    return
+end
+
+if R.surfaceMessage ~= ""
+    text = stem + " ROI " + name + ": " + R.surfaceMessage + " Edit ROI, then mark it again.";
     return
 end
 

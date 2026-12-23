@@ -1,10 +1,9 @@
 function onDrawRoi(obj)
 %ONDRAWROI Redraw the active line ROI by dragging across the image.
-% The line is created at the width in the Width field rather than at whatever
-% the previous ROI happened to use, so a section drawn today samples the same
-% band as one drawn last week. A line redrawn over an ROI already on disk is not
-% written until Save ROI; one drawn for an ROI still being added is saved as it
-% lands.
+% The line is created at the width in the Width field as it stood when this was
+% called: the width for new lines, or the ROI's own when it is being edited. A
+% line redrawn over an ROI already on disk is not written until Save ROI; one
+% drawn for an ROI still being added is saved as it lands.
 %
 % Several sections can be selected while this runs. The line goes to the tile
 % ACTIVEROISTEM names -- an edit already open owns it whichever tile it sits on,
@@ -44,6 +43,10 @@ end
 % holding a line that was never drawn.
 startedBlank = false;
 
+% Read before the session opens, because the field then shows the width of the
+% ROI that is on disk.
+width = max(1, round(obj.RoiWidthField.Value));
+
 if ~obj.isEditingRow(row)
     obj.EditRoiButton.Value = true;
     obj.onToggleEditRoi(Deferred = true);
@@ -52,17 +55,34 @@ if ~obj.isEditingRow(row)
         return
     end
 
-    startedBlank = obj.RoiEditCreated && ~obj.RoiEditDirty;
+    startedBlank = obj.RoiEditGeom.isNew && ~obj.RoiEditDirty;
 end
 
 ax = drawing_axes(obj);
 
 if isempty(ax)
+    % The line this session would start from was never shown, so it is not left
+    % open for a save to write.
+    if startedBlank
+        obj.exitRoiEdit(false);
+    end
+
     obj.setError("No image is on screen to draw over.");
     return
 end
 
-width = max(1, round(obj.RoiWidthField.Value));
+% The image can be changed with the edit already open.
+if ~HistologyImageBrowser.tileStamp(ax, "Measured", true)
+    obj.setWarning("The image on screen is not the shape of the one %s is measured on. " ...
+        + "Set Image to Projection to draw its ROI.", obj.RoiEditStem);
+    return
+end
+
+% Whose line this is going to be. The controls stay live while the mouse is
+% waited for, so it is checked again before the line is taken.
+stem = obj.RoiEditStem;
+key = obj.RoiEditKey;
+openedWidth = obj.RoiEditGeom.strokeWidth;
 
 % The existing handles would swallow the first click, so both go away for the
 % duration of the drag and are rebuilt from the new geometry afterwards.
@@ -76,11 +96,17 @@ if ~isempty(obj.SurfaceEditor) && isvalid(obj.SurfaceEditor)
     obj.SurfaceEditor = [];
 end
 
-obj.setStatus("Drag across the %s to draw ROI %s as a %d px wide line.", ...
-    tile_words(obj, ax), obj.roiName(obj.RoiEditKey), width);
+when = "";
 
-% Drawn in the unsaved color, because that is what the line will be the
-% instant the mouse comes up: nothing is written until Save ROI.
+if obj.RoiEditCreated
+    when = " It is saved when you release.";
+end
+
+obj.setStatus("Drag across the %s to draw ROI %s as a %d px wide line.%s", ...
+    tile_words(obj, ax), obj.roiName(key), width, when);
+
+% Drawn in the unsaved color, because that is what the line is the instant the
+% mouse comes up. Only a line for an ROI still being added is then saved.
 drawStyle = HistologyImageBrowser.roiStateStyle("new");
 
 % Set around the placement rather than only before it, so a click that lands on
@@ -94,7 +120,15 @@ placing = onCleanup(@() set_placing(obj, false));
 try
     drawn = drawline(ax, Color = drawStyle.Color, LineWidth = drawStyle.LineWidth);
 catch ME
+    if ~isvalid(obj) || isempty(obj.Fig) || ~isvalid(obj.Fig)
+        return
+    end
+
     obj.setError("Could not start drawing: %s", ME.message);
+
+    if ~is_still_edited(obj, stem, key)
+        return
+    end
 
     % The handle was deleted a few lines up to keep it from swallowing the
     % first click, so it has to be put back whether or not a line was drawn.
@@ -114,6 +148,17 @@ end
 
 clear placing
 
+% The window can be closed while the mouse is waited for.
+if ~isvalid(obj) || isempty(obj.Fig) || ~isvalid(obj.Fig)
+    return
+end
+
+if ~is_still_edited(obj, stem, key)
+    obj.setWarning("The line was not used: ROI %s of %s is no longer being edited.", ...
+        obj.roiName(key), stem);
+    return
+end
+
 if ~isequal(size(position), [2 2]) || hypot(diff(position(:, 1)), diff(position(:, 2))) < 1
     abandon_or_refresh(obj, startedBlank);
     obj.setWarning("No line was drawn; the ROI is unchanged.");
@@ -121,59 +166,19 @@ if ~isequal(size(position), [2 2]) || hypot(diff(position(:, 1)), diff(position(
     return
 end
 
-geometry = obj.RoiEditGeom;
-geometry.x1 = round(position(1, 1));
-geometry.y1 = round(position(1, 2));
-geometry.x2 = round(position(2, 1));
-geometry.y2 = round(position(2, 2));
-geometry.strokeWidth = width;
-
-% Belonged to the line that has just been replaced, so it is dropped before the
-% new one is measured rather than left pointing somewhere along it.
-geometry.surface = NaN;
-geometry.surfaceSource = "";
-
-obj.RoiEditGeom = geometry;
-obj.RoiEditDirty = true;
-obj.RoiEditDragging = false;
-obj.RoiSavedStem = "";
-obj.RoiSavedKey = "";
-
-obj.updateRoiPreview();
-
-% After the preview, because the surface is read off the profile the line
-% measures and there is nothing to read until it exists.
-detected = obj.detectSurface(Announce = false);
-
-drew = sprintf("Drew ROI %s as a %d px line over %.0f px.", ...
-    obj.roiName(obj.RoiEditKey), width, ...
-    hypot(geometry.x2 - geometry.x1, geometry.y2 - geometry.y1));
-
-% An ROI this session created is still being added, so the line drawn for it is
-% saved as it lands, the same as the line ONTOGGLEEDITROI placed for it. An ROI
-% that was already on disk keeps waiting for Save ROI, so that a line redrawn
-% over one does not replace the file until it is meant to.
-saved = false;
-
-if obj.RoiEditCreated
-    obj.onSaveRoiEdits();
-    saved = ~obj.RoiEditDirty;
+% A width typed while the mouse was waited for is the later choice.
+if obj.RoiEditGeom.strokeWidth ~= openedWidth
+    width = obj.RoiEditGeom.strokeWidth;
 end
 
-if saved
-    obj.setSuccess("%s%s saved to disk.", drew, surface_note(obj, detected));
-    return
+obj.applyDrawnLine(stem, key, position, width);
+
 end
 
-obj.updateRoiEditControls();
-obj.refreshRoiEdit();
+function tf = is_still_edited(obj, stem, key)
+%IS_STILL_EDITED True while the edit the placement was started for is open.
 
-% A save that failed has already said why, and that is the message to leave up.
-if obj.RoiEditCreated
-    return
-end
-
-obj.setStatus("%s%s Save ROI writes it to disk.", drew, surface_note(obj, detected));
+tf = obj.RoiEditStem == stem && obj.RoiEditKey == key;
 
 end
 
@@ -204,21 +209,6 @@ if isempty(obj) || ~isvalid(obj)
 end
 
 obj.RoiPlacing = tf;
-
-end
-
-function note = surface_note(obj, detected)
-%SURFACE_NOTE Say whether a brain surface was found under the new line.
-% Both outcomes are worth a few words: one says a mark appeared that nobody
-% asked for and can be dragged, and the other says the line has no mark, which
-% is the state the alignment on the profile plot falls back from.
-
-if detected
-    note = " Marked the brain surface " + obj.describeSurface(obj.RoiEditGeom) + ";";
-    return
-end
-
-note = " No brain surface found under it;";
 
 end
 

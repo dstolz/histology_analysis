@@ -46,8 +46,9 @@ setpref(group, "ProfileChannels", obj.ProfileChannelsDropDown.Value);
 setpref(group, "ImageBackground", obj.ImageBackground);
 
 % The band width is a property of how the study samples cortex, not of one
-% sitting with the browser, so it carries over to the next session.
-setpref(group, "RoiWidth", obj.RoiWidthField.Value);
+% sitting with the browser, so it carries over to the next session. The field
+% shows the width of the ROI being edited while there is one, which is not it.
+setpref(group, "RoiWidth", obj.NewLineWidth);
 
 % How a lab names its files is a property of the lab, not of one sitting, so
 % the pattern carries over. It is written as the plain string the parser takes

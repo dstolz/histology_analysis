@@ -28,12 +28,14 @@ end
 
 obj.RoiEditGeom = geometry;
 obj.RoiEditDirty = geometry.isNew;
+obj.RoiEditFiles = obj.roiFileStamps(row, key);
+obj.RoiEditDragging = false;
+obj.RoiDragFrom = [];
 
 % Back on the file's geometry, so the tile reads as the file rather than as
 % whatever was last written from here.
 obj.RoiSavedStem = "";
 obj.RoiSavedKey = "";
-obj.RoiWidthField.Value = geometry.strokeWidth;
 
 % Back on the saved geometry, the file beside it is the profile to show; only
 % a line with nothing on disk needs one measured for it.
@@ -51,6 +53,12 @@ end
 
 obj.updateRoiEditControls();
 obj.refreshRoiEdit();
+
+if geometry.isNew
+    obj.setWarning("ROI %s of %s has no line on disk to go back to, so a new starting " ...
+        + "line was placed. Nothing was written.", obj.roiName(key), stem);
+    return
+end
 
 obj.setStatus("Reverted ROI %s of %s to the file on disk.", obj.roiName(key), stem);
 
