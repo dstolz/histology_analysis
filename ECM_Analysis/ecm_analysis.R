@@ -121,6 +121,7 @@ check_flat_csv <- function(path) {
 }
 profile_columns <- check_flat_csv(profiles_csv)
 HAS_UNIT <- "PixelUnit" %in% profile_columns
+HAS_ROW  <- "SectionRow" %in% profile_columns
 
 theme_set(theme_bw(base_size = 11) +
           theme(panel.grid.minor = element_blank(),
@@ -304,8 +305,38 @@ profile_types <- cols_only(
 )
 # Tables exported before the unit was recorded have no PixelUnit column.
 if (HAS_UNIT) profile_types$cols$PixelUnit <- col_character()
+# Nor, before ROIs were told apart, a SectionRow column.
+if (HAS_ROW) profile_types$cols$SectionRow <- col_double()
 
 prof <- read_csv(profiles_csv, col_types = profile_types, progress = FALSE)
+
+# One profile per section. Everything below knows a section by its Stem, so two
+# ROIs under one Stem would be interleaved into one profile, with one peak.
+# SectionRow tells them apart; without it, a second ROI repeats SampleIndex.
+shared_stem <- if (HAS_ROW) {
+  prof |>
+    distinct(Stem, SectionRow) |>
+    group_by(Stem) |>
+    filter(n() > 1) |>
+    summarise(what = paste("SectionRow", paste(SectionRow, collapse = ", ")))
+} else {
+  prof |>
+    count(Stem, SampleIndex) |>
+    group_by(Stem) |>
+    summarise(times = max(n)) |>
+    filter(times > 1) |>
+    transmute(Stem, what = paste("each SampleIndex up to", times, "times"))
+}
+if (nrow(shared_stem)) {
+  stop("The models take one profile per section, but ", nrow(shared_stem),
+       " section(s) have more than one, most likely several ROIs under one ",
+       "Stem:\n  ",
+       paste0(ifelse(is.na(shared_stem$Stem), "(blank Stem)", shared_stem$Stem),
+              ": ", shared_stem$what, collapse = "\n  "),
+       "\nIn MATLAB, keep one row per Stem in the sections table (ROIKey names ",
+       "the ROI of each row),\nsave the table, and re-export it with ",
+       "ecm_export_for_r().")
+}
 
 # Every depth, window and bin below is in microns, and Distance is in whatever
 # unit the image was calibrated in ("pixel" when it was not). The browser writes

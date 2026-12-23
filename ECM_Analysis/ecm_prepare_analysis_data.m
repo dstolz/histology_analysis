@@ -86,7 +86,12 @@ function A = ecm_prepare_analysis_data(T, options)
 %       intact while making the bin edges shared across sections -- aligned
 %       distances are differences of floating-point sample positions and do not
 %       compare equal on their own.
-%   options.errorMetric: sem, std, or ci95.
+%   options.errorMetric: sem, std, or ci95: the error in A.grouped. All three
+%       are taken over the samples in a group's depth bin, not over sections.
+%       ci95 is 1.96 times a standard error whose n is that number of samples,
+%       which is usually too narrow for a claim about sections. The ECM
+%       Browser's ci95 is a t interval over sections: a different interval
+%       under the same name, and the one to quote.
 %   options.allowMixedUnits: Prepare sections whose PixelUnit differ anyway,
 %       their distances taken as they are. A.unit is then "mixed units".
 %   options.verbose: Print per-section progress.
@@ -107,7 +112,9 @@ function A = ecm_prepare_analysis_data(T, options)
 %        keepVars, file_id, surface distance, how the surface was placed
 %        (SurfaceMethod: mark, threshold, fraction, gradient, fallback, or
 %        none), peak, and sample count.
-%      - grouped: Mean, error, and n per group and depth bin.
+%      - grouped: Mean, error, and n per group and depth bin. n counts
+%        samples, which is the number of sections only where each section has
+%        one sample in the bin.
 %      - grid: Struct holding a common depth axis (depth) with every section
 %        interpolated onto it (raw, smoothed, one column per section) and the
 %        matching section rows (files), so profiles of unequal length can be
@@ -840,6 +847,8 @@ end
 
 function groupedTable = summarize_groups(alignedTable, groupVars, errorMetric)
 %SUMMARIZE_GROUPS Average the smoothed profiles within each group and depth bin.
+% n counts samples, so sem and ci95 treat every sample as independent. The ECM
+% Browser's ci95 is a t interval over sections and does not equal this one.
 
 if isempty(alignedTable)
     groupedTable = table();

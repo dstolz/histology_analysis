@@ -107,6 +107,61 @@ classdef EcmAttachProjectInfoTest < matlab.unittest.TestCase
             testCase.verifyEqual(sort(unique(s3.Treatment)), ["Control L"; "Control R"]);
         end
 
+        function aSubjectWithOneSideIsNamed(testCase)
+            % SUBJ-ID-1 has the drug on the right. Its vehicle side is blank,
+            % or a word that is no side.
+            for side = ["", "contra"]
+                P = testCase.sheet();
+                P.VehicleInfusionHemisphere(P.SubjectID == "SUBJ-ID-1") = side;
+
+                lastwarn("");
+                T = ecm_attach_project_info(testCase.Histology, P);
+                [message, id] = lastwarn();
+                testCase.verifyEqual(string(id), "ecm_attach_project_info:noRowForHemisphere");
+                testCase.verifySubstring(message, "2 of 16 sections");
+                testCase.verifySubstring(message, "SUBJ-ID-1 (L)");
+                testCase.verifyFalse(contains(message, "SUBJ-ID-1 (R)"), "The infused side has its row.");
+                testCase.verifyFalse(contains(message, ["SUBJ-ID-2", "SUBJ-ID-3"]), "Complete subjects are not named.");
+                testCase.verifyFalse(contains(message, "SUBJ-ID-4"), "A subject outside the sheet is not named.");
+
+                testCase.verifyEqual(height(T), 16);
+                left = T(T.SubjectID == "SUBJ-ID-1" & T.Hemisphere == "L", :);
+                testCase.assertEqual(height(left), 2);
+                testCase.verifyTrue(all(ismissing(left.Treatment)), "No treatment is made up.");
+                testCase.verifyTrue(all(ismissing(left.Condition)), "No condition is made up.");
+                testCase.verifyTrue(all(isnan(left.CannulaDist)), "No distance is made up.");
+
+                right = T(T.SubjectID == "SUBJ-ID-1" & T.Hemisphere == "R", :);
+                testCase.verifyEqual(right.Treatment, ["GM6001"; "GM6001"]);
+                testCase.verifyEqual(sort(right.CannulaDist), [-2; 0], "Plates 29 and 31, cannula at 31.");
+            end
+        end
+
+        function aControlInAnotherSpellingIsAControl(testCase)
+            for spelling = ["control", " CONTROL "]
+                P = testCase.sheet();
+                P.Condition(P.SubjectID == "SUBJ-ID-3") = spelling;
+
+                lastwarn("");
+                T = ecm_attach_project_info(testCase.Histology, P);
+                [message, id] = lastwarn();
+                testCase.verifyEqual(string(id), "ecm_attach_project_info:conditionSpelling");
+                testCase.verifySubstring(message, "Condition has """ + spelling + """.", ...
+                    "The warning gives the spelling and no other.");
+
+                s3 = T(T.SubjectID == "SUBJ-ID-3", :);
+                testCase.assertEqual(height(s3), 4);
+                testCase.verifyEqual(s3.Treatment, "Control " + s3.Hemisphere);
+                testCase.verifyEqual(sort(s3.CannulaDist), [-1; -1; 1; 1], ...
+                    "Plates 29 and 31, measured from 30.");
+                testCase.verifyEqual(unique(s3.Condition), spelling, "The text is kept as typed.");
+            end
+        end
+
+        function aCompleteSheetGivesNoWarning(testCase)
+            testCase.verifyWarningFree(@() ecm_attach_project_info(testCase.Histology, testCase.ProjectFile));
+        end
+
         function bothSidesTheSameIsAnError(testCase)
             P = testCase.sheet();
             P.GM6001InfusionHemisphere(P.SubjectID == "SUBJ-ID-1") = "Left";

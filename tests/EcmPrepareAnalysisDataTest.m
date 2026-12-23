@@ -37,6 +37,11 @@ classdef EcmPrepareAnalysisDataTest < matlab.unittest.TestCase
             testCase.verifyEqual(height(A.diagnostics), height(testCase.Histology));
             testCase.verifyEqual(height(A.peaks), height(testCase.Histology));
             testCase.verifyEqual(A.options.smoothingWindow, 25);
+
+            % Every profile holds 500 samples, and none is dropped.
+            testCase.verifyEqual(unique(string(A.diagnostics.Status)), "ok");
+            testCase.verifyEqual(A.diagnostics.NSamples, repmat(500, 16, 1));
+            testCase.verifyEqual(height(A.aligned), 16 * 500);
         end
 
         function marksAlignTheSurface(testCase)
@@ -51,6 +56,32 @@ classdef EcmPrepareAnalysisDataTest < matlab.unittest.TestCase
             A2 = ecm_prepare_analysis_data(testCase.Histology, fileVar = "ImagePath", verbose = false);
             testCase.verifyTrue(isequaln(A1.aligned, A2.aligned));
             testCase.verifyTrue(isequaln(A1.grouped, A2.grouped));
+
+            % SUBJ-ID-1, left, plate 29 is section 1 alone, marked, with its
+            % peak at depth 160: 20 + 60 exp(-(40/120)^2) at depth 200.
+            G = A1.grouped;
+            row = G.SubjectID == "SUBJ-ID-1" & G.Hemisphere == "L" & G.AtlasPlate == 29 ...
+                & abs(G.depth_bin - 200) < 1e-6;
+            testCase.assertEqual(nnz(row), 1);
+            testCase.verifyEqual(G.n(row), 1);
+            testCase.verifyEqual(G.mean_intensity_raw(row), 73.690359009, AbsTol = 1e-6);
+        end
+
+        function groupedCi95CountsSamples(testCase)
+            % SUBJ-ID-1, left, in bins of 4: the bin at 200 holds the samples
+            % at depths 198 and 200 of sections 1 and 2, 20 + 60 exp(-((depth
+            % - peak)/120)^2) with peaks at 160 and 170: 74.275166553,
+            % 73.690359009, 76.820667148 and 76.364783769. The error is 1.96
+            % times their standard error with n = 4 samples, not 2 sections.
+            A = testCase.prepare(testCase.Histology, ...
+                groupVars = ["SubjectID", "Hemisphere"], errorMetric = "ci95", ...
+                smoothingMethod = "movmean", smoothingWindow = 1, binStep = 4);
+            G = A.grouped;
+            row = G.SubjectID == "SUBJ-ID-1" & G.Hemisphere == "L" & abs(G.depth_bin - 200) < 1e-6;
+            testCase.assertEqual(nnz(row), 1);
+            testCase.verifyEqual(G.n(row), 4);
+            testCase.verifyEqual(G.mean_intensity(row), 75.287744120, AbsTol = 1e-6);
+            testCase.verifyEqual(G.error_intensity(row), 1.506229494, AbsTol = 1e-6);
         end
 
         function alignedDepthIsDistanceMinusTheSurface(testCase)
@@ -144,6 +175,30 @@ classdef EcmPrepareAnalysisDataTest < matlab.unittest.TestCase
             A = testCase.prepare(H, allowMixedUnits = true);
             testCase.verifyEqual(height(A.peaks), height(H));
             testCase.verifyEqual(A.unit, "mixed units");
+        end
+
+        function aBlankUnitBesideARealOneIsMixed(testCase)
+            for blank = ["", string(missing)]
+                H = testCase.Histology;
+                H.PixelUnit = repmat("um", height(H), 1);
+                H.PixelUnit(5) = blank;
+
+                id = "";
+                message = "";
+                try
+                    testCase.prepare(H);
+                catch ME
+                    id = string(ME.identifier);
+                    message = string(ME.message);
+                end
+                testCase.verifyEqual(id, "ecm_prepare_analysis_data:MixedUnits");
+                testCase.verifySubstring(message, H.ImagePath(5) + " [(no unit)]", ...
+                    "The section without a unit is named.");
+                testCase.verifyFalse(contains(message, H.ImagePath(1)), "The others are not.");
+
+                A = testCase.prepare(H, allowMixedUnits = true);
+                testCase.verifyEqual(A.unit, "mixed units");
+            end
         end
 
         function theSharedUnitIsKept(testCase)

@@ -15,19 +15,23 @@ function histology = ecm_attach_project_info(histology, project, options)
 %                control (no infused hemisphere, and Condition "Control")
 %                "Control L" / "Control R". A subject with no infused
 %                hemisphere and another Condition is left missing, with a
-%                warning that names it
+%                warning that names it. Case and surrounding spaces in
+%                "Control" do not matter
 %   Infusion1h, Infusion3h   that hemisphere's infusion columns
 %   CannulaDist  AtlasPlate minus that hemisphere's cannula plate (a control
 %                is measured from ControlCannulaPlate)
 %
 % plus the subject-level columns Condition, LeftCannulaPlate,
 % RightCannulaPlate, Sex, InfusionQuality, GM6001Molarity_uM_ and
-% IncludeInAnalysis.
+% IncludeInAnalysis. Condition is kept as it is typed; a warning names the
+% spellings other than "Control" and "Trained", the two ecm_analysis.R reads.
 %
 % The sheet must give each subject and hemisphere once: a subject listed twice,
 % or with the drug and the vehicle on one side, is an error, because its
 % sections would be repeated. Subjects of the sections that are not in the
 % sheet are printed; their sections are kept, with the sheet's columns missing.
+% So are those of a subject that is in the sheet with an infusion side for the
+% other hemisphere only; a warning names them.
 %
 % Parameters
 %   histology: Sections table (SubjectID, Hemisphere "L"/"R", AtlasPlate, ...).
@@ -97,7 +101,7 @@ Pctl.Treatment  = repmat("None", height(Pctl), 1);
 
 % without a side only the Condition can say that a subject is a control; for
 % any other, what each hemisphere received is not known
-unknownSide = noSide & ~strcmpi(strtrim(plain_text(P.Condition)), "Control");
+unknownSide = noSide & ~is_control(P.Condition);
 if any(unknownSide)
     ind = repmat(unknownSide(noSide), 2, 1);
     Pctl.Treatment(ind) = missing;
@@ -122,6 +126,7 @@ end
 
 sectionIds = plain_text(histology.SubjectID);
 sectionIds(sectionIds == "") = "(no SubjectID)";
+sectionSides = plain_text(histology.Hemisphere);
 
 unknownIds = unique(string(P.SubjectID(unknownSide)));
 unknownIds = unknownIds(ismember(unknownIds, sectionIds));
@@ -129,6 +134,16 @@ if ~isempty(unknownIds)
     warning("ecm_attach_project_info:noInfusionSide", ...
         "No infusion side is given for %s, and the Condition is not Control. Treatment is left missing on these sections.", ...
         strjoin(unknownIds, ", "));
+end
+
+% ecm_analysis.R and the filters of the figures read these two words exactly
+conditions = plain_text(P.Condition);
+conditions = unique(conditions(ismember(string(P.SubjectID), sectionIds)));
+conditions = conditions(~ismember(conditions, ["", "Control", "Trained"]));
+if ~isempty(conditions)
+    warning("ecm_attach_project_info:conditionSpelling", ...
+        "The project sheet's Condition has %s. Only ""Control"" and ""Trained"", spelled so, are read by ecm_analysis.R; it reads another spelling as missing.", ...
+        strjoin("""" + conditions + """", ", "));
 end
 
 nSections = height(histology);
@@ -145,6 +160,16 @@ if any(notInSheet)
         sum(notInSheet), nSections, strjoin(unique(sectionIds(notInSheet)), ", "));
 end
 
+% a subject infused on one recognised side only has no row for the other
+noRow = ~notInSheet & ~ismember(sectionIds + "|" + sectionSides, sheetIds + "|" + Plong.Hemisphere);
+if any(noRow)
+    sectionSides(sectionSides == "") = "no Hemisphere";
+    warning("ecm_attach_project_info:noRowForHemisphere", ...
+        "%d of %d sections are of a subject in the project sheet that has no row for their hemisphere: %s. The sheet's columns are missing on them. Check that the sheet gives both infusion sides as Left or Right.", ...
+        sum(noRow), nSections, ...
+        strjoin(unique(sectionIds(noRow) + " (" + sectionSides(noRow) + ")"), ", "));
+end
+
 ind = histology.Treatment == "None";
 histology.Treatment(ind) = "Control " + histology.Hemisphere(ind);
 
@@ -154,7 +179,7 @@ ind = histology.Hemisphere == "L";
 d(ind) = histology.AtlasPlate(ind) - histology.LeftCannulaPlate(ind);
 ind = histology.Hemisphere == "R";
 d(ind) = histology.AtlasPlate(ind) - histology.RightCannulaPlate(ind);
-ind = histology.Condition == "Control";
+ind = is_control(histology.Condition);
 d(ind) = histology.AtlasPlate(ind) - options.ControlCannulaPlate;
 histology.CannulaDist = d;
 
@@ -182,6 +207,11 @@ function t = plain_text(v)
 %PLAIN_TEXT V as strings, "" where it is missing.
 t = string(v);
 t(ismissing(t)) = "";
+end
+
+function tf = is_control(condition)
+%IS_CONTROL Whether each CONDITION says control, in any case and with spaces around it.
+tf = strcmpi(strtrim(plain_text(condition)), "Control");
 end
 
 function v = blank_rows(v, rows)
