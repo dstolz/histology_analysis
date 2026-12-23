@@ -13,8 +13,8 @@ on:
 permissions:
   contents: read
 
-# The Bio-Formats release the .czi tools are tested against (bfmatlab.zip from
-# downloads.openmicroscopy.org). It is not part of the repository.
+# The Bio-Formats release the .czi tools are tested against (bfmatlab.zip of that release).
+# It is not part of the repository.
 env:
   BIOFORMATS_VERSION: "8.4.0"
 
@@ -71,8 +71,19 @@ jobs:
           $toolbox = Join-Path $folder 'bfmatlab'
           if (-not (Test-Path (Join-Path $toolbox 'bfGetReader.m'))) {
             $zip = Join-Path $env:RUNNER_TEMP 'bfmatlab.zip'
-            $url = "https://downloads.openmicroscopy.org/bio-formats/$env:BIOFORMATS_VERSION/artifacts/bfmatlab.zip"
-            Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 15
+            # The release on GitHub first: the OME download server does not always answer a runner.
+            $urls = @(
+              "https://github.com/ome/bioformats/releases/download/v$env:BIOFORMATS_VERSION/bfmatlab.zip",
+              "https://downloads.openmicroscopy.org/bio-formats/$env:BIOFORMATS_VERSION/artifacts/bfmatlab.zip")
+            foreach ($url in $urls) {
+              try {
+                Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 15 -TimeoutSec 120
+                break
+              } catch {
+                Write-Host "Could not download ${url}: $_"
+              }
+            }
+            if (-not (Test-Path $zip)) { throw "Bio-Formats $env:BIOFORMATS_VERSION could not be downloaded." }
             Expand-Archive -Path $zip -DestinationPath $folder -Force
             Remove-Item $zip
           }
