@@ -39,8 +39,8 @@ Earlier versions are in the `.roi_backup` folder beside the files.
 
 **Save ROI asks before writing.**
 It asks when the files changed on disk since you opened the edit (Fiji, or another person), when the
-ROI's own line could not be read, when the section has no projection, or when the ROI's files are
-named for another rendition than the image measured. **Cancel** changes nothing.
+ROI's own line could not be read, when a new ROI is on a section with no projection, or when the
+image the ROI's files are named for is missing. **Cancel** changes nothing.
 
 **Add ROI says to select exactly one section.**
 Adding an ROI works on one section at a time. Narrow the selection to that section.

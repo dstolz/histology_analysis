@@ -224,8 +224,8 @@ sections, so what is still outstanding is visible while working. A successful wr
 place without moving the selection.
 
 Sections the tracker has no row for, or that several rows match, are skipped rather than
-refusing the whole write. A review changed in the sheet since the load is asked about before it
-is overwritten.
+refusing the whole write. A review changed in the sheet since the load, or a note typed in
+Measured, is quoted and asked about before it is overwritten.
 When nothing selected can be written to, the status bar names the reason instead: no
 sheet, no key file, no selection, or rows with no `Row UID` yet.
 
@@ -250,15 +250,17 @@ tracker.updateRows( ...
 **Rows are addressed by what is in them, never by where they are.** A sheet row number is
 true only until somebody sorts the tab, deletes a filtered row, or inserts above it, and
 none of those leave a trace this code could notice. So `updateRows` re-reads the tab,
-resolves the criteria against what is there now, writes, and then reads back and checks what
-each row holds.
+resolves the criteria against what is there now, reads the cells once more as entered, writes
+only if nothing changed in between, and then reads back and checks what each row holds and that
+the columns have not moved.
 
 That last step is there because the Sheets API has no conditional write: between resolving a
 row and writing to it there is a window nothing can close. It cannot be prevented, but it can
 be *noticed*, which is the difference between a problem someone can go and fix and one nobody
 knows about. A row that moves inside that window raises `SectionTracker:WriteMisplaced`: the
-cells written over are put back where that can be done safely, and the rest are named.
-`SectionTracker:WriteUnconfirmed` means the write was sent but could not be checked.
+cells written over are put back once, checked by row identity, and any that could not be are
+named. Only values are put back, not formatting, links or formulas.
+`SectionTracker:WriteUnconfirmed` means the write was sent but could not be confirmed.
 
 Several other things stop a write rather than guessing:
 
@@ -267,6 +269,9 @@ Several other things stop a write rather than guessing:
   copying a row does);
 - a matched row that has no `Row UID` yet;
 - a row that now belongs to another `Image Filename`;
+- the rows or cells to be written changing between the two reads
+  (`SectionTracker:ChangedBeforeWrite`);
+- a write started while another is still going (`SectionTracker:Busy`);
 - a value that is a number (pass text);
 - writing to `Row UID` or `Last Updated` by hand, or to a column the tab does not have.
 
@@ -292,10 +297,12 @@ Several other things stop a write rather than guessing:
 | `fetch_published_tracker.m` | Download the section tracker from a published Google Sheet as a CSV. |
 | `@SectionTracker/` | The section tracker as held in a Google Sheet: read it, address rows by content, write back. |
 | `+gsheet/` | Sheets API v4 transport — service account auth, values read/write, A1 notation. |
-| `combine_values_csv.m` | Ingests every `*values.csv` under a root into one structured dataset, with per-file diagnostics. A profile with no tracker row is kept with blank tracker columns; a second copy of a profile is combined once. |
+| `combine_values_csv.m` | Ingests every `*values.csv` under a root into one structured dataset, with per-file diagnostics. A profile with no tracker row is kept with blank tracker columns; a second copy of a profile is combined once. When the preferred copy is empty or cannot be read, the next is combined. |
 | `build_histology_image_catalog.m` | One row per section: all renditions, every ROI paired with its profile, and joined tracker metadata. |
 | `parse_histology_filename.m` | Non-raising filename parser, used by the catalog and by `combine_values_csv`. |
 | `match_tracker_row.m` | Finds the tracker row for an image: exact, prefix, ambiguous or none. |
+| `rank_sidecar_copies.m` | Ranks copies of one image, line or profile; the catalog and `combine_values_csv` both use it. |
+| `tracker_image_stem.m` | Reduces a tracker's Image Filename entry to the stem it is matched on, whatever its extension. |
 | `histology_roi_key.m` | Reduce a sidecar's filename label to the ROI key its section files it under. |
 | `read_imagej_roi.m` / `write_imagej_roi.m` | Decode and encode ImageJ's binary `.roi` format. |
 | `detect_brain_surface.m` | Find where a line profile steps out of background into tissue. |
@@ -307,6 +314,7 @@ Several other things stop a write rather than guessing:
 | `write_values_csv.m` | Write a measured profile back out in the macro's `*values.csv` format. |
 | `write_roi_set.m` | Write one ROI's `.roi`, values and surface files as a unit, with backups. |
 | `replace_roi_files.m` | Replace or remove an ROI's files as a unit, with backups. |
+| `replace_export_files.m` | Put the files of one export in their places as a set, or leave the earlier ones. |
 | `read_file_bytes.m` | Read a file's exact bytes. |
 | `profiles_long_table.m` | Take the exported table apart into the flat tables of the CSV export. |
 | `histology_code_version.m` | The version of the code, for provenance records. |
@@ -445,10 +453,14 @@ ordinary unsaved edit.
 
 **Save ROI** changes the `.roi`, the values file and the surface mark together or not at all, and
 copies the versions it replaces to `.roi_backup` beside them. With nothing changed it writes
-nothing, and when only the surface mark changed it writes only the mark. It asks first when the
-files changed on disk since the edit opened, when the ROI's own line could not be read, when the
-section has no projection, or when the ROI's files are of another rendition. **Save and Next**
-(`Ctrl+Shift+S`) saves and opens the same ROI on the next row, without ever making a new line.
+nothing, and when only the surface mark changed it writes only the mark. An ROI is measured on the
+image its files are named for. It asks first when the files changed on disk since the edit opened,
+when the ROI's own line could not be read, when a new ROI is on a section with no projection, or
+when the image the ROI's files are named for is missing. In that last case it measures the image
+it names, writes files named for that image, and moves the old ones to `.roi_backup`; **Undo Last
+Save** does not cover this. Nothing is saved while the mouse holds the line or its mark.
+**Save and Next** (`Ctrl+Shift+S`) saves and opens the same ROI on the next row, without ever making
+a new line.
 **Undo Last Save** puts back the files as they were before the last save since the data was loaded,
 and refuses if they have changed since. **Remove ROI...** moves an ROI's files to `.roi_backup`;
 nothing is deleted. The Width field shows the ROI being edited; with no edit open it is the width
@@ -559,8 +571,9 @@ To detect the surface on every existing ROI at once, `batch_detect_brain_surface
 measures and detects each one exactly as **Detect** does and writes its sidecar. By
 default it fills in missing marks and replaces earlier automatic ones, but keeps marks
 placed by hand (`Overwrite = "all"` replaces those too, `"none"` only fills gaps);
-`DryRun = true` writes no mark, only the results table. It prints progress per ROI and returns,
-and writes to a CSV, where each surface sits measured from the line's top point. A mark made on
+`DryRun = true` writes no mark, only the results table. `ProgressFcn` is called before each ROI;
+an error in it stops the batch, and the marks written by then stay. It prints progress per ROI and
+returns, and writes to a CSV, where each surface sits measured from the line's top point. A mark made on
 an earlier line is not used. The table flags it (`PreviousIsStale`), and one placed by hand is
 left for you unless `Overwrite = "all"`.
 
@@ -590,7 +603,7 @@ found.
 **Export to Workspace** carries the mark out beside the geometry, as `SurfaceOffset` along
 the line, `SurfaceDistance` on the profile's own distance axis, the `SurfaceX`/`SurfaceY` it
 lands on, and `SurfaceSource` saying whether it was
-detected or placed by hand. That is what an alignment done at the command line works from.
+detected or placed by hand. `SurfaceNote` says why a mark that is there was not used. That is what an alignment done at the command line works from.
 `ecm_prepare_analysis_data` aligns each profile on that mark by default and falls back to
 detecting the surface only for sections with none (`surfaceMarks = "prefer"`); `"only"` skips
 detection entirely, and `"ignore"` restores detection for every section. Its `A.peaks` and
@@ -601,7 +614,8 @@ detection entirely, and `"ignore"` restores detection for every section. Its `A.
 The `*values.csv` files hold channel 1, because that is what the Fiji macro profiles and what the
 ECM analysis reads. `readChannelProfiles` takes channel 1 from there and measures every other page
 of the projection under the same line with `measure_line_profile`, putting them on channel 1's
-distance axis. Nothing is written to disk. The measurements are kept per image and line, and the
+distance axis. An ROI of another rendition beside a projection has channel 1 only. Nothing is
+written to disk. The measurements are kept per image and line, and the
 pages of the last section read are kept too, so a redraw reads nothing and a dragged line rereads
 nothing.
 
@@ -787,7 +801,8 @@ rendered from it, so a shortcut cannot be advertised in one place and bound in a
 | `Ctrl+Shift+D` | Open the Database window of the lab database |
 
 While a dataset is loading only `Esc` does anything, and while a line or a point is being placed
-no shortcut runs.
+no shortcut runs. While you drag a line or its surface mark, no shortcut works; the save keys say
+to release the mouse first.
 
 Apart from `Esc` and `F1`, every shortcut carries a modifier. Bare letters are not bound: a uifigure hands key presses
 to `WindowKeyPressFcn` whether or not an edit field has the caret, so typing into the search
@@ -847,9 +862,10 @@ pattern runs and are not customizable. They are written by `fiji/MACRO_Batch_Lin
 rather than by whoever named the acquisition, and rendition discovery, the ROI sidecar
 lookup, and the ROI labels read off values filenames all depend on exactly those strings.
 
-The pattern persists with the other preferences and is re-validated on the way back in, so
-one that no longer works is dropped for the built-in convention rather than left to fail on
-the next load. **Restore Default** puts it back at any time. With no pattern set — the state
+The pattern persists with the other preferences and is re-validated on the way back in. One
+that no longer works gives way to the built-in convention rather than failing on the next load;
+it is named on the status bar and stays saved until you set or clear the pattern.
+**Restore Default**, then **Apply**, clears it. With no pattern set — the state
 a fresh install is in — `parse_histology_filename` runs the built-in convention exactly as it
 always did; `parse_histology_filename(name, pattern = ...)` and
 `build_histology_image_catalog(root, filenamePattern = ...)` and

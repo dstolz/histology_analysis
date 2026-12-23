@@ -83,7 +83,9 @@ A live preview shows what your pattern extracts from the files in the loaded dat
 **Apply**, then load the dataset again. These
 tokens become catalog columns: `SubjectID`, `SampleID`, `SectionID`, `Hemisphere`, `Stain`,
 `ZPlane`, `DateCode`, `ImageNumber`, `Protocol`, `Series`. Other token names are parsed and
-previewed, but not cataloged. Tokens named `stem`, `roi`, `variant` or `isValid` are ignored.
+previewed, but not cataloged. Tokens named exactly `stem`, `roi`, `variant` or `isValid` are
+refused, because the parser uses those names; `ROI` is fine. End a pattern with `$`, so that a
+field such as `mid` inside a name is not taken for a rendition marker.
 
 The `_proj`, `_mid`, `_composite`, `_roi` and `_values` suffixes are stripped before your pattern
 runs, and you can't change them. Rendition discovery depends on them.
@@ -120,8 +122,12 @@ tied together by a label in their filenames:
   because `_proj_roi.roi` is the file key `A` would use. With several such profiles the line is
   given to none of them.
 - **One key, one pair.** When two files claim the same key, the projection's file is used, then,
-  among files of one rendition, the one whose label matches. The others are not counted as
-  profiles.
+  among files of one rendition, the one whose label matches, then the one in the section's own
+  folder. The others are not counted as profiles.
+- **The two files of an ROI share one rendition and label.** When one is missing, the browser
+  names it after the one that is there (`_mid_roi.roi` gets `_mid_values.csv`). A new ROI on a
+  section with no projection is named for the image measured. A second ROI on a raw image keeps
+  the `_proj_B_` name, and the browser says so.
 - Files left out or not paired are named in the catalog's `PairingNote` (the **Pairing** column).
 
 ## `*values.csv`: the profile
@@ -177,8 +183,9 @@ This is a spreadsheet with one row per section image. It is joined onto the cata
 
 The catalog has these columns besides the name fields: `NSurfaceMarks` (**Surf**), how many ROIs
 have a surface mark file; `PairingNote` (**Pairing**); `TrackerMatch` (**TrackerRow**), `exact`,
-`prefix`, `ambiguous` or empty; `TrackerShare`, how many sections share the tracker row; and
-`AtlasPlateText`, the plate as typed (`AtlasPlate` is NaN when that is not a plain number).
+`prefix`, `ambiguous` or empty; `TrackerShare`, how many sections share the tracker row;
+`TrackerMeasuredText`, the tracker's `Measured` cell as typed; and `AtlasPlateText`, the plate as
+typed (`AtlasPlate` is NaN when that is not a plain number).
 
 The columns of the exported table and CSV files are listed on the
 [Histology Browser](Histology-Browser#exporting) page.

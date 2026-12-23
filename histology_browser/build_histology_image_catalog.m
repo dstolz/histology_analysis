@@ -49,9 +49,10 @@ function C = build_histology_image_catalog(rootPath, options)
 %      How the tracker was joined is in TrackerMatch ("exact", "prefix",
 %      "ambiguous", or "" when no row matched; see MATCH_TRACKER_ROW),
 %      TrackerShare (how many sections joined to the same tracker row, 0 when
-%      none), and TrackerFilename and TrackerUpdated (that row's Image
-%      Filename and Last Updated text). A section that several rows match gets
-%      no annotations and no TrackerUid, and a warning names it.
+%      none), TrackerFilename and TrackerUpdated (that row's Image Filename
+%      and Last Updated text), and TrackerMeasuredText (its Measured cell as
+%      typed). A section that several rows match gets no annotations and no
+%      TrackerUid, and a warning names it.
 %      AtlasPlateText is the plate as typed; AtlasPlate is NaN when that is
 %      not a plain number.
 %      NSurfaceMarks is how many of the section's ROIs have a brain surface

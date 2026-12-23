@@ -10,7 +10,8 @@ one. `Ctrl+A`, `Ctrl+Z`, `Ctrl+Home`, `Ctrl+End`, `Ctrl+Left` and `Ctrl+Right` g
 instead when a field was the last thing you clicked.
 
 While a dataset is loading, only `Esc` works. While a line or a point is being placed on a tile,
-no shortcut runs, and `Esc` cancels the placement.
+no shortcut runs, and `Esc` cancels the placement. While you drag a line or its surface mark, no
+shortcut works; the save keys say to release the mouse first.
 
 ### Sections
 

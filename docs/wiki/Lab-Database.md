@@ -21,28 +21,30 @@ These runs keep a provenance record:
 | Histology browser **Export Profiles to File...** and **Export All Profiles to File...** | `histology_analysis/browser_export_csv` | the same as above | the three `.csv` files |
 | `ecm_attach_project_info(..., SaveTo=)` | `histology_analysis/ecm_attach_project` | the project sheet CSV, `InputFiles` | the saved `full.mat` |
 | `ecm_export_for_r` | `histology_analysis/ecm_export_for_r` | the `full.mat` | the profiles and sections CSVs |
-| `batch_detect_brain_surface` (not with `DryRun = true`) | `histology_analysis/batch_detect_brain_surface` | the ROI files and images | the report CSV, the surface marks it wrote |
-| Saving an ROI in the browser | `histology_analysis/roi_edit` | the image measured (none when only the surface mark changed) | the `.roi`, values and surface files it wrote |
+| `batch_detect_brain_surface` (not with `DryRun = true`) | `histology_analysis/batch_detect_brain_surface` | the ROI files, the images and the marks it kept, as they were when read | the report CSV, the surface marks it wrote |
+| Saving an ROI in the browser | `histology_analysis/roi_edit` | the image measured; when only a detected surface mark changed, the `.roi`, the values file it was read from (if it was) and the image; none when only a hand-placed mark changed or a mark was removed | the `.roi`, values and surface files it wrote |
 | **Undo Last Save** in the browser | `histology_analysis/roi_undo` | the backup copies put back | the files put back |
 | **Remove ROI...** in the browser | `histology_analysis/roi_remove` | none | the backup copies of the removed files |
 | ECM Browser **Save plot** / **Save data** | `histology_analysis/ecm_browser_plot` / `_data` | `sourceFiles` of the analysis | the file saved |
 | ECM Browser **Export bundle** | `histology_analysis/ecm_browser_bundle` | `sourceFiles` of the analysis | the seven files of the bundle |
 | `crop_roi_image` | `histology_analysis/crop_roi_image` | the image, and the `.roi` file and its surface mark file when the line is given as a file | the crop |
 | `make_czi_projections` (not with `DryRun = true`), one per `.czi` | `histology_analysis/make_czi_projections` | the `.czi` | the projections written |
-| `combine_values_csv(..., outCSV=)` | `histology_analysis/combine_values_csv` | the values files in the table, the tracker CSV | the combined CSV |
+| `combine_values_csv(..., outCSV=)` | `histology_analysis/combine_values_csv` | the values files in the table and the tracker CSV, as they were when read | the combined CSV |
 
 The browser exports, the ROI save and the surface batch record an image by its size and time,
-without a SHA-256. The ECM Browser records the source files as they were when the analysis was
-prepared. Without `sourceFiles` its record names no input, and the status line says so.
+without a SHA-256. An exported table's inputs are the files it was exported from, even when one
+has been removed since. The ECM Browser records the source files as they were when the analysis
+was prepared. Without `sourceFiles` its record names no input, and the status line says so.
 
 `combine_values_csv` keeps a record only when it writes a file (`outCSV`); the browser's own
 combine on **Load** writes none. The record counts the files found, combined and set aside, and
-names those it could not read in `parameters.files_not_combined`. A combine that was cancelled,
-or that stopped at an unreadable file with `continueOnError = false`, is recorded as failed. A
-batch whose report cannot be written is recorded as failed, with the marks it wrote. A crop given
-its line as a struct keeps the line in the record's `parameters`, since there is no `.roi` file
-to name. A crop leaves out a surface mark made on an earlier line and names it in
-`parameters.surface_mark_not_used`.
+names those it could not read in `parameters.files_not_combined`. A combine that was cancelled, or
+that stopped at an unreadable file with `continueOnError = false`, is recorded as failed. A batch
+whose report cannot be written, or that is stopped on the way, is recorded as failed, with the
+marks it changed. A mark whose own write failed half way is named in
+`parameters.marks_not_written_whole`. A crop given its line as a struct keeps the line in the
+record's `parameters`, since there is no `.roi` file to name. A crop leaves out a surface mark
+made on an earlier line and names it in `parameters.surface_mark_not_used`.
 
 A preview is not recorded: `batch_detect_brain_surface(..., DryRun = true)` writes no mark and
 keeps no record; its results table is still written to `OutputCsv`.
@@ -87,6 +89,8 @@ A record holds:
   folder for application data.
 - `removed`: the files the run deleted, with their size, time and SHA-256, and the run that wrote
   them when known.
+- `missing_outputs`: files a run that succeeded was to write but that are not there. They are not
+  among the outputs, and MATLAB warns of them.
 - `inputs` and `outputs`: each file's path, size, time, SHA-256 and `artifact_id`.
   - `not_hashed` says why a file that should have a SHA-256 has none.
   - An input's `changed_since_read` is true when the file has other bytes now than when the data
@@ -208,14 +212,15 @@ Linux for every pull request, and counts a skipped test as a failure there.
 ```powershell
 tools\Run-Tests.ps1                         # every suite
 tools\Run-Tests.ps1 HistdbRunTest           # one suite
-tools\Run-Tests.ps1 -WithoutClient          # as on a computer without the client
+tools\Run-Tests.ps1 -WithoutClient          # as on a computer without the client; the tests that need it are skipped
 ```
 
 `HistdbInvarianceTest` runs the ECM pipeline with no client, with the database off, with the
 server unreachable and with it answering. It checks that the tables, the CSVs for R and the
-prepared analysis are the same every time. `HistdbClientTest` checks that records reach the
-outbox and are sent once, that a record that cannot be kept costs only a line in the log, and
-that an analysis has an input edge to the file it read. `HistdbMissingSubmoduleTest` checks
-that a missing submodule turns recording off with a sentence. They use the client's fake
-server, so no database is needed. `-WithoutClient` sets `HISTDB_NO_CLIENT=1`, which only the
-tests use: it makes `histdb.available()` false, as on a computer without the client.
+prepared analysis are the same every time. It compares a combine, a surface batch and a crop in
+the same way. `HistdbClientTest` checks that records reach the outbox and are sent once, that a
+record that cannot be kept costs only a line in the log, and that an analysis has an input edge to
+the file it read. `HistdbMissingSubmoduleTest` checks that a missing submodule turns recording off
+with a sentence. They use the client's fake server, so no database is needed. `-WithoutClient`
+sets `HISTDB_NO_CLIENT=1`, which only the tests use: it makes `histdb.available()` false, as on a
+computer without the client.
