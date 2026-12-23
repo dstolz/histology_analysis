@@ -22,7 +22,9 @@ function C = build_histology_image_catalog(rootPath, options)
 %
 % Renditions are commonly written both beside the section folder and inside
 % it. Both are discovered, and the copy stored in the section folder itself is
-% preferred because that is where the ROI and values sidecars live.
+% preferred because that is where the ROI and values sidecars live. Crops
+% written by CROP_ROI_IMAGE (names ending in _roiCropped) are left out: they are
+% cut from a rendition, not sections of their own.
 %
 % Parameters
 %   rootPath: Root folder to scan recursively.
@@ -40,6 +42,14 @@ function C = build_histology_image_catalog(rootPath, options)
 %   C: Table with one row per image stem, sorted by subject and section.
 %      Path columns are "" when that rendition is absent. A root folder with
 %      nothing in it gives the same columns and no rows.
+%      How the tracker was joined is in TrackerMatch ("exact", "prefix",
+%      "ambiguous", or "" when no row matched; see MATCH_TRACKER_ROW),
+%      TrackerShare (how many sections joined to the same tracker row, 0 when
+%      none), and TrackerFilename and TrackerUpdated (that row's Image
+%      Filename and Last Updated text). A section that several rows match gets
+%      no annotations and no TrackerUid, and a warning names it.
+%      AtlasPlateText is the plate as typed; AtlasPlate is NaN when that is
+%      not a plain number.
 %      The columns are the same whatever the pattern: tokens it names beyond
 %      the known components are parsed but not added as columns, because the
 %      browser's filters, sort order, and table view all name their columns,
@@ -134,6 +144,8 @@ F = table(folder, name, stem, variant, roiLabel, kind, nameParsed, ...
 % filesystem) would otherwise double-count renditions.
 [~, uniqueIdx] = unique(fullfile(F.Folder, F.Name));
 F = F(sort(uniqueIdx), :);
+
+F = F(F.Variant ~= "crop", :);
 
 end
 
@@ -240,7 +252,9 @@ row = struct( ...
     "NProfiles", 0, "ROI", "", "PairingNote", "", "Folder", "", "Status", "no image", ...
     "InTracker", false, "AtlasPlate", NaN, "Content", "", "Slide", "", ...
     "SliceID", "", "ImageDate", "", "LaserPower", "", "Notes", "", ...
-    "ProcessingID", "", "TrackerUid", "", "Measured", false);
+    "ProcessingID", "", "TrackerUid", "", "Measured", false, ...
+    "AtlasPlateText", "", "TrackerMatch", "", "TrackerShare", 0, ...
+    "TrackerFilename", "", "TrackerUpdated", "");
 
 end
 
@@ -573,16 +587,35 @@ end
 
 trackerStems = normalize_stems(metadataTable.(char(imageFilenameColumn)), filenamePattern);
 matched = false(numel(trackerStems), 1);
+joinedRow = zeros(numel(rows), 1);
+isAmbiguous = false(numel(rows), 1);
 
 for iRow = 1:numel(rows)
-    idx = find_tracker_row(trackerStems, rows(iRow).Stem);
+    [idx, state, candidates] = match_tracker_row(trackerStems, rows(iRow).Stem);
 
-    if isempty(idx)
+    if state == "none"
         continue
     end
 
-    matched(idx) = true;
-    rows(iRow) = copy_tracker_fields(rows(iRow), metadataTable, idx(1));
+    matched(candidates) = true;
+    rows(iRow).TrackerMatch = state;
+
+    % Which of the rows is this section's cannot be told, so none is copied.
+    if state == "ambiguous"
+        isAmbiguous(iRow) = true;
+        continue
+    end
+
+    joinedRow(iRow) = idx;
+    rows(iRow) = copy_tracker_fields(rows(iRow), metadataTable, idx, imageFilenameColumn);
+end
+
+for iRow = find(joinedRow > 0)'
+    rows(iRow).TrackerShare = sum(joinedRow == joinedRow(iRow));
+end
+
+if any(isAmbiguous)
+    warn_ambiguous(string({rows(isAmbiguous).Stem}));
 end
 
 if ~includeMissing || all(matched)
@@ -616,39 +649,39 @@ for iMissing = 1:numel(missingIdx)
     extraRows(iMissing).Protocol = info.Protocol;
     extraRows(iMissing).Series = info.Series;
     extraRows(iMissing).NameParsed = info.isValid;
-    extraRows(iMissing) = copy_tracker_fields(extraRows(iMissing), metadataTable, idx);
+    extraRows(iMissing).TrackerMatch = "exact";
+    extraRows(iMissing).TrackerShare = 1;
+    extraRows(iMissing) = copy_tracker_fields(extraRows(iMissing), metadataTable, idx, ...
+        imageFilenameColumn);
 end
 
 rows = [rows; extraRows];
 
 end
 
-function idx = find_tracker_row(trackerStems, stem)
-%FIND_TRACKER_ROW Match a catalog stem to a tracker row.
+function warn_ambiguous(stems)
+%WARN_AMBIGUOUS Name the sections that more than one tracker row matches.
 
-if stem == ""
-    idx = [];
-    return
+maxNamed = 20;
+listed = join(stems(1:min(numel(stems), maxNamed)), newline + "  ");
+
+if numel(stems) > maxNamed
+    listed = listed + newline + sprintf("  and %d more", numel(stems) - maxNamed);
 end
 
-idx = find(trackerStems == stem);
-
-if ~isempty(idx)
-    return
-end
-
-% Tracker entries are sometimes a true prefix of the acquired image name.
-isPrefix = trackerStems ~= "" & startsWith(stem, trackerStems + "_");
-idx = find(isPrefix);
+warning("build_histology_image_catalog:AmbiguousTrackerMatch", ...
+    "%d section(s) match more than one tracker row and were left without tracker " + ...
+    "annotations. Give each image one row in the tracker:\n  %s", numel(stems), listed);
 
 end
 
-function row = copy_tracker_fields(row, metadataTable, idx)
+function row = copy_tracker_fields(row, metadataTable, idx, imageFilenameColumn)
 %COPY_TRACKER_FIELDS Copy the known tracker columns onto a catalog row.
 
 row.InTracker = true;
 
 row.AtlasPlate = tracker_number(metadataTable, idx, "Atlas Plate #");
+row.AtlasPlateText = tracker_text(metadataTable, idx, "Atlas Plate #");
 row.Content = tracker_text(metadataTable, idx, "Content");
 row.Slide = tracker_text(metadataTable, idx, "Slide #");
 row.SliceID = tracker_text(metadataTable, idx, "Slice ID");
@@ -660,8 +693,11 @@ row.ProcessingID = tracker_text(metadataTable, idx, "Processing ID");
 % Carried so a write can be aimed back at the tracker row this came from. The
 % join is by filename stem and tolerates a tracker entry being a prefix of the
 % image name, which is fine for reading but too loose to write through: the
-% identifier says exactly which row, with no matching to redo.
+% identifier says exactly which row, with no matching to redo. The filename and
+% the time stamp are what that row held when it was loaded.
 row.TrackerUid = tracker_text(metadataTable, idx, SectionTracker.UidColumn);
+row.TrackerFilename = tracker_text(metadataTable, idx, imageFilenameColumn);
+row.TrackerUpdated = tracker_text(metadataTable, idx, SectionTracker.UpdatedColumn);
 row.Measured = SectionTracker.isMeasured( ...
     tracker_text(metadataTable, idx, SectionTracker.MeasuredColumn));
 
@@ -709,6 +745,8 @@ end
 
 function value = tracker_number(metadataTable, idx, columnName)
 %TRACKER_NUMBER Read one tracker cell as a number, tolerating absent columns.
+% Text counts only when it is one plain number. STR2DOUBLE alone would read
+% "20,21" as 2021.
 
 value = NaN;
 
@@ -731,7 +769,11 @@ if isnumeric(raw)
     return
 end
 
-value = str2double(string(raw));
+text = string(raw);
+
+if ~ismissing(text) && ~isempty(regexp(text, "^\s*[-+]?\d+(\.\d+)?\s*$", "once"))
+    value = str2double(text);
+end
 
 end
 
