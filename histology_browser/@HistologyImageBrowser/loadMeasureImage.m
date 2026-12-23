@@ -40,6 +40,9 @@ if obj.MeasureKey == key && ~isempty(obj.MeasureImage)
     return
 end
 
+% What a provenance record says was measured.
+fingerprint = histdb.fingerprint(imagePath, Hash = false);
+
 [~, name, ext] = fileparts(imagePath);
 obj.setBusy("Reading %s at full resolution ...", name + ext);
 
@@ -59,6 +62,7 @@ end
 
 obj.MeasureImage = img;
 obj.MeasureKey = key;
+obj.MeasureFingerprint = fingerprint;
 obj.MeasurePixelSize = pixelSize;
 obj.MeasurePixelSizeSource = pixelSizeSource;
 

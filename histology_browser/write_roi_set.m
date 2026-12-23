@@ -8,11 +8,10 @@ function info = write_roi_set(paths, geometry, profile, options)
 % line, so either all of them change or none does.
 %
 % Everything is written to a temporary file beside its destination first, and
-% moved into place only once all of it is complete. The versions about to be
-% replaced or removed are copied to a .roi_backup folder beside them before
-% that, as <file name>.<yyyymmddTHHMMSS>.bak, with one time for the files of
-% one save. When a step fails, the files already changed are put back from
-% those copies and the error is raised.
+% moved into place only once all of it is complete. REPLACE_ROI_FILES does the
+% moving: it keeps a copy of every version it replaces or removes in .roi_backup
+% beside the files, as <file name>.<yyyymmddTHHMMSS>.bak, and when a step fails
+% it puts the files already changed back and raises the error.
 %
 % BUILD_HISTOLOGY_IMAGE_CATALOG and COMBINE_VALUES_CSV look for names that end
 % in .roi, values.csv or an image extension, so neither lists a .bak or a
@@ -27,20 +26,26 @@ function info = write_roi_set(paths, geometry, profile, options)
 %   options.name: ROI name to store in the .roi file.
 %   options.removeSurface: Remove the sidecar when the geometry has no surface.
 %       Off by default, which leaves a sidecar there is as it is.
+%   options.surfaceOnly: Write or remove the sidecar alone. The .roi and values
+%       files are not touched and profile is not used.
 %   options.moveFcn: Moves a finished file into place, called like MOVEFILE
 %       with (source, destination, "f"). For tests.
 %
 % Returns
 %   info: Struct with fields surfacePath, surfaceWritten, surfaceOffset,
 %      surfaceRemoved, surfaceKept (a sidecar was there and was left alone),
-%      and backups, the copies made.
+%      backups, the copies made, and files, one element for each of the .roi,
+%      the values file and the sidecar with fields path, changed (by this
+%      save), backup (the version before, "" when there was none), there, and
+%      bytes (what it holds now).
 %
 % Errors
 %   write_roi_set:NotRestored when a failed save could not put every file
 %   back; the message names the copies. After any other error the files are as
 %   they were.
 %
-% See also WRITE_IMAGEJ_ROI, WRITE_VALUES_CSV, WRITE_SURFACE_MARK.
+% See also REPLACE_ROI_FILES, WRITE_IMAGEJ_ROI, WRITE_VALUES_CSV,
+% WRITE_SURFACE_MARK.
 
 arguments
     paths (1,1) struct
@@ -48,6 +53,7 @@ arguments
     profile (1,1) struct
     options.name (1,1) string = ""
     options.removeSurface (1,1) logical = false
+    options.surfaceOnly (1,1) logical = false
     options.moveFcn (1,1) function_handle = @movefile
 end
 
@@ -57,44 +63,27 @@ partial = targets + ".partial";
 
 existed = isfile(targets);
 
-% Asked before anything is written, so a file open in Excel stops the save
-% while there is still nothing to undo.
-check_writable(targets(existed));
-
 dropPartial = onCleanup(@() remove_files(partial));
 
-write_imagej_roi(partial(1), geometry, template = paths.template, name = options.name);
-write_values_csv(partial(2), profile.distance, profile.intensity);
+if ~options.surfaceOnly
+    write_imagej_roi(partial(1), geometry, template = paths.template, name = options.name);
+    write_values_csv(partial(2), profile.distance, profile.intensity);
+end
+
 mark = write_surface_mark(partial(3), geometry);
 
-writes = [true; true; mark.written];
+writes = [~options.surfaceOnly; ~options.surfaceOnly; mark.written];
 removes = [false; false; existed(3) && ~mark.written && options.removeSurface];
-moved = false(3, 1);
+changes = writes | removes;
 
-backups = back_up(targets, existed & (writes | removes));
+finished = partial;
+finished(removes) = "";
 
-try
-    for iFile = 1:3
-        if writes(iFile)
-            [ok, message] = options.moveFcn(partial(iFile), targets(iFile), "f");
+backups = strings(3, 1);
 
-            if ~ok
-                error("write_roi_set:CannotReplace", "Could not write %s: %s", ...
-                    targets(iFile), string(message));
-            end
-
-            moved(iFile) = true;
-        elseif removes(iFile)
-            delete(targets(iFile));
-
-            if isfile(targets(iFile))
-                error("write_roi_set:CannotReplace", "Could not remove %s.", targets(iFile));
-            end
-        end
-    end
-catch ME
-    put_back(targets, backups, moved, ME);
-    rethrow(ME);
+if any(changes)
+    backups(changes) = replace_roi_files(targets(changes), finished(changes), ...
+        moveFcn = options.moveFcn);
 end
 
 info = struct( ...
@@ -102,143 +91,24 @@ info = struct( ...
     "surfaceWritten", mark.written, ...
     "surfaceOffset", mark.offset, ...
     "surfaceRemoved", removes(3), ...
-    "surfaceKept", existed(3) && ~writes(3) && ~removes(3), ...
-    "backups", backups(backups ~= ""));
+    "surfaceKept", existed(3) && ~changes(3), ...
+    "backups", backups(backups ~= ""), ...
+    "files", file_states(targets, changes, backups));
 
 end
 
-function check_writable(files)
-%CHECK_WRITABLE Raise an error for a file that cannot be written to.
-% Opened for update, which changes nothing in it.
+function files = file_states(targets, changes, backups)
+%FILE_STATES What each file of the set holds now, and where its version before is.
 
-for iFile = 1:numel(files)
-    fid = fopen(files(iFile), "r+");
-
-    if fid < 0
-        error("write_roi_set:NotWritable", ...
-            "%s cannot be written to. It may be open in another program, or read-only.", ...
-            files(iFile));
-    end
-
-    fclose(fid);
-end
-
-end
-
-function backups = back_up(targets, wanted)
-%BACK_UP Copy the marked files into .roi_backup; "" for the others.
-
-backups = strings(size(targets));
-
-if ~any(wanted)
-    return
-end
-
-% A second save within the same second takes the next one, so it cannot
-% replace the copies of the first.
-moment = datetime("now", Format = "yyyyMMdd'T'HHmmss");
-candidates = backup_paths(targets, moment);
-
-while any(isfile(candidates))
-    moment = moment + seconds(1);
-    candidates = backup_paths(targets, moment);
-end
-
-for iFile = reshape(find(wanted), 1, [])
-    folder = fileparts(candidates(iFile));
-
-    if ~isfolder(folder)
-        [~, ~] = mkdir(folder);
-    end
-
-    [ok, message] = copyfile(targets(iFile), candidates(iFile));
-
-    if ~ok || ~same_bytes(targets(iFile), candidates(iFile))
-        error("write_roi_set:NoBackup", ...
-            "Could not back up %s, so nothing was changed. %s", ...
-            targets(iFile), string(message));
-    end
-
-    backups(iFile) = candidates(iFile);
-end
-
-end
-
-function candidates = backup_paths(targets, moment)
-%BACKUP_PATHS Name the copy each file would get at one time.
-
-candidates = strings(size(targets));
+files = struct("path", {}, "changed", {}, "backup", {}, "there", {}, "bytes", {});
 
 for iFile = 1:numel(targets)
-    [folder, base, ext] = fileparts(targets(iFile));
-    candidates(iFile) = fullfile(folder, ".roi_backup", ...
-        base + ext + "." + string(moment) + ".bak");
+    files(iFile).path = targets(iFile);
+    files(iFile).changed = changes(iFile);
+    files(iFile).backup = backups(iFile);
+    files(iFile).there = isfile(targets(iFile));
+    files(iFile).bytes = read_file_bytes(targets(iFile));
 end
-
-end
-
-function put_back(targets, backups, moved, cause)
-%PUT_BACK Undo what a failed save had changed.
-% A file that still holds its old bytes is not touched: it may be the one that
-% could not be written.
-
-lost = strings(0, 1);
-
-for iFile = 1:numel(targets)
-    if backups(iFile) == ""
-        if moved(iFile)
-            remove_files(targets(iFile));
-
-            if isfile(targets(iFile))
-                lost(end + 1, 1) = targets(iFile) + " (new; remove it)"; %#ok<AGROW>
-            end
-        end
-
-        continue
-    end
-
-    if same_bytes(targets(iFile), backups(iFile))
-        continue
-    end
-
-    [~, ~] = copyfile(backups(iFile), targets(iFile), "f");
-
-    if ~same_bytes(targets(iFile), backups(iFile))
-        lost(end + 1, 1) = targets(iFile) + " (its copy is " + backups(iFile) + ")"; %#ok<AGROW>
-    end
-end
-
-if ~isempty(lost)
-    error("write_roi_set:NotRestored", ...
-        "%s The save was undone except for: %s.", string(cause.message), join(lost, "; "));
-end
-
-end
-
-function tf = same_bytes(a, b)
-%SAME_BYTES True when two files can both be read and hold the same bytes.
-
-[bytesA, okA] = read_bytes(a);
-[bytesB, okB] = read_bytes(b);
-tf = okA && okB && isequal(bytesA, bytesB);
-
-end
-
-function [bytes, ok] = read_bytes(file)
-%READ_BYTES A file's contents, and whether it could be read.
-
-bytes = zeros(0, 1, "uint8");
-ok = false;
-
-fid = fopen(file, "r");
-
-if fid < 0
-    return
-end
-
-bytes = fread(fid, inf, "*uint8");
-fclose(fid);
-ok = true;
 
 end
 

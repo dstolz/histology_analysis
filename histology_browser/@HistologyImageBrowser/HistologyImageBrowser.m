@@ -194,7 +194,8 @@ classdef HistologyImageBrowser < handle
         FijiPath string = ""
 
 
-        Data struct = struct()      % Structured output from COMBINE_VALUES_CSV.
+        Data struct = struct()      % Structured output from COMBINE_VALUES_CSV, and
+                                    % lastRoiSave, what ONUNDOLASTSAVE can undo.
         Catalog table = table()     % One row per image stem.
         View table = table()        % Catalog rows passing the active filters.
         Selection double = []       % Row indices into View.
@@ -428,6 +429,7 @@ classdef HistologyImageBrowser < handle
 
         MeasureImage = []           % Full resolution page profiles are measured from.
         MeasureKey string = ""      % MEASUREKEY of the file the cached page came from.
+        MeasureFingerprint = []     % That file as it was when read (HISTDB.FINGERPRINT).
         MeasurePixelSize double = NaN
         MeasurePixelSizeSource string = ""
 
@@ -869,6 +871,14 @@ classdef HistologyImageBrowser < handle
         stamps = roiFileStamps(obj, row, key)   % Size and time of one ROI's files on disk.
 
         onRevertRoiEdits(obj)           % Go back to the ROI on disk.
+
+        onSaveAndNext(obj)              % Save, then open the same ROI on the next section.
+
+        onUndoLastSave(obj)             % Put back the files the last ROI save replaced.
+
+        onRemoveRoi(obj, options)       % Move one ROI's files out of the dataset.
+
+        forgetRoiFiles(obj, stem, key, files)  % Take files that are gone out of the catalog.
 
         updateRoiEditControls(obj)      % Enable the ROI controls that apply now.
 
@@ -3189,8 +3199,8 @@ classdef HistologyImageBrowser < handle
             row = obj.rowForStem(obj.activeRoiStem());
 
             if height(row) ~= 1
-                obj.setWarning("Select an image first.");
-                uialert(obj.Fig, "Select an image first.", "Nothing Selected");
+                obj.setWarning("Select a section first.");
+                uialert(obj.Fig, "Select a section first.", "Nothing Selected");
                 return
             end
 

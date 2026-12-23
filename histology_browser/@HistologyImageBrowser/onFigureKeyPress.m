@@ -11,6 +11,9 @@ function onFigureKeyPress(obj, evt)
 % placement, and leaving the edit at the same time would close the session they
 % are about to return to.
 %
+% While a dataset is loading only Escape does anything: every other shortcut
+% works on the catalog that is about to be replaced.
+%
 % Parameters
 %   evt: The WindowKeyPress event, whose Key and Modifier settle the match.
 %
@@ -21,6 +24,11 @@ if obj.RoiPlacing
 end
 
 key = lower(string(evt.Key));
+
+if obj.Loading && key ~= "escape"
+    return
+end
+
 modifier = sort(lower(string(evt.Modifier(:)')));
 
 if isempty(modifier)

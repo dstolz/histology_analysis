@@ -130,6 +130,15 @@ if ~obj.showImages()
     return
 end
 
+ax = obj.tileAxes(obj.RoiEditStem);
+
+if ~isempty(ax) && ~HistologyImageBrowser.tileStamp(ax, "Measured", true)
+    obj.setWarning("%s is still being edited, but the image on screen is not the shape of the one it is measured on. Set Image to Projection to drag it again.", ...
+        obj.RoiEditStem);
+
+    return
+end
+
 obj.setWarning("%s is still being edited, but its tile is not on screen. Raise Max tiles to drag it again.", ...
     obj.RoiEditStem);
 

@@ -100,7 +100,10 @@ action(obj, menu, "Name ROIs...", "editRoiNames");
 toggle(obj, menu, obj.EditRoiButton, "Edit ROI", "toggleEditRoi", Separator = true);
 action(obj, menu, "Draw Line", "drawRoi");
 action(obj, menu, "Save ROI", "saveRoi", Mirror = obj.SaveRoiButton);
+action(obj, menu, "Save and Next", "saveAndNext", Mirror = obj.SaveRoiButton);
 action(obj, menu, "Revert", "revertRoi", Mirror = obj.RevertRoiButton);
+action(obj, menu, "Undo Last Save", "undoLastSave");
+action(obj, menu, "Remove ROI...", "removeRoi");
 
 % A property of the band rather than an action taken on it, so it sits apart
 % below the separator.

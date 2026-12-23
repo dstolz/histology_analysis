@@ -115,7 +115,8 @@ if nMissing == 0
     return
 end
 
-text = sprintf(" %d image file(s) could not be found for the chosen variant.", nMissing);
+text = sprintf(" %d section(s) have no image file for the chosen rendition; pick another at " ...
+    + "the start of the Image row.", nMissing);
 
 end
 

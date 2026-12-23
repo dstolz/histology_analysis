@@ -145,7 +145,7 @@ end
 
 if obj.RoiEditDirty
     text = "ROI " + name + ", band " + width ...
-        + ", UNSAVED. Save ROI rewrites its .roi and values.csv.";
+        + ", UNSAVED. Save ROI writes the changes to its files.";
     return
 end
 
