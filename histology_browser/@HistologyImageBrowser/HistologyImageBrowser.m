@@ -399,6 +399,12 @@ classdef HistologyImageBrowser < handle
         RoiSavedStem string = ""
         RoiSavedKey string = ""
 
+        % Answers CONFIRM in place of its dialog when set: a function handle
+        % called with (message, title, options, defaultOption, cancelOption)
+        % that returns one of the options. For tests and scripts, which cannot
+        % answer a dialog.
+        ConfirmFcn = []
+
         MeasureImage = []           % Full resolution page profiles are measured from.
         MeasureKey string = ""      % Image path the cached page came from.
         MeasurePixelSize double = NaN
@@ -857,6 +863,31 @@ classdef HistologyImageBrowser < handle
         [title, body] = issueTemplate(obj, kind)  % Compose one issue's title and body.
 
         text = diagnosticsReport(obj)   % Describe the build, machine, and settings.
+
+        function choice = confirm(obj, message, title, options, defaultOption, cancelOption)
+            % Ask the user to choose one of OPTIONS; the answer, as a string.
+            % Every question asked before something is written or discarded
+            % goes through here, so ConfirmFcn can answer it.
+
+            arguments
+                obj
+                message (1,1) string
+                title (1,1) string
+                options (1,:) string
+                defaultOption (1,1) string
+                cancelOption (1,1) string
+            end
+
+            if ~isempty(obj.ConfirmFcn)
+                choice = string(obj.ConfirmFcn(message, title, options, defaultOption, cancelOption));
+                return
+            end
+
+            choice = string(uiconfirm(obj.Fig, message, title, ...
+                Options = options, ...
+                DefaultOption = defaultOption, ...
+                CancelOption = cancelOption));
+        end
 
         function onCloseRequest(obj)
             % Record where the window sits, then close it.
