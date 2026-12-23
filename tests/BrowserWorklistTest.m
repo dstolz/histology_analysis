@@ -72,19 +72,62 @@ classdef BrowserWorklistTest < BrowserTestCase
         end
 
         function theShowChoiceIsResetAndNotRemembered(testCase)
-            app = testCase.openBrowser();
+            [app, rootPath, metadataCSV] = testCase.openBrowser();
             BrowserWorklistTest.show(app, "noProfile");
             testCase.assertEqual(height(app.View), 3);
-
-            % Like the other filters, it is not saved: a browser never opens
-            % with sections already hidden.
-            app.savePreferences();
-            group = char(HistologyImageBrowser.PrefGroup);
-            testCase.verifyFalse(ispref(group, "ShowSections"), "The choice was saved");
-
             app.onResetFilters();
             testCase.verifyEqual(string(app.ShowDropDown.Value), "all", "Reset left the choice");
             testCase.verifyEqual(height(app.View), 9);
+
+            % Like the other filters, it is not saved: a browser never opens
+            % with sections already hidden.
+            BrowserWorklistTest.show(app, "noProfile");
+            group = char(HistologyImageBrowser.PrefGroup);
+            rmpref(group);
+            app.onCloseRequest();
+            testCase.assertTrue(ispref(group, 'LastRootPath'), ...
+                "Closing saved no preferences");
+
+            second = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
+            testCase.addTeardown(@() BrowserTestCase.closeBrowser(second));
+            testCase.verifyEqual(string(second.ShowDropDown.Value), "all", "The choice was remembered");
+            testCase.verifyEqual(height(second.View), 9, "The browser opened with sections hidden");
+        end
+
+        function aSavedPatternIsRestoredAndKept(testCase)
+            % ROI in capitals is a token of the lab's own.
+            pattern = "^(?<SubjectID>[^_]+)_(?<ROI>[^_]+)_(?<Stain>[^_]+)$";
+            group = char(HistologyImageBrowser.PrefGroup);
+            setpref(group, 'FilenamePattern', pattern);
+
+            app = BrowserWorklistTest.bareBrowser(testCase);
+            testCase.verifyEqual(app.FilenamePattern, pattern, "The saved pattern is not in force");
+
+            app.onCloseRequest();
+            testCase.verifyEqual(string(getpref(group, 'FilenamePattern')), pattern);
+        end
+
+        function aSavedPatternThatCannotBeUsedIsNamedAndKept(testCase)
+            group = char(HistologyImageBrowser.PrefGroup);
+
+            for pattern = ["^(?<SubjectID>[^_]+)_(?<roi>[^_]+)$", "^(?<Broken>.+$"]
+                setpref(group, 'FilenamePattern', pattern);
+
+                app = BrowserWorklistTest.bareBrowser(testCase);
+                testCase.verifyEqual(app.FilenamePattern, "", "An unusable pattern is in force");
+                testCase.verifyEqual(string(app.StatusLevel), "warning");
+                testCase.verifyTrue(contains(string(app.StatusLabel.Text), pattern), ...
+                    "The pattern is not named: " + app.StatusLabel.Text);
+
+                app.onCloseRequest();
+                testCase.verifyEqual(string(getpref(group, 'FilenamePattern')), pattern, ...
+                    "Closing erased the pattern");
+            end
+
+            app = BrowserWorklistTest.bareBrowser(testCase);
+            testCase.assertTrue(app.applyFilenamePattern(""));
+            testCase.verifyEqual(string(getpref(group, 'FilenamePattern')), "", ...
+                "Clearing the pattern did not clear the saved one");
         end
 
         function cancelPutsTheShowChoiceBack(testCase)
@@ -142,6 +185,67 @@ classdef BrowserWorklistTest < BrowserTestCase
 
             BrowserWorklistTest.clickSection(app);
             testCase.verifyEqual(app.View.SectionID, bySize, "A third click did not turn it back");
+        end
+
+        function theClickedColumnIsTheOneSorted(testCase)
+            app = testCase.openBrowser();
+            BrowserWorklistTest.keepSections(app, ["2B"; "10A"], ["WFA-PV"; "NeuN-DAPI"]);
+            testCase.assertEqual(app.View.SectionID, ["2B"; "10A"]);
+
+            % Section sorted as text gives this order too.
+            BrowserWorklistTest.clickHeading(app, "Stain");
+
+            testCase.verifyEqual(app.View.Stain, ["NeuN-DAPI"; "WFA-PV"], "The click did nothing");
+            testCase.verifyEqual([app.CatalogSortColumn, app.CatalogSortDirection], ["Stain", "ascend"]);
+            testCase.verifyEqual(string(getpref(char(HistologyImageBrowser.PrefGroup), ...
+                'CatalogSortColumn')), "Stain", "Another column was saved");
+
+            % Section descending gives the same order as Stain here, so only the
+            % event tells them apart. It may name the column or number it.
+            for event = {struct("InteractionVariable", 'Stain'), struct("InteractionColumn", ...
+                    find(string(app.CatalogTable.Data.Properties.VariableNames) == "Stain"))}
+                app.CatalogSortColumn = "";
+                BrowserWorklistTest.keepSections(app, ["1A"; "2B"], ["WFA-PV"; "NeuN-DAPI"]);
+                BrowserWorklistTest.clickHeading(app, "Stain", event{1});
+                testCase.verifyEqual(app.View.SectionID, ["2B"; "1A"]);
+                testCase.verifyEqual([app.CatalogSortColumn, app.CatalogSortDirection], ["Stain", "ascend"]);
+            end
+        end
+
+        function aColumnThatMatchesOutrightComesBeforeOneThatMatchesAsText(testCase)
+            app = testCase.openBrowser();
+            BrowserWorklistTest.keepSections(app, ["2B"; "3C"; "10A"], ["Beta"; "Gamma"; "Alpha"]);
+            testCase.assertEqual(app.View.SectionID, ["2B"; "3C"; "10A"]);
+
+            % As text, Section gives 10A, 2B, 3C as well. The event names no column.
+            BrowserWorklistTest.clickHeading(app, "Stain", struct());
+
+            testCase.verifyEqual(app.View.Stain, ["Alpha"; "Beta"; "Gamma"]);
+            testCase.verifyEqual(app.CatalogSortColumn, "Stain");
+        end
+
+        function aColumnWithBlanksIsSortedBySize(testCase)
+            app = testCase.openBrowser();
+            BrowserWorklistTest.keepSections(app, ["1A"; "2B"; "3C"], ["WFA-PV"; "WFA-PV"; "WFA-PV"]);
+            app.Catalog.Slide = ["10"; ""; "2"];
+            app.applyCatalogColumns(["SectionID", "Slide"], persist = false);
+
+            for event = {struct(), struct("InteractionColumn", 2)}
+                app.CatalogSortColumn = "";
+                app.applyFilters();
+                testCase.assertEqual(app.View.Slide, ["10"; ""; "2"]);
+
+                % The widget shows the blank first, then 10, then 2.
+                BrowserWorklistTest.clickHeading(app, "Slide", event{1});
+                testCase.verifyEqual(app.View.Slide, ["2"; "10"; ""]);
+                testCase.verifyEqual([app.CatalogSortColumn, app.CatalogSortDirection], ["Slide", "ascend"]);
+
+                app.applyFilters();
+                testCase.verifyEqual(app.View.Slide, ["2"; "10"; ""], "The sort did not survive a filter");
+
+                BrowserWorklistTest.clickHeading(app, "Slide", event{1});
+                testCase.verifyEqual(app.View.Slide, ["10"; "2"; ""], "A second click did not turn the order");
+            end
         end
 
         function theSearchReadsWhatTheTableShows(testCase)
@@ -341,9 +445,39 @@ classdef BrowserWorklistTest < BrowserTestCase
 
         function clickSection(app)
             %CLICKSECTION Leave the table as a click on the Section heading does: sorted as text.
-            [~, order] = sortrows(app.CatalogTable.Data, "Section");
+            BrowserWorklistTest.clickHeading(app, "Section");
+        end
+
+        function clickHeading(app, heading, event)
+            %CLICKHEADING Leave the table as a click on a heading does: ascending, as text, blanks first.
+            shown = app.CatalogTable.Data;
+
+            if nargin < 3
+                event = struct("InteractionColumn", ...
+                    find(string(shown.Properties.VariableNames) == heading));
+            end
+
+            [~, order] = sortrows(shown, heading);
             app.CatalogTable.DisplayRowOrder = order(:)';
-            feval(app.CatalogTable.DisplayDataChangedFcn, app.CatalogTable, struct());
+            feval(app.CatalogTable.DisplayDataChangedFcn, app.CatalogTable, event);
+        end
+
+        function keepSections(app, sections, stains)
+            %KEEPSECTIONS Leave as many sections as named, of one subject and hemisphere.
+            C = app.Catalog(1:numel(sections), :);
+            C.SubjectID(:) = "SUBJ-ID-1174";
+            C.SampleID(:) = C.SampleID(1);
+            C.Hemisphere(:) = "L";
+            C.SectionID = sections;
+            C.Stain = stains;
+            app.Catalog = C;
+            app.applyFilters();
+        end
+
+        function app = bareBrowser(testCase)
+            %BAREBROWSER A browser with no root folder named, so nothing is loaded.
+            app = HistologyImageBrowser();
+            testCase.addTeardown(@() BrowserTestCase.closeBrowser(app));
         end
 
         function text = plotText(app)

@@ -14,8 +14,10 @@ function S = combine_values_csv(rootPath, options)
 % MATCH_TRACKER_ROW, the same two BUILD_HISTOLOGY_IMAGE_CATALOG uses. A file
 % that no tracker row matches, or more than one, is still combined, with
 % missing values in the tracker columns and a row in diagnostics. A profile
-% found twice, beside a section folder and inside it, is combined once from
-% the copy inside. A file whose columns are not distance_pixel_index and
+% found twice, beside a section folder and inside it, is combined once, from
+% the copy RANK_SIDECAR_COPIES puts first, which is the one the catalog lists.
+% When that copy has no samples or cannot be read, the next one is combined and
+% diagnostics names both. A file whose columns are not distance_pixel_index and
 % intensity is an error for that file only.
 %
 % A tracker CSV is read as text, as SECTIONTRACKER reads the sheet, so slide
@@ -39,7 +41,8 @@ function S = combine_values_csv(rootPath, options)
 %   options.filenamePattern: Named-capture regular expression for
 %     PARSE_HISTOLOGY_FILENAME. Empty (the default) is the built-in convention.
 %   options.continueOnError: Continue processing after file-level errors.
-%   options.progressFcn: Optional callback progressFcn(iFile,nFiles,filePath).
+%   options.progressFcn: Optional callback progressFcn(iFile,nFiles,filePath),
+%     where iFile counts the files in the order they are read.
 %   options.cancelRequestedFcn: Optional callback that returns true to cancel.
 %
 % Returns
@@ -47,7 +50,7 @@ function S = combine_values_csv(rootPath, options)
 %      - combined: Combined row-wise table across successfully processed files.
 %      - files: Table describing each discovered file and processing result.
 %        Status is "ok" (in combined), "error", "duplicate" (another copy of
-%        the profile was used), "empty" (no samples), "cancelled", or
+%        the profile is in combined), "empty" (no samples), "cancelled", or
 %        "pending" (not reached).
 %      - diagnostics: Table of warnings/errors per file.
 %      - metadata: Struct containing metadata load details.
@@ -109,7 +112,8 @@ fileTables = cell(nFiles, 1);
 fileRows = initialize_file_rows(nFiles);
 diagRows = initialize_diag_rows(max(nFiles, 1));
 
-preferredCopy = find_preferred_copies(files, resolvedOptions.filenamePattern);
+[readOrder, profileOf] = find_preferred_copies(files, resolvedOptions.filenamePattern);
+combinedCopy = zeros(nFiles, 1);
 
 nSucceeded = 0;
 nFailed = 0;
@@ -120,7 +124,8 @@ nUntracked = 0;
 nAmbiguous = 0;
 diagCount = 0;
 
-for iFile = 1:nFiles
+for iStep = 1:nFiles
+    iFile = readOrder(iStep);
     thisFilePath = string(fullfile(files(iFile).folder, files(iFile).name));
     thisFileName = string(files(iFile).name);
 
@@ -129,7 +134,7 @@ for iFile = 1:nFiles
     fileRows(iFile).Filename = thisFileName;
 
     if has_callback(resolvedOptions.progressFcn)
-        resolvedOptions.progressFcn(iFile, nFiles, thisFilePath);
+        resolvedOptions.progressFcn(iStep, nFiles, thisFilePath);
     end
 
     if should_cancel(resolvedOptions.cancelRequestedFcn)
@@ -143,8 +148,8 @@ for iFile = 1:nFiles
         break
     end
 
-    if preferredCopy(iFile) ~= iFile
-        kept = files(preferredCopy(iFile));
+    if combinedCopy(profileOf(iFile)) > 0
+        kept = files(combinedCopy(profileOf(iFile)));
         message = describe_duplicate(thisFilePath, string(fullfile(kept.folder, kept.name)));
 
         nDuplicate = nDuplicate + 1;
@@ -178,6 +183,19 @@ for iFile = 1:nFiles
         nSucceeded = nSucceeded + 1;
         fileRows(iFile).Status = "ok";
         fileRows(iFile).NRows = height(Ti);
+        combinedCopy(profileOf(iFile)) = iFile;
+
+        passedOver = profileOf == profileOf(iFile) & ismember([fileRows.Status]', ["empty"; "error"]);
+
+        if any(passedOver)
+            message = "Combined in place of " + join([fileRows(passedOver).FilePath], " and ") ...
+                + ", which comes first but has no samples or could not be read.";
+            fileRows(iFile).Message = message;
+
+            diagCount = diagCount + 1;
+            diagRows(diagCount) = make_diagnostic_row(iFile, thisFilePath, thisFileName, ...
+                "combine_values_csv:OtherCopyUsed", message, "duplicate");
+        end
 
         % The profile is kept either way: only its tracker columns are blank.
         if trackerState == "none"
@@ -192,7 +210,7 @@ for iFile = 1:nFiles
             continue
         end
 
-        fileRows(iFile).Message = message;
+        fileRows(iFile).Message = strtrim(fileRows(iFile).Message + " " + message);
 
         diagCount = diagCount + 1;
         diagRows(diagCount) = make_diagnostic_row(iFile, thisFilePath, thisFileName, ...
@@ -324,45 +342,53 @@ end
 
 end
 
-function preferredCopy = find_preferred_copies(files, filenamePattern)
-%FIND_PREFERRED_COPIES For each values file, which file its profile is read from.
-% The same profile is commonly kept both beside the section folder and inside
-% it. Files are the same profile when their stem, rendition, and ROI key
-% agree. The copy in the section folder is used, as the catalog does, and the
-% first listed when no copy is in one. A name that cannot be read is left to
-% itself, and fails on its own later.
+function [readOrder, profileOf] = find_preferred_copies(files, filenamePattern)
+%FIND_PREFERRED_COPIES Find the files that are copies of one profile, and rank them.
+% Files are the same profile when their stem, rendition, and ROI key agree. A
+% name that cannot be read is left to itself, and fails on its own later.
+%
+% Returns
+%   readOrder: Every file once, in the order to read them. The copies of one
+%     profile stand together, the preferred one first.
+%   profileOf: A number for each file, the same for copies of one profile.
 
 nFiles = numel(files);
-preferredCopy = (1:nFiles)';
+folders = strings(nFiles, 1);
+stems = strings(nFiles, 1);
+labels = strings(nFiles, 1);
 profileKeys = strings(nFiles, 1);
-inSectionFolder = false(nFiles, 1);
 
 for iFile = 1:nFiles
     info = parse_histology_filename(string(files(iFile).name), pattern = filenamePattern);
 
-    if ~info.isValid
-        continue
+    folders(iFile) = string(files(iFile).folder);
+    stems(iFile) = info.stem;
+    labels(iFile) = info.roi;
+
+    if info.isValid
+        profileKeys(iFile) = join([info.stem, info.variant, histology_roi_key(info.roi)], "|");
     end
-
-    profileKeys(iFile) = join([info.stem, info.variant, histology_roi_key(info.roi)], "|");
-
-    [~, parentName, parentExt] = fileparts(string(files(iFile).folder));
-    inSectionFolder(iFile) = parentName + parentExt == info.stem;
 end
 
+readOrder = zeros(nFiles, 1);
+profileOf = zeros(nFiles, 1);
+nPlaced = 0;
+
 for iFile = 1:nFiles
-    if profileKeys(iFile) == ""
+    if profileOf(iFile) > 0
         continue
     end
 
-    copies = find(profileKeys == profileKeys(iFile));
-    inside = copies(inSectionFolder(copies));
+    copies = iFile;
 
-    if isempty(inside)
-        preferredCopy(iFile) = copies(1);
-    else
-        preferredCopy(iFile) = inside(1);
+    if profileKeys(iFile) ~= ""
+        copies = find(profileKeys == profileKeys(iFile));
+        copies = copies(rank_sidecar_copies(folders(copies), labels(copies), stems(iFile)));
     end
+
+    profileOf(copies) = iFile;
+    readOrder(nPlaced + (1:numel(copies))) = copies;
+    nPlaced = nPlaced + numel(copies);
 end
 
 end
@@ -817,12 +843,7 @@ names = strtrim(string(names));
 stems = strings(size(names));
 
 for iName = 1:numel(names)
-    if ismissing(names(iName)) || names(iName) == ""
-        continue
-    end
-
-    info = parse_histology_filename(names(iName), pattern = filenamePattern);
-    stems(iName) = info.stem;
+    stems(iName) = tracker_image_stem(names(iName), filenamePattern);
 end
 
 end

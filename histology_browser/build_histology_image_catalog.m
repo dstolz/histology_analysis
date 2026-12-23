@@ -399,6 +399,7 @@ function [selected, label, notes] = pick_sidecar(candidates, stem, wantedLabel, 
 %PICK_SIDECAR Choose the one file an ROI shows, and name the ones it does not.
 % Files are preferred by label first and by folder second, because a line
 % beside the wrong profile is worse than a copy from the wrong folder.
+% COMBINE_VALUES_CSV ranks the copies of a profile the same way.
 %
 % Returns
 %   selected: The file's path, "" when there is none.
@@ -413,20 +414,14 @@ if height(candidates) == 0
     return
 end
 
-preferred = candidates(candidates.RoiLabel == wantedLabel, :);
+order = rank_sidecar_copies(candidates.Folder, candidates.RoiLabel, stem, wantedLabel);
+iSelected = order(1);
 
-if height(preferred) == 0
-    preferred = candidates;
-end
+selected = string(fullfile(candidates.Folder(iSelected), candidates.Name(iSelected)));
+label = candidates.RoiLabel(iSelected);
+selectedName = candidates.Name(iSelected);
 
-selected = pick_preferred(preferred, stem);
-
-paths = string(fullfile(candidates.Folder, candidates.Name));
-isSelected = paths == selected;
-label = candidates.RoiLabel(find(isSelected, 1));
-selectedName = candidates.Name(find(isSelected, 1));
-
-for iFile = find(~isSelected)'
+for iFile = setdiff(1:height(candidates), iSelected)
     name = candidates.Name(iFile);
 
     if name == selectedName
@@ -542,16 +537,8 @@ if isempty(candidates) || height(candidates) == 0
     return
 end
 
-paths = string(fullfile(candidates.Folder, candidates.Name));
-
-[~, parentName] = fileparts(candidates.Folder);
-inSectionFolder = string(parentName) == stem;
-
-if any(inSectionFolder)
-    paths = paths(inSectionFolder);
-end
-
-selected = paths(1);
+order = rank_sidecar_copies(candidates.Folder, strings(height(candidates), 1), stem);
+selected = string(fullfile(candidates.Folder(order(1)), candidates.Name(order(1))));
 
 end
 
@@ -816,12 +803,7 @@ names = string(names(:));
 stems = strings(size(names));
 
 for iName = 1:numel(names)
-    if ismissing(names(iName)) || strtrim(names(iName)) == ""
-        continue
-    end
-
-    info = parse_histology_filename(strtrim(names(iName)), pattern = filenamePattern);
-    stems(iName) = info.stem;
+    stems(iName) = tracker_image_stem(names(iName), filenamePattern);
 end
 
 end

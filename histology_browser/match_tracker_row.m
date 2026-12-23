@@ -15,7 +15,7 @@ function [index, state, candidates] = match_tracker_row(trackerStems, stem)
 % taking the first would put one section's annotations on another.
 %
 % Parameters
-%   trackerStems: Stem of each tracker row, from PARSE_HISTOLOGY_FILENAME.
+%   trackerStems: Stem of each tracker row, from TRACKER_IMAGE_STEM.
 %     A blank stem never matches.
 %   stem: Stem of the image or values file.
 %
@@ -25,7 +25,7 @@ function [index, state, candidates] = match_tracker_row(trackerStems, stem)
 %   candidates: Every row that matched, as a column.
 %
 % See also COMBINE_VALUES_CSV, BUILD_HISTOLOGY_IMAGE_CATALOG,
-% PARSE_HISTOLOGY_FILENAME.
+% TRACKER_IMAGE_STEM.
 
 arguments
     trackerStems (:,1) string

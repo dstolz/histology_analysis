@@ -96,14 +96,18 @@ function apply_filename_pattern(obj, pattern)
 % so it is the one most able to come back unusable: a preference file can be
 % hand-edited or half-written, and a regular expression that compiled when it
 % was saved is not guaranteed to compile under the release that reads it. It is
-% therefore compiled here before it is adopted, and one that fails is dropped
-% for the built-in convention rather than left to throw on the next load.
+% therefore compiled here before it is adopted. One that fails gives way to the
+% built-in convention, and is kept in UnusableFilenamePattern: it is a lab's own
+% text, so it is named when the browser opens and stays in the preferences.
+
+obj.UnusableFilenamePattern = "";
 
 if isempty(pattern) || ~isstring(pattern) || ~isscalar(pattern) || pattern == ""
     return
 end
 
 if ~HistologyImageBrowser.checkFilenamePattern(pattern)
+    obj.UnusableFilenamePattern = pattern;
     return
 end
 

@@ -244,6 +244,100 @@ classdef CombineValuesTest < matlab.unittest.TestCase
             tc.verifyEqual(height(S.combined), 3);
         end
 
+        function combineAndCatalogChooseTheSameCopy(tc)
+            dotted = replace(tc.Stem, "_Z3_", "_Z2.5_");
+
+            % Files of one profile, then the one both must use.
+            cases = { ...
+                "dottedStem", [dotted + "_proj_values.csv", ...
+                    fullfile(dotted, dotted + "_proj_values.csv")], 2; ...
+                "twoSpellings", fullfile(tc.Stem, tc.Stem + ["_proj_A_values.csv", "_proj_values.csv"]), 2; ...
+                "labelBeforeFolder", [fullfile(tc.Stem, tc.Stem + "_proj_A_values.csv"), ...
+                    tc.Stem + "_proj_values.csv"], 2};
+
+            for k = 1:size(cases, 1)
+                root = fullfile(tc.Root, cases{k, 1});
+                names = cases{k, 2};
+
+                for iFile = 1:numel(names)
+                    f = fullfile(root, names(iFile));
+
+                    if ~isfolder(fileparts(f))
+                        mkdir(fileparts(f));
+                    end
+
+                    write_values_csv(f, [0; 1; 2], repmat(10 * iFile, 3, 1));
+                end
+
+                S = combine_values_csv(root);
+                C = build_histology_image_catalog(root);
+
+                tc.assertEqual(height(C), 1, cases{k, 1});
+                tc.verifyEqual(S.combined.intensity, repmat(10 * cases{k, 3}, 3, 1), ...
+                    "Combine used the wrong copy: " + cases{k, 1});
+                tc.verifyEqual(unique(S.combined.SourceFilePath), C.RoiValues{1}, ...
+                    "The catalog lists another copy: " + cases{k, 1});
+                tc.verifyEqual(S.summary.nDuplicate, 1);
+            end
+        end
+
+        function aBadPreferredCopyGivesWayToTheNext(tc)
+            name = tc.Stem + "_proj_values.csv";
+            tc.values(name, 5);
+            other = fullfile(tc.Root, "elsewhere");
+            mkdir(other);
+            tc.values(fullfile("elsewhere", name), 5);
+            mkdir(fullfile(tc.Root, tc.Stem));
+
+            contents = {"distance_pixel_index,intensity", ["a,b"; "1,2"]};
+            statuses = ["empty", "error"];
+
+            for k = 1:2
+                bad = tc.text(fullfile(tc.Stem, name), contents{k});
+                S = combine_values_csv(tc.Root);
+
+                tc.verifyEqual(S.combined.intensity, [5; 5; 5], "The good copy was not combined once");
+                tc.verifyEqual(S.files.Status(S.files.FilePath == bad), statuses(k));
+                tc.verifyEqual(sort(S.files.Status(S.files.FilePath ~= bad)), ["duplicate"; "ok"]);
+
+                used = S.diagnostics(S.diagnostics.Identifier == "combine_values_csv:OtherCopyUsed", :);
+                tc.assertEqual(height(used), 1, "Nothing says that another copy was used");
+                tc.verifyEqual(used.FilePath, S.files.FilePath(S.files.Status == "ok"));
+                tc.verifyTrue(contains(used.Message, bad), used.Message);
+
+                duplicate = S.files.Message(S.files.Status == "duplicate");
+                tc.verifyTrue(contains(duplicate, "read from " + used.FilePath), duplicate);
+            end
+
+            % With no good copy there is nothing for one to be a duplicate of.
+            tc.text(name, contents{1});
+            tc.text(fullfile("elsewhere", name), contents{1});
+            S = combine_values_csv(tc.Root);
+            tc.verifyEqual([S.summary.nSucceeded, S.summary.nFailed, S.summary.nEmpty, ...
+                S.summary.nDuplicate], [0, 1, 2, 0]);
+        end
+
+        function aTrackerEntryMayHaveAnyExtension(tc)
+            dotted = replace(tc.Stem, "_Z3_260616_1", "_Z2.5_260616_1.2");
+            tc.text(tc.Stem + "_proj.tif", "image");
+            tc.text(dotted + "_proj.tif", "image");
+            tc.values(tc.Stem + "_proj_values.csv", 5);
+
+            for tail = ["_proj.jpg", ".nd2", ".", "_proj.tif", ".czi", ""]
+                T = tc.tracker([tc.Stem, dotted] + tail, ["28", "30"]);
+                C = build_histology_image_catalog(tc.Root, metadataTable = T);
+
+                tc.assertEqual(height(C), 2);
+                [~, rows] = ismember([tc.Stem; dotted], C.Stem);
+                tc.verifyEqual(C.TrackerMatch(rows), ["exact"; "exact"], "Not joined with """ + tail + """");
+                tc.verifyEqual(C.AtlasPlate(rows), [28; 30], "Wrong row with """ + tail + """");
+
+                S = combine_values_csv(tc.Root, metadataTable = T);
+                tc.verifyEqual(S.combined.("Atlas Plate #"), ["28"; "28"; "28"], ...
+                    "Combine did not join with """ + tail + """");
+            end
+        end
+
         function twoRoisAndTwoRenditionsAreNotCopies(tc)
             tc.values(tc.Stem + "_proj_values.csv", 1);
             tc.values(tc.Stem + "_proj_B_values.csv", 2);

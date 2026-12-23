@@ -174,6 +174,23 @@ classdef CatalogPairingTest < matlab.unittest.TestCase
             tc.verifyTrue(contains(C.PairingNote, "another copy of _proj_values.csv"), C.PairingNote);
         end
 
+        function theCopyInADottedSectionFolderIsShown(tc)
+            stem = replace(tc.Stem, "_Z3_", "_Z2.5_");
+            folder = string(fullfile(tc.Root, stem));
+            mkdir(folder);
+
+            for place = [tc.Root, folder]
+                imwrite(uint8(magic(8)), fullfile(place, stem + "_proj.tif"), "tif");
+                write_values_csv(string(fullfile(place, stem + "_proj_values.csv")), (0:9)', ones(10, 1));
+            end
+
+            C = tc.oneSection();
+
+            tc.verifyEqual(C.Stem, stem);
+            tc.verifyTrue(endsWith(fileparts(C.ProjPath), stem), C.ProjPath);
+            tc.verifyTrue(endsWith(fileparts(C.RoiValues{1}), stem), C.RoiValues{1});
+        end
+
         function anEmptyCatalogHasTheSameColumns(tc)
             tc.writeValues("_proj_values.csv");
             full = build_histology_image_catalog(tc.Root);

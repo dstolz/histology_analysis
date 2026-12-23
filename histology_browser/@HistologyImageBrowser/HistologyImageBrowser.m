@@ -166,6 +166,10 @@ classdef HistologyImageBrowser < handle
         % has configured catalogs exactly as it always did.
         FilenamePattern string = ""
 
+        % A saved pattern this release cannot use, "" when there is none. It
+        % reads no names, and is kept so that the preference is not lost.
+        UnusableFilenamePattern string = ""
+
         % The tracker can come from three places, and ONLOADDATA reads them in
         % the order they are declared here: the Sheets API first, then the
         % published copy, then the CSV. The order runs from the most current
@@ -696,6 +700,12 @@ classdef HistologyImageBrowser < handle
             obj.renderProfilePlot();
 
             if rootPath ~= ""
+                % Said before the load, whose own message comes after it. Both
+                % are in the status bar's tooltip.
+                if obj.UnusableFilenamePattern ~= ""
+                    obj.setWarning(obj.unusablePatternMessage());
+                end
+
                 obj.onLoadData();
             else
                 obj.announceStart();
@@ -752,7 +762,7 @@ classdef HistologyImageBrowser < handle
 
         writeCatalogTable(obj)          % Put the view into the table widget, row for row.
 
-        onCatalogDisplayChanged(obj)    % Follow a header sort by reordering the view.
+        onCatalogDisplayChanged(obj, event)  % Follow a header sort by reordering the view.
 
         applyCatalogColumns(obj, columns, options)  % Adopt a column arrangement.
 
@@ -1199,13 +1209,23 @@ classdef HistologyImageBrowser < handle
 
         function announceStart(obj)
             % Say what the browser opened on: last time's folder, nothing
-            % yet, or saved paths that cannot be reached just now.
+            % yet, or saved paths that cannot be reached and a saved filename
+            % pattern that cannot be used.
 
             notFound = obj.missingSources();
+            warnings = strings(1, 0);
 
             if ~isempty(notFound)
-                obj.setWarning("Not found: " + join(notFound, "; ") ...
-                    + ". Reconnect the drive, or choose again under Dataset.");
+                warnings(end + 1) = "Not found: " + join(notFound, "; ") ...
+                    + ". Reconnect the drive, or choose again under Dataset.";
+            end
+
+            if obj.UnusableFilenamePattern ~= ""
+                warnings(end + 1) = obj.unusablePatternMessage();
+            end
+
+            if ~isempty(warnings)
+                obj.setWarning(join(warnings, " "));
                 return
             end
 
@@ -1217,6 +1237,16 @@ classdef HistologyImageBrowser < handle
 
             obj.setStatus("Last folder: " + obj.RootPath + ". Press Load (Ctrl+L) to open it, " + ...
                 "or choose another under Dataset > Root Folder.");
+        end
+
+        function message = unusablePatternMessage(obj)
+            % Name the saved filename pattern that is not in force, and why.
+
+            [~, why] = HistologyImageBrowser.checkFilenamePattern(obj.UnusableFilenamePattern);
+
+            message = "The saved filename pattern cannot be used, so names are read by the " + ...
+                "built-in convention: " + obj.UnusableFilenamePattern + " (" + why + "). " + ...
+                "It stays saved until you set or clear it under Dataset > Filename Pattern.";
         end
 
         function notFound = missingSources(obj)

@@ -59,8 +59,9 @@ end
 declared = [declared{:}];
 
 % PARSE_HISTOLOGY_FILENAME returns its own bookkeeping under these names, and
-% ignores a token that takes one of them.
-reserved = declared(ismember(lower(declared), ["isvalid", "stem", "variant", "roi"]));
+% ignores a token that takes one of them. Field names are case sensitive, so a
+% token named ROI is an ordinary one.
+reserved = declared(ismember(declared, ["isValid", "stem", "variant", "roi"]));
 
 if ~isempty(reserved)
     message = "the token name """ + reserved(1) + """ is reserved for what the parser " + ...

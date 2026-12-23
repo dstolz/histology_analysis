@@ -53,8 +53,15 @@ setpref(group, "RoiWidth", obj.NewLineWidth);
 % How a lab names its files is a property of the lab, not of one sitting, so
 % the pattern carries over. It is written as the plain string the parser takes
 % rather than as the dialog's mode plus its fields, because that is the only
-% form anything outside the dialog has to understand.
-setpref(group, "FilenamePattern", obj.FilenamePattern);
+% form anything outside the dialog has to understand. A saved pattern that could
+% not be used stays saved until the user sets or clears the pattern.
+pattern = obj.FilenamePattern;
+
+if pattern == ""
+    pattern = obj.UnusableFilenamePattern;
+end
+
+setpref(group, "FilenamePattern", pattern);
 
 % Which colormap reads best is a property of the stain rather than of one
 % sitting, so the per-stain choices carry over too. They are written as two

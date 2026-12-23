@@ -43,8 +43,8 @@ function info = parse_histology_filename(filename, options)
 %       extension.
 %   options.pattern: Named-capture regular expression applied to the stem.
 %       Empty (the default) selects the built-in convention above. A token
-%       named isValid, stem, variant or roi is ignored, whatever its case,
-%       because those fields belong to the parser.
+%       named isValid, stem, variant or roi is ignored, because those
+%       fields belong to the parser. Case counts: ROI is an ordinary token.
 %
 % Returns
 %   info: Struct with fields
@@ -157,7 +157,7 @@ names = string(fieldnames(tokens));
 
 % These fields are the parser's own. A token that took one over would replace
 % the sidecar label or the stem that files are paired on.
-names = names(~ismember(lower(names), ["isvalid", "stem", "variant", "roi"]));
+names = names(~ismember(names, ["isValid", "stem", "variant", "roi"]));
 
 if isempty(names)
     return
@@ -269,9 +269,13 @@ end
 function [base, marker, label] = split_at_marker(body, pattern)
 %SPLIT_AT_MARKER Divide <base>_<marker>_<label> into its three parts.
 % The words "mid" and "proj" can also be part of a sample's own name, so the
-% marker is the first one whose base reads as a name by the scheme in force.
-% When none does, _proj_ is still taken as the marker, because it is the one
-% the macro writes by default, and a name outside the scheme keeps its label.
+% marker is one whose base reads as a name by the scheme in force: the first,
+% for the built-in convention. Another scheme may match any longer name too, so
+% that its own fields can look like markers. There the last _proj_ is taken, or
+% the last marker when there is no _proj_.
+% When no base reads as a name, _proj_ is still taken as the marker, because it
+% is the one the macro writes by default, and a name outside the scheme keeps
+% its label.
 % marker is "" and base is the whole body when there is nothing to divide.
 
 base = body;
@@ -289,17 +293,34 @@ end
 
 [starts, stops, tokens] = regexp(body, expression, "start", "end", "tokens");
 text = char(body);
+chosen = 0;
+choseProj = false;
 
 for iMatch = 1:numel(starts)
     candidate = string(text(1:starts(iMatch) - 1));
     probe = read_fields(initialize_info(), candidate, pattern);
 
-    if probe.isValid
-        base = candidate;
-        marker = string(tokens{iMatch}(1));
-        label = regexprep(string(text(stops(iMatch) + 1:end)), "^_", "");
-        return
+    if ~probe.isValid
+        continue
     end
+
+    isProj = string(tokens{iMatch}(1)) == "proj";
+
+    if isProj || ~choseProj
+        chosen = iMatch;
+        choseProj = isProj;
+    end
+
+    if pattern == ""
+        break
+    end
+end
+
+if chosen > 0
+    base = string(text(1:starts(chosen) - 1));
+    marker = string(tokens{chosen}(1));
+    label = regexprep(string(text(stops(chosen) + 1:end)), "^_", "");
+    return
 end
 
 start = regexp(body, "_proj(?=_|$)", "start", "once");

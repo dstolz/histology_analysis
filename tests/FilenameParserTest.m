@@ -96,8 +96,31 @@ classdef FilenameParserTest < matlab.unittest.TestCase
             tc.verifyEqual([info.stem, info.variant, info.roi], ["M12_s3_DAPI", "mid", "A-B"]);
         end
 
+        function aSchemeWithALooseEndKeepsItsOwnWords(tc)
+            % This pattern also matches the start of a longer name.
+            pattern = "^(?<SubjectID>[^_]+)_(?<SectionID>[^_]+)";
+
+            % File, then the stem, rendition and label it stands for.
+            cases = [ ...
+                "M12_S3_mid_WFA_proj.tif", "M12_S3_mid_WFA", "proj", ""; ...
+                "M12_S3_mid_WFA_proj_values.csv", "M12_S3_mid_WFA", "proj", ""; ...
+                "M12_S3_mid_WFA_proj_ACx_values.csv", "M12_S3_mid_WFA", "proj", "ACx"; ...
+                "M12_S3_mid_WFA_proj_B_roi.roi", "M12_S3_mid_WFA", "proj", "B"; ...
+                "M12_S3_proj_WFA_proj_values.csv", "M12_S3_proj_WFA", "proj", ""; ...
+                "M12_S3_WFA_proj_mid_values.csv", "M12_S3_WFA", "proj", "mid"; ...
+                "M12_S3_composite_WFA_mid_values.csv", "M12_S3_composite_WFA", "mid", ""; ...
+                "M12_S3_mid_WFA_proj_roiCropped.tif", "M12_S3_mid_WFA", "crop", ""];
+
+            for k = 1:size(cases, 1)
+                info = parse_histology_filename(cases(k, 1), pattern = pattern);
+                tc.verifyTrue(info.isValid, cases(k, 1));
+                tc.verifyEqual([info.stem, info.variant, info.roi], cases(k, 2:4), ...
+                    "Misread " + cases(k, 1));
+            end
+        end
+
         function reservedTokensAreRefused(tc)
-            for name = ["stem", "roi", "variant", "isValid", "ROI", "Stem"]
+            for name = ["stem", "roi", "variant", "isValid"]
                 [usable, why] = HistologyImageBrowser.checkFilenamePattern( ...
                     "^(?<SubjectID>[^_]+)_(?<" + name + ">[^_]+)$");
                 tc.verifyFalse(usable, "A token named " + name + " was accepted");
@@ -106,6 +129,16 @@ classdef FilenameParserTest < matlab.unittest.TestCase
 
             tc.verifyTrue(HistologyImageBrowser.checkFilenamePattern( ...
                 "^(?<SubjectID>[^_]+)_(?<Region>[^_]+)$"), "An ordinary token was refused");
+
+            % Field names are case sensitive, so these are not the parser's own.
+            for name = ["ROI", "Stem"]
+                pattern = "^(?<SubjectID>[^_]+)_(?<" + name + ">[^_]+)$";
+                tc.verifyTrue(HistologyImageBrowser.checkFilenamePattern(pattern), name + " was refused");
+
+                info = parse_histology_filename("M12_ACx_proj_B_values.csv", pattern = pattern);
+                tc.verifyTrue(info.isValid);
+                tc.verifyEqual([info.(name), info.stem, info.roi], ["ACx", "M12_ACx", "B"]);
+            end
         end
 
         function theParserIgnoresReservedTokens(tc)
