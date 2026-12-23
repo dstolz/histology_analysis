@@ -18,6 +18,9 @@ end
 
 obj.SurfaceEditor = [];
 
+% A drag of the handle that is gone will not report its end.
+obj.SurfaceEditDragging = false;
+
 if ~obj.isEditingRow(row)
     return
 end

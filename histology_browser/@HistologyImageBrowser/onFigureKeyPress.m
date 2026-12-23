@@ -11,6 +11,10 @@ function onFigureKeyPress(obj, evt)
 % placement, and leaving the edit at the same time would close the session they
 % are about to return to.
 %
+% While the mouse holds the line or its surface mark, only the two save keys run,
+% and those refuse and say so. Most of the others redraw the tile, which would
+% take the handle out from under the mouse.
+%
 % While a dataset is loading only Escape does anything: every other shortcut
 % works on the catalog that is about to be replaced.
 %
@@ -41,6 +45,8 @@ bindings = HistologyImageBrowser.keyBindings();
 % asking once is cheaper than asking per candidate binding.
 inTextEntry = obj.keyTargetIsTextEntry();
 
+dragging = drag_in_progress(obj);
+
 for iBind = 1:numel(bindings)
     B = bindings(iBind);
 
@@ -49,6 +55,10 @@ for iBind = 1:numel(bindings)
     end
 
     if inTextEntry && B.SkipInTextEntry
+        return
+    end
+
+    if dragging && ~ismember(B.Action, ["saveRoi", "saveAndNext"])
         return
     end
 

@@ -50,6 +50,7 @@ obj.RoiEditGeom = geometry;
 obj.RoiEditDirty = true;
 obj.RoiEditDragging = false;
 obj.RoiDragFrom = [];
+obj.SurfaceEditDragging = false;
 obj.RoiSavedStem = "";
 obj.RoiSavedKey = "";
 
@@ -103,6 +104,12 @@ function note = surface_note(obj, detected)
 
 if detected
     note = " Marked the brain surface " + obj.describeSurface(obj.RoiEditGeom) + ";";
+    return
+end
+
+if ~profile_fits_line(obj.RoiPreview, obj.RoiEditGeom) ...
+        && ~line_is_on_disk(obj.RoiEditGeom, obj.roiEntry(obj.editedRow(), obj.RoiEditKey).roiPath)
+    note = " It could not be measured, so no brain surface was looked for;";
     return
 end
 

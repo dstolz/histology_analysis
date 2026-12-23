@@ -1,4 +1,4 @@
-function caution = onSaveRoiEdits(obj, options)
+function [caution, wrote] = onSaveRoiEdits(obj, options)
 %ONSAVEROIEDITS Write the edited ROI and its remeasured profile back to disk.
 % The files are rewritten together, because a moved line and the profile
 % beside it are only meaningful as a pair. The ROI goes out in Fiji's own
@@ -27,7 +27,17 @@ function caution = onSaveRoiEdits(obj, options)
 % from: those of an ROI whose own line could not be read, or ones that changed
 % on disk since the edit opened. It also asks when the section has no
 % projection, because the profile is then measured from another image, and when
-% the ROI's files are of another rendition than the image it is measured from.
+% the ROI's files are named for another rendition than the image it is measured
+% from.
+%
+% The two files of an ROI share one rendition and label, which is what
+% BUILD_HISTOLOGY_IMAGE_CATALOG pairs them by. A file that is missing is named
+% after the one that is there, and the files of a new ROI after the image they
+% are measured from.
+%
+% The profile written is always the one of the line written. A preview measured
+% under another position of the line is measured again, and nothing is saved
+% while the mouse still holds the line or its surface mark.
 %
 % A sidecar is removed only when the mark on screen came from it and was taken
 % off. One that could not be read, or belongs to an earlier line, is left.
@@ -50,23 +60,35 @@ function caution = onSaveRoiEdits(obj, options)
 %   options.Automatic: The browser is saving a line it has just placed or taken
 %       from DRAWLINE, rather than the user pressing Save ROI. A save by the
 %       user ends the time in which a line drawn for a new ROI is saved at once.
+%   options.MoveFcn: Moves a file, called like MOVEFILE with (source,
+%       destination, "f"). For tests.
 %
 % Returns
 %   caution: What the user should check about the files just written, or "".
 %       It is in the message this leaves, and for a caller that replaces it.
+%   wrote: True when a file was written or removed. False when nothing had
+%       changed, and when the save was refused, declined or failed.
 %
 % See also WRITE_ROI_SET, ROIFILESTAMPS, ONUNDOLASTSAVE.
 
 arguments
     obj
     options.Automatic (1,1) logical = false
+    options.MoveFcn (1,1) function_handle = @movefile
 end
 
 caution = "";
+wrote = false;
 
 % The line on screen is about to be replaced by the one being placed.
 if obj.RoiPlacing
     obj.setWarning("Finish or cancel (Esc) the line or point being placed before saving.");
+    return
+end
+
+% During a drag the line on screen has no profile yet.
+if drag_in_progress(obj)
+    obj.setWarning("Release the mouse first.");
     return
 end
 
@@ -85,7 +107,8 @@ if hypot(geometry.x2 - geometry.x1, geometry.y2 - geometry.y1) < 1
     return
 end
 
-paths = resolve_output_paths(obj, row, key);
+imagePath = obj.measureImagePath(row);
+paths = resolve_output_paths(obj, row, key, imagePath);
 
 if paths.roiPath == ""
     obj.setError("No folder to save into for %s.", row.Stem);
@@ -126,7 +149,6 @@ if hasBoth && (~obj.RoiEditDirty || (surfaceOnly && ~changesMark))
 end
 
 P = struct();
-imagePath = "";
 onProjection = true;
 writes = surfacePath;
 
@@ -135,21 +157,16 @@ if ~surfaceOnly
 
     % Without a projection the image follows the Images dropdown, so the profile
     % on screen may be of another one than would be named here.
-    imagePath = obj.measureImagePath(row);
     onProjection = imagePath ~= "" && imagePath == string(row.ProjPath);
 
-    if ~onProjection
+    if ~onProjection || ~profile_fits_line(obj.RoiPreview, geometry) ...
+            || obj.RoiPreview.imagePath ~= imagePath
         obj.updateRoiPreview();
     end
 
     P = obj.RoiPreview;
 
-    if ~(isfield(P, "hasData") && P.hasData)
-        obj.updateRoiPreview();
-        P = obj.RoiPreview;
-    end
-
-    if ~(isfield(P, "hasData") && P.hasData)
+    if ~profile_fits_line(P, geometry)
         obj.setError("Could not measure a profile for %s, so nothing was saved.", row.Stem);
         uialert(obj.Fig, ...
             "The profile could not be measured, so neither file was written.", ...
@@ -161,17 +178,20 @@ end
 
 question = overwrite_question(obj, row, key, geometry, paths, writes);
 
-if ~surfaceOnly && onProjection
-    question = [rendition_question(obj, key, paths, imagePath), question];
+misnamed = strings(1, 0);
+
+if ~surfaceOnly
+    misnamed = named_for_another_image(obj, paths, imagePath);
+    question = [rendition_question(obj, key, paths, imagePath, misnamed), question];
 end
 
-if ~isempty(question)
+if ~isempty(question) && any(isfile(writes))
     question(end + 1) = "The versions on disk are copied to .roi_backup beside them first.";
 end
 
 if ~onProjection
     question(end + 1) = "This section has no projection (_proj) image, so the profile is " ...
-        + "measured from " + filename(imagePath) + ".";
+        + "measured from " + filename(imagePath) + "." + new_names(paths, misnamed);
 end
 
 if ~isempty(question)
@@ -194,7 +214,9 @@ run = histdb.Run("histology_analysis/roi_edit", ...
 
 if ~surfaceOnly
     run.input(imagePath, Kind = "projection_image", Hash = false, ...
-        Snapshot = obj.MeasureFingerprint);
+        Snapshot = P.fingerprint);
+elseif geometry.surfaceSource == "auto" && isfield(geometry, "surfaceReadFrom")
+    record_detection(run, paths.roiPath, geometry.surfaceReadFrom);
 end
 
 run.willWrite(writes);
@@ -207,7 +229,8 @@ try
     written = write_roi_set(paths, geometry, P, ...
         name = roi_name(obj, geometry, paths), ...
         removeSurface = geometry.surfaceOnDisk, ...
-        surfaceOnly = surfaceOnly);
+        surfaceOnly = surfaceOnly, ...
+        moveFcn = options.MoveFcn);
 catch ME
     % A failed run names only those that are not what they were.
     run.output(surfacePath, Role = "derived", Kind = "surface_mark");
@@ -224,6 +247,8 @@ catch ME
 
     return
 end
+
+wrote = true;
 
 if written.surfaceWritten
     run.output(surfacePath, Role = "derived", Kind = "surface_mark");
@@ -290,7 +315,7 @@ if surfaceOnly
     return
 end
 
-caution = save_caution(P, geometry, written, onProjection, imagePath);
+caution = save_caution(obj, P, geometry, written, imagePath, onProjection, misnamed);
 
 message = sprintf("Saved %s and %s for ROI %s: %d samples, %s, measured from %s, " ...
     + "channel 1, band %s.%s", ...
@@ -306,49 +331,71 @@ end
 
 end
 
-function tf = line_is_on_disk(geometry, roiPath)
-%LINE_IS_ON_DISK True when the .roi file holds this line at this width.
-% The width is compared as an edit opens it: whole, and at least one pixel.
-
-tf = false;
-
-if geometry.isNew
-    return
-end
-
-F = read_imagej_roi(roiPath);
-
-tf = F.isValid && F.isLine ...
-    && isequal([F.x1, F.y1, F.x2, F.y2], ...
-        [geometry.x1, geometry.y1, geometry.x2, geometry.y2]) ...
-    && geometry.strokeWidth == max(1, round(F.strokeWidth));
-
-end
-
-function question = rendition_question(obj, key, paths, imagePath)
-%RENDITION_QUESTION What to ask before a measurement replaces another rendition's.
+function misnamed = named_for_another_image(obj, paths, imagePath)
+%NAMED_FOR_ANOTHER_IMAGE The ROI's files whose names say another rendition than the one measured.
 % The rendition is in the file names, which is where the catalog reads it.
 
-question = strings(1, 0);
-
+misnamed = strings(1, 0);
 measured = rendition_of(obj, imagePath);
-existing = [paths.roiPath, paths.valuesPath];
-existing = existing(isfile(existing));
-others = strings(1, 0);
+files = [paths.roiPath, paths.valuesPath];
 
-for iFile = 1:numel(existing)
-    if rendition_of(obj, existing(iFile)) ~= measured
-        others(end + 1) = existing(iFile); %#ok<AGROW>
+for iFile = 1:numel(files)
+    if rendition_of(obj, files(iFile)) ~= measured
+        misnamed(end + 1) = files(iFile); %#ok<AGROW>
     end
 end
 
-if isempty(others)
+end
+
+function question = rendition_question(obj, key, paths, imagePath, misnamed)
+%RENDITION_QUESTION What to ask before a measurement goes under another rendition's name.
+
+question = strings(1, 0);
+
+if isempty(misnamed)
     return
 end
 
-question = "The files of ROI " + obj.roiName(key) + " belong to another rendition than the " ...
-    + "projection: " + join(filename(others), " and ") + ". Save replaces them with this line " ...
-    + "and a profile measured from " + filename(imagePath) + ".";
+question = "The files of ROI " + obj.roiName(key) + " are named for another image than the " ...
+    + "one measured. Save writes this line and a profile measured from " + filename(imagePath) ...
+    + " to " + join(filename([paths.roiPath, paths.valuesPath]), " and ") + ".";
+
+if paths.isNewRoi ~= paths.isNewValues
+    question = question + " " + filename(new_files(paths)) + " is new and is named after the " ...
+        + "file the ROI already has, so that the two stay together.";
+end
+
+end
+
+function text = new_names(paths, misnamed)
+%NEW_NAMES Say what the files this save creates are called, "" when that was said.
+
+text = "";
+created = new_files(paths);
+
+if isempty(misnamed) && ~isempty(created)
+    text = " New on disk: " + join(filename(created), " and ") + ".";
+end
+
+end
+
+function files = new_files(paths)
+%NEW_FILES The files the ROI does not have yet.
+
+files = [paths.roiPath, paths.valuesPath];
+files = files([paths.isNewRoi, paths.isNewValues]);
+
+end
+
+function record_detection(run, roiPath, readFrom)
+%RECORD_DETECTION Name what a detected surface mark was read from.
+% The .roi file holds the line of the mark, or this save would write it too. The
+% others are recorded as they were when the detection read them.
+
+run.input(roiPath, Kind = "roi");
+run.input(readFrom.valuesPath, Kind = "roi_profile", Snapshot = readFrom.values);
+run.input(readFrom.imagePath, Kind = "projection_image", Hash = false, ...
+    Snapshot = readFrom.image);
 
 end
 
@@ -423,16 +470,22 @@ function recorded = recorded_geometry(geometry)
 %RECORDED_GEOMETRY The line as the provenance record keeps it.
 % Without the fields that only say what the edit found on disk.
 
-recorded = rmfield(geometry, ["hasFiles", "fileWidth", "surfaceOnDisk", "surfaceMessage"]);
+% What a detection read is among the record's inputs.
+
+dropped = ["hasFiles", "fileWidth", "surfaceOnDisk", "surfaceMessage", "surfaceReadFrom"];
+recorded = rmfield(geometry, dropped(isfield(geometry, dropped)));
 
 end
 
-function caution = save_caution(P, geometry, written, onProjection, imagePath)
+function caution = save_caution(obj, P, geometry, written, imagePath, onProjection, misnamed)
 %SAVE_CAUTION What to check about the files just written, or "".
 
 caution = "";
 
-if ~onProjection
+if ~isempty(misnamed)
+    caution = caution + " The file names say " + rendition_of(obj, misnamed(1)) ...
+        + ", but the profile is from " + filename(imagePath) + ".";
+elseif ~onProjection
     caution = caution + " The profile is from " + filename(imagePath) + ", not a projection.";
 end
 
@@ -447,11 +500,13 @@ end
 
 end
 
-function paths = resolve_output_paths(obj, row, key)
+function paths = resolve_output_paths(obj, row, key, imagePath)
 %RESOLVE_OUTPUT_PATHS Decide which .roi and values file this edit rewrites.
 % An ROI that already has either file keeps it where it already lives. One
-% that has neither gets the names the line-measure macro would have written
-% for it, so a file written here and a file written by Fiji are the same file.
+% that has one gets the other under the same rendition and label, because the
+% catalog pairs the two by both. One that has neither gets the names the
+% line-measure macro would have written for it on the image it is measured
+% from, so a file written here and a file written by Fiji are the same file.
 
 paths = struct( ...
     "roiPath", "", ...
@@ -469,7 +524,17 @@ if folder == ""
 end
 
 entry = obj.roiEntry(row, key);
-base = stem + "_proj" + key_suffix(key);
+existing = [entry.roiPath, entry.valuesPath];
+existing = existing(existing ~= "");
+
+if ~isempty(existing)
+    info = parse_histology_filename(existing(1), pattern = obj.FilenamePattern);
+    base = sidecar_base(obj, stem, info.variant, info.roi);
+elseif imagePath ~= ""
+    base = sidecar_base(obj, stem, rendition_of(obj, imagePath), key_label(key));
+else
+    base = sidecar_base(obj, stem, "proj", key_label(key));
+end
 
 paths.roiPath = entry.roiPath;
 
@@ -519,8 +584,8 @@ end
 
 end
 
-function suffix = key_suffix(key)
-%KEY_SUFFIX The part of a sidecar filename that names which ROI it holds.
+function label = key_label(key)
+%KEY_LABEL The part of a sidecar filename that names which ROI it holds.
 % A section's first ROI carries no label, because that is what
 % MACRO_Batch_LineMeasure writes and what every dataset measured before a
 % section could hold more than one ROI already has on disk. Rewriting those
@@ -528,12 +593,45 @@ function suffix = key_suffix(key)
 % the same ROI, so A keeps the macro's name and the letters after it are
 % spelled out.
 
-if string(key) == "A"
-    suffix = "";
-    return
+label = string(key);
+
+if label == "A"
+    label = "";
 end
 
-suffix = "_" + string(key);
+end
+
+function base = sidecar_base(obj, stem, rendition, label)
+%SIDECAR_BASE What an ROI's two file names begin with, for one rendition and label.
+% A raw image has no marker in its name, so only an unlabelled ROI can be named
+% for one. Names that would not read back as this section, rendition and label
+% are given as the projection's, which always do; the save then says so.
+
+base = stem;
+
+if rendition ~= "raw"
+    base = base + "_" + rendition;
+end
+
+if label ~= ""
+    base = base + "_" + label;
+end
+
+for ending = ["_roi.roi", "_values.csv"]
+    info = parse_histology_filename(base + ending, pattern = obj.FilenamePattern);
+
+    if info.stem == stem && info.variant == rendition && info.roi == label
+        continue
+    end
+
+    base = stem + "_proj";
+
+    if label ~= ""
+        base = base + "_" + label;
+    end
+
+    return
+end
 
 end
 

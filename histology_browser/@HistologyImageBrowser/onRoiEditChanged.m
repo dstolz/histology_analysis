@@ -16,6 +16,11 @@ function onRoiEditChanged(obj, position, isFinal)
 %       the shaded band is drawn again.
 
 if obj.RoiEditStem == "" || ~isequal(size(position), [2 2])
+    if isFinal
+        obj.RoiEditDragging = false;
+        obj.RoiDragFrom = [];
+    end
+
     return
 end
 
@@ -95,8 +100,9 @@ end
 startShift = [geometry.x1 - round(from.x1), geometry.y1 - round(from.y1)];
 endShift = [geometry.x2 - round(from.x2), geometry.y2 - round(from.y2)];
 
-% Endpoints between pixels can round apart by one as a line is moved whole.
-movedWhole = any(endShift ~= 0) && all(abs(startShift - endShift) <= 1);
+% Endpoints between pixels can round apart by one as a line is moved whole. With
+% the start where it was, only the far end moved, however little.
+movedWhole = any(startShift ~= 0) && any(endShift ~= 0) && all(abs(startShift - endShift) <= 1);
 
 offset = from.surface;
 

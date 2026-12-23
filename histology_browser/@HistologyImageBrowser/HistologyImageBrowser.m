@@ -876,7 +876,7 @@ classdef HistologyImageBrowser < handle
 
         M = loadMeasureImage(obj, row)  % Load the page profiles are measured from.
 
-        caution = onSaveRoiEdits(obj, options)  % Write the ROI and its profile back to disk.
+        [caution, wrote] = onSaveRoiEdits(obj, options)  % Write the ROI and its profile back to disk.
 
         stamps = roiFileStamps(obj, row, key)   % Size and time of one ROI's files on disk.
 

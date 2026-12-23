@@ -20,6 +20,12 @@ function onDrawRoi(obj)
 % measures. It is asked quietly: a guess offered unbidden should not push the
 % message about the line that was just drawn off the status bar.
 
+% A second placement would take the mouse from the one that is waiting for it.
+if obj.RoiPlacing
+    obj.setWarning("Finish or cancel (Esc) the line or point being placed before drawing a line.");
+    return
+end
+
 if exist("drawline", "file") == 0
     obj.setError("Drawing a line ROI needs the Image Processing Toolbox.");
     uialert(obj.Fig, ...
@@ -95,6 +101,10 @@ if ~isempty(obj.SurfaceEditor) && isvalid(obj.SurfaceEditor)
     delete(obj.SurfaceEditor);
     obj.SurfaceEditor = [];
 end
+
+obj.RoiEditDragging = false;
+obj.RoiDragFrom = [];
+obj.SurfaceEditDragging = false;
 
 when = "";
 

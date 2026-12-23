@@ -107,6 +107,122 @@ classdef BrowserRoiSaveTest < BrowserTestCase
             testCase.verifyEmpty(testCase.Asked, "the failed save counted as a change on disk");
         end
 
+        function aSaveThatCannotMoveAFilePutsTheOthersBack(testCase)
+            [app, s] = testCase.openMeasured();
+            testCase.markOnDisk(s, 0);
+            before = testCase.contents(s);
+            combined = app.Data.combined;
+            testCase.edit(app);
+            testCase.moveEnd(app);
+            G = app.RoiEditGeom;
+
+            % The .roi and the values file are in place by the time this one fails.
+            moves = containers.Map("KeyType", "char", "ValueType", "logical");
+            app.onSaveRoiEdits(MoveFcn = ...
+                @(varargin) BrowserRoiSaveTest.moveUnless(moves, s.surfacePath, varargin{:}));
+
+            testCase.assertTrue(isKey(moves, char(s.roiPath)) && isKey(moves, char(s.valuesPath)), ...
+                "the save failed before it replaced a file");
+            testCase.verifyEqual(testCase.contents(s), before, "a file kept half a save");
+            testCase.verifyEqual(string(app.StatusLevel), "error");
+            testCase.verifyTrue(app.RoiEditDirty, "a failed save was reported as saved");
+            testCase.verifyTrue(isequaln(app.RoiEditGeom, G), "the failed save changed the edit");
+            testCase.verifyTrue(isequaln(app.Data.combined, combined), "the loaded profile changed");
+
+            app.onSaveRoiEdits();
+            testCase.verifyFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+            testCase.verifyEmpty(testCase.Asked, "the failed save counted as a change on disk");
+        end
+
+        function savingWaitsForTheMouse(testCase)
+            [app, s] = testCase.openMeasured();
+            before = testCase.contents(s);
+            testCase.edit(app);
+            testCase.moveEnd(app);      % so there is a profile, of this position
+            G = app.RoiEditGeom;
+            selection = app.Selection;
+
+            app.onRoiEditChanged([G.x1 + 6, G.y1 + 3; G.x2, G.y2], false);
+            editor = app.RoiEditor;
+            testCase.assertTrue(app.RoiEditDragging && isvalid(editor));
+
+            for iWay = 1:3
+                app.setStatus("before");
+                switch iWay
+                    case 1, app.onSaveRoiEdits();
+                    case 2, app.onSaveAndNext();
+                    case 3, testCase.pressKey(app, "s", "control");
+                end
+                testCase.verifyEqual(string(app.StatusLabel.Text), "Release the mouse first.");
+                testCase.verifyEqual(string(app.StatusLevel), "warning");
+            end
+
+            % Keys that would take the handle from under the mouse.
+            moved = app.RoiEditGeom;
+            testCase.pressKey(app, "z", "control");
+            testCase.pressKey(app, "escape", strings(1, 0));
+            testCase.pressKey(app, "downarrow", "control");
+            testCase.verifyTrue(isvalid(editor) && isequal(app.RoiEditor, editor), "a key deleted the handle");
+            testCase.verifyTrue(isequaln(app.RoiEditGeom, moved), "a key changed the line");
+            testCase.verifyEqual(app.Selection, selection);
+            testCase.verifyEqual(testCase.contents(s), before, "a save during a drag wrote a file");
+            testCase.verifyTrue(app.RoiEditDirty);
+
+            app.onRoiEditChanged([G.x1 + 6, G.y1 + 3; G.x2, G.y2], true);
+            app.onSaveRoiEdits();
+            testCase.assertFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+            testCase.verifyMeasured(s, moved);
+            testCase.verifyEmpty(testCase.Asked);
+        end
+
+        function savingWaitsForTheSurfaceMark(testCase)
+            [app, s] = testCase.openMeasured();
+            testCase.markOnDisk(s, 0);
+            before = testCase.contents(s);
+            testCase.edit(app);
+            testCase.assertTrue(~isempty(app.SurfaceEditor) && isvalid(app.SurfaceEditor));
+            G = app.RoiEditGeom;
+
+            app.onSurfaceEditChanged([G.x1, G.y1], false);
+            app.onSaveRoiEdits();
+            testCase.verifyEqual(string(app.StatusLabel.Text), "Release the mouse first.");
+            testCase.verifyEqual(testCase.contents(s), before);
+
+            app.onSurfaceEditChanged([G.x1, G.y1], true);
+            app.onSaveRoiEdits();
+            testCase.verifyFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+        end
+
+        function theProfileWrittenIsOfTheLineWritten(testCase)
+            [app, s] = testCase.openMeasured();
+            testCase.edit(app);
+            testCase.moveEnd(app);      % so there is a profile, of this position
+            G = app.RoiEditGeom;
+
+            % A drag that lost its handle never ends, and so never measures.
+            app.onRoiEditChanged([G.x1 + 9, G.y1 + 3; G.x2, G.y2], false);
+            moved = app.RoiEditGeom;
+            delete(app.RoiEditor);
+            app.onSaveRoiEdits();
+
+            testCase.assertFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+            testCase.verifyMeasured(s, moved);
+            testCase.verifyFalse(app.RoiEditDragging);
+            testCase.verifyEmpty(app.RoiDragFrom, "the next drag would start from an old line");
+        end
+
+        function aRedrawEndsADrag(testCase)
+            app = testCase.openMeasured();
+            testCase.edit(app);
+            G = app.RoiEditGeom;
+            app.onRoiEditChanged([G.x1 + 6, G.y1; G.x2, G.y2], false);
+
+            app.refreshRoiEdit();       % builds the handles again
+
+            testCase.verifyFalse(app.RoiEditDragging);
+            testCase.verifyEmpty(app.RoiDragFrom);
+        end
+
         function aProfileWithoutALineIsNotReplacedByLooking(testCase)
             [app, s] = testCase.openWithProfileOnly();
             before = testCase.readBytes(s.valuesPath);
@@ -219,6 +335,22 @@ classdef BrowserRoiSaveTest < BrowserTestCase
             app.onSurfaceEditChanged([90 55], true);
             app.onRoiEditChanged([80 55; 85 55], true);
             testCase.verifyTrue(isnan(app.RoiEditGeom.surface), "a mark past the end was kept");
+        end
+
+        function aMarkIsSaidToHaveMovedOnlyWhenTheStartDid(testCase)
+            app = testCase.openMeasured();
+            testCase.edit(app);
+            app.onRoiEditChanged([20 50; 100 50], true);
+            app.onSurfaceEditChanged([60 50], true);
+
+            app.setStatus("before");
+            app.onRoiEditChanged([20 50; 101 50], true);
+            testCase.verifyEqual(app.RoiEditGeom.surface, 40);
+            testCase.verifyFalse(contains(app.StatusLabel.Text, "moved with the line"), ...
+                char(app.StatusLabel.Text));
+
+            app.onRoiEditChanged([21 50; 102 50], true);
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'moved with the line');
         end
 
         function aSidecarOfAnotherLineIsNotUsed(testCase)
@@ -347,6 +479,102 @@ classdef BrowserRoiSaveTest < BrowserTestCase
             testCase.verifyTrue(app.RoiEditDirty);
         end
 
+        function aPlacementIsNotStartedInsideAnother(testCase)
+            app = testCase.openMeasured();
+            testCase.edit(app);
+            testCase.moveEnd(app);
+            before = app.RoiEditGeom;
+            editor = app.RoiEditor;
+
+            app.RoiPlacing = true;
+            for start = {@() app.onDrawRoi(), @() app.onMarkSurface(), @() app.onRevertRoiEdits()}
+                app.setStatus("before");
+                start{1}();
+                testCase.verifyEqual(string(app.StatusLevel), "warning");
+                testCase.verifySubstring(char(app.StatusLabel.Text), 'Finish or cancel (Esc)');
+                testCase.verifyTrue(app.RoiPlacing, "the placement still waiting lost its flag");
+            end
+            app.RoiPlacing = false;
+
+            testCase.verifyTrue(isequaln(app.RoiEditGeom, before));
+            testCase.verifyTrue(app.RoiEditDirty);
+            testCase.verifyTrue(isvalid(editor), "the handle was taken away");
+        end
+
+        function aLineOfTheMidPlaneGetsAProfileBesideIt(testCase)
+            testCase.checkMissingHalf("roi", "_mid_roi.roi", "_mid_values.csv", true);
+        end
+
+        function aProfileOfTheMidPlaneGetsALineBesideIt(testCase)
+            testCase.checkMissingHalf("values", "_mid_values.csv", "_mid_roi.roi", true);
+        end
+
+        function aLineWithoutARenditionGetsAProfileBesideIt(testCase)
+            testCase.checkMissingHalf("roi", "_roi.roi", "_values.csv", true);
+        end
+
+        function aLabelledLineGetsAProfileWithItsLabel(testCase)
+            testCase.checkMissingHalf("roi", "_proj_S1_roi.roi", "_proj_S1_values.csv", false);
+        end
+
+        function newFilesAreNamedForTheImageMeasured(testCase)
+            [app, rootPath] = testCase.openBrowser();
+            row = app.View(find(app.View.MidPath ~= "" & app.View.CompositePath == "", 1), :);
+            stem = string(row.Stem);
+            delete(row.ProjPath);
+            delete(row.RoiPaths{1}(1));
+            delete(row.RoiValues{1}(1));
+            app.onLoadData();
+            app.onResetFilters();
+            app.MaxTilesField.Value = 1;
+            testCase.selectStem(app, stem);
+
+            testCase.answerWith(app, "Save");
+            app.onAddRoi();
+            testCase.assertFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+            testCase.assertNumElements(testCase.Asked, 1);
+            testCase.verifySubstring(char(testCase.Asked), '_mid_roi.roi');
+            testCase.verifySubstring(char(testCase.Asked), '_mid_values.csv');
+
+            app.onAddRoi();
+            testCase.assertFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+
+            C = build_histology_image_catalog(rootPath);
+            onDisk = C(C.Stem == stem, :);
+            testCase.verifyEqual(onDisk.RoiKeys{1}, ["A"; "B"]);
+            base = extractBefore(string(row.MidPath), strlength(row.MidPath) - 3);
+            testCase.verifyEqual(onDisk.RoiPaths{1}, base + ["_roi.roi"; "_B_roi.roi"]);
+            testCase.verifyEqual(onDisk.RoiValues{1}, base + ["_values.csv"; "_B_values.csv"]);
+            shown = app.View(app.View.Stem == stem, :);
+            testCase.verifyEqual(shown.RoiPaths{1}, onDisk.RoiPaths{1});
+            testCase.verifyEqual(shown.RoiValues{1}, onDisk.RoiValues{1});
+        end
+
+        function aNameThatCannotSayTheImageIsSaid(testCase)
+            % The name of a raw image has no marker, so a second ROI of one
+            % cannot be named for it.
+            [app, s, rootPath] = testCase.openMeasured();
+            movefile(s.projPath, fullfile(s.folder, s.stem + ".tif"));
+            app.onLoadData();
+            app.onResetFilters();
+            app.VariantDropDown.Value = "raw";
+            app.MaxTilesField.Value = 1;
+            testCase.selectStem(app, s.stem);
+
+            testCase.answerWith(app, "Save");
+            app.onAddRoi();
+
+            testCase.assertFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+            testCase.assertNumElements(testCase.Asked, 1);
+            testCase.verifySubstring(char(testCase.Asked), 'named for another image');
+            testCase.verifySubstring(char(testCase.Asked), '_proj_B_values.csv');
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'The file names say proj');
+            C = build_histology_image_catalog(rootPath);
+            row = C(C.Stem == s.stem, :);
+            testCase.assertEqual(row.RoiKeys{1}, ["A"; "B"]);
+            testCase.verifyTrue(all([row.RoiPaths{1}; row.RoiValues{1}] ~= ""));
+        end
+
         function anotherImageIsNamedBeforeItIsMeasured(testCase)
             [app, rootPath] = testCase.openBrowser();
             stem = app.View.Stem(find(app.View.MidPath ~= "" & app.View.CompositePath == "", 1));
@@ -370,6 +598,11 @@ classdef BrowserRoiSaveTest < BrowserTestCase
             app.onSaveRoiEdits();
             testCase.verifyFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
             testCase.verifySubstring(char(app.StatusLabel.Text), '_mid.tif');
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'The file names say proj');
+            C = build_histology_image_catalog(rootPath);
+            row = C(C.Stem == s.stem, :);
+            testCase.verifyEqual([row.RoiPaths{1}, row.RoiValues{1}], [s.roiPath, s.valuesPath], ...
+                "the ROI did not keep its files");
         end
     end
 
@@ -396,6 +629,64 @@ classdef BrowserRoiSaveTest < BrowserTestCase
 
             s.valuesPath = valuesPath;
             s.roiPath = string(fullfile(s.folder, s.stem + "_proj_S1_roi.roi"));
+        end
+
+        function checkMissingHalf(testCase, kept, keptName, madeName, asks)
+            %CHECKMISSINGHALF Save an ROI that has one file, and read the folder again.
+            %   KEPT is "roi" or "values", the half that is there, under
+            %   KEPTNAME; MADENAME is what the other half must be called.
+            [app, s, rootPath] = testCase.openMeasured();
+            keptPath = fullfile(s.folder, s.stem + keptName);
+            madePath = fullfile(s.folder, s.stem + madeName);
+
+            if kept == "roi"
+                movefile(s.roiPath, keptPath);
+                delete(s.valuesPath);
+                wanted = [keptPath, madePath];
+            else
+                movefile(s.valuesPath, keptPath);
+                delete(s.roiPath);
+                wanted = [madePath, keptPath];
+            end
+
+            app.onLoadData();
+            app.onResetFilters();
+            app.MaxTilesField.Value = 1;
+            testCase.selectStem(app, s.stem);
+            testCase.assertEqual(app.selectedRows().NRois, 1);
+            testCase.assertFalse(isfile(madePath));
+
+            testCase.answerWith(app, "Save");
+            testCase.edit(app);
+            app.onSaveRoiEdits();
+
+            testCase.assertFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+            testCase.verifyNumElements(testCase.Asked, double(asks));
+            if asks
+                testCase.verifySubstring(char(testCase.Asked), char(s.stem + madeName));
+                testCase.verifySubstring(char(testCase.Asked), '_proj.tif');
+                testCase.verifySubstring(char(app.StatusLabel.Text), 'The file names say');
+            end
+
+            C = build_histology_image_catalog(rootPath);
+            onDisk = C(C.Stem == s.stem, :);
+            testCase.assertEqual(onDisk.NRois, 1, "the two files read back as two ROIs");
+            testCase.verifyEqual([onDisk.RoiPaths{1}, onDisk.RoiValues{1}], wanted);
+            testCase.verifyFalse(contains(onDisk.PairingNote, "not listed"), char(onDisk.PairingNote));
+            shown = app.View(app.View.Stem == s.stem, :);
+            testCase.verifyEqual([shown.RoiPaths{1}, shown.RoiValues{1}], wanted);
+        end
+
+        function verifyMeasured(testCase, s, G)
+            %VERIFYMEASURED The files hold the line G and the projection's profile under it.
+            R = read_imagej_roi(s.roiPath);
+            testCase.verifyEqual([R.x1 R.y1 R.x2 R.y2], [G.x1 G.y1 G.x2 G.y2], ...
+                "the .roi is not the line on screen");
+            P = measure_line_profile(s.projPath, G);
+            T = readtable(s.valuesPath);
+            testCase.assertEqual(height(T), P.nSamples, "the profile is of another line");
+            testCase.verifyEqual(T.intensity, P.intensity, "RelTol", 1e-6, ...
+                "the profile is of another line");
         end
 
         function s = selectForEdit(testCase, app, wanted)
@@ -495,6 +786,18 @@ classdef BrowserRoiSaveTest < BrowserTestCase
     end
 
     methods (Static, Access = private)
+        function [ok, message] = moveUnless(moves, refused, source, destination, flag)
+            %MOVEUNLESS Move a file and note it, except onto a path that fails as a locked file does.
+            if string(destination) == refused
+                ok = false;
+                message = 'The file is in use.';
+                return
+            end
+
+            [ok, message] = movefile(source, destination, flag);
+            moves(char(destination)) = logical(ok); %#ok<NASGU> A handle.
+        end
+
         function width = savedWidth()
             width = getpref(char(HistologyImageBrowser.PrefGroup), "RoiWidth");
         end

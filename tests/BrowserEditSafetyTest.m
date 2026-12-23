@@ -45,12 +45,13 @@ classdef BrowserEditSafetyTest < BrowserTestCase
             [roiPath, valuesPath] = BrowserEditSafetyTest.editedFiles(app);
             roiBytes = testCase.readBytes(roiPath);
             valuesBytes = testCase.readBytes(valuesPath);
-            BrowserEditSafetyTest.answerWith(app, "Discard");
+            asked = BrowserEditSafetyTest.answerWith(app, "Discard");
             other = BrowserEditSafetyTest.otherRow(app, stem);
 
             app.CatalogTable.Selection = other;
             app.onSelectionChanged();
 
+            testCase.verifyEqual(double(asked.Count), 1, "The unsaved edit was not asked about once");
             testCase.verifyEqual(app.RoiEditStem, "", "Discard left the edit open");
             testCase.verifyEqual(app.Selection, other, "Discard did not move to the other section");
             testCase.verifyEqual(testCase.readBytes(roiPath), roiBytes, "Discard wrote the .roi file");
@@ -197,19 +198,27 @@ classdef BrowserEditSafetyTest < BrowserTestCase
 
         function discardClosesTheWindow(testCase)
             app = testCase.openDirtyEdit();
-            BrowserEditSafetyTest.answerWith(app, "Discard");
+            [roiPath, valuesPath] = BrowserEditSafetyTest.editedFiles(app);
+            roiBytes = testCase.readBytes(roiPath);
+            valuesBytes = testCase.readBytes(valuesPath);
+            asked = BrowserEditSafetyTest.answerWith(app, "Discard");
 
             app.onCloseRequest();
 
+            testCase.verifyEqual(double(asked.Count), 1, "The unsaved edit was not asked about once");
             testCase.verifyFalse(isvalid(app.Fig), "The window stayed after Discard");
+            testCase.verifyEqual(testCase.readBytes(roiPath), roiBytes, "Discard wrote the .roi file");
+            testCase.verifyEqual(testCase.readBytes(valuesPath), valuesBytes, "Discard wrote the values file");
         end
 
         function anErrorInTheQuestionStillClosesTheWindow(testCase)
             app = testCase.openDirtyEdit();
-            app.ConfirmFcn = @(varargin) error("BrowserEditSafetyTest:NoAnswer", "No answer");
+            asked = containers.Map("KeyType", "double", "ValueType", "any");
+            app.ConfirmFcn = @(varargin) BrowserEditSafetyTest.failToAnswer(asked, varargin);
 
             app.onCloseRequest();
 
+            testCase.verifyEqual(double(asked.Count), 1, "The unsaved edit was not asked about");
             testCase.verifyFalse(isvalid(app.Fig), "A question that failed trapped the window open");
         end
 
@@ -258,9 +267,9 @@ classdef BrowserEditSafetyTest < BrowserTestCase
         end
 
         function titleMarksAnUnsavedEdit(testCase)
+            % Opened and moved, and nothing else asks for the title.
             app = testCase.openDirtyEdit();
 
-            app.refreshWindowTitle();
             testCase.verifyTrue(startsWith(app.Fig.Name, "* "), "The title does not mark the unsaved edit");
             testCase.verifyTrue(contains(app.Fig.Name, app.RootPath), "The title lost the root folder");
 
@@ -333,6 +342,12 @@ classdef BrowserEditSafetyTest < BrowserTestCase
         function reply = record(asked, reply, question)
             %RECORD Keep one question; containers.Map is a handle, so the test sees it.
             asked(double(asked.Count) + 1) = question; %#ok<NASGU>
+        end
+
+        function reply = failToAnswer(asked, question)
+            %FAILTOANSWER Keep the question, then fail as a dialog that cannot open does.
+            reply = BrowserEditSafetyTest.record(asked, "", question); %#ok<NASGU>
+            error("BrowserEditSafetyTest:NoAnswer", "No answer");
         end
 
         function row = otherRow(app, stem)

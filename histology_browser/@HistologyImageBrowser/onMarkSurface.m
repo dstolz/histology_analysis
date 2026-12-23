@@ -17,6 +17,12 @@ function onMarkSurface(obj)
 %
 % See also ONDRAWROI, ONDETECTSURFACE, ONCLEARSURFACE, ONSURFACEEDITCHANGED.
 
+% A second placement would take the mouse from the one that is waiting for it.
+if obj.RoiPlacing
+    obj.setWarning("Finish or cancel (Esc) the line or point being placed before marking the surface.");
+    return
+end
+
 if exist("drawpoint", "file") == 0
     obj.setError("Marking the brain surface needs the Image Processing Toolbox.");
     uialert(obj.Fig, ...
@@ -151,5 +157,9 @@ if ~isempty(obj.RoiEditor) && isvalid(obj.RoiEditor)
 end
 
 obj.RoiEditor = [];
+
+obj.RoiEditDragging = false;
+obj.RoiDragFrom = [];
+obj.SurfaceEditDragging = false;
 
 end

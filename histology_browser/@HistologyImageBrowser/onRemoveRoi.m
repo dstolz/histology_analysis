@@ -49,12 +49,14 @@ key = obj.activeRoiKey(row);
 name = obj.roiName(key);
 entry = obj.roiEntry(row, key);
 
-files = [entry.roiPath; entry.valuesPath; string(surface_mark_path(entry.roiPath))];
-listed = any(files ~= "");
-files = files(files ~= "");
-files = files(isfile(files));
+listed = [entry.roiPath; entry.valuesPath; string(surface_mark_path(entry.roiPath))];
+listed = listed(listed ~= "");
+files = listed(isfile(listed));
 
-if ~listed
+% The surface mark is not in the catalog, so one that is not there is no news.
+missing = listed(~isfile(listed) & ~endsWith(listed, "_surface.json"));
+
+if isempty(listed)
     obj.setWarning("%s has no ROI to remove.", stem);
     return
 end
@@ -70,6 +72,11 @@ question = "Remove ROI " + name + " from " + stem + "?" + newline + newline ...
     + join("  " + filename(files), newline) + newline + newline ...
     + "Nothing is deleted. To get the ROI back, move the files out of .roi_backup, take the " ...
     + "time and .bak off their names, and load again.";
+
+if ~isempty(missing)
+    question = question + newline + newline ...
+        + "Listed for it, but no longer on disk: " + join(filename(missing), ", ") + ".";
+end
 
 others = left_out(row, key);
 
@@ -119,7 +126,8 @@ if obj.RoiEditStem ~= ""
     obj.exitRoiEdit(false);
 end
 
-obj.forgetRoiFiles(stem, key, files);
+% Those that had gone already as well, or the ROI would stay in the table.
+obj.forgetRoiFiles(stem, key, listed);
 
 if obj.RoiSavedStem == stem && obj.RoiSavedKey == key
     obj.RoiSavedStem = "";
@@ -135,8 +143,14 @@ obj.ActiveRoiKey = obj.activeRoiKey(obj.rowForStem(stem));
 obj.updateRoiEditControls();
 obj.refreshRoiEdit(stem);
 
-obj.setSuccess("Removed ROI %s of %s: %s moved to %s.", name, stem, ...
-    join(filename(files), ", "), fileparts(backups(1)));
+note = "";
+
+if ~isempty(missing)
+    note = " " + join(filename(missing), ", ") + " was no longer on disk.";
+end
+
+obj.setSuccess("Removed ROI %s of %s: %s moved to %s.%s", name, stem, ...
+    join(filename(files), ", "), fileparts(backups(1)), note);
 
 end
 

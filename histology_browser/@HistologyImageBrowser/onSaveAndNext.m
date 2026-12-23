@@ -18,22 +18,21 @@ end
 stem = obj.RoiEditStem;
 key = obj.RoiEditKey;
 name = obj.roiName(key);
-wasDirty = obj.RoiEditDirty;
 
-caution = obj.onSaveRoiEdits();
+[caution, wrote] = obj.onSaveRoiEdits();
 
 % A save that did not happen has said why. A line that was not changed can
 % still have been without its profile, so the files are asked as well.
 entry = obj.roiEntry(obj.editedRow(), key);
 
-if obj.RoiPlacing || obj.RoiEditDirty || ~isfile(entry.roiPath) || ~isfile(entry.valuesPath)
+if ~wrote && (obj.RoiPlacing || obj.RoiEditDirty || ~isfile(entry.roiPath) || ~isfile(entry.valuesPath))
     return
 end
 
-if wasDirty
+if wrote
     done = "Saved ROI " + name + " of " + stem + "." + caution;
 else
-    done = "ROI " + name + " of " + stem + " had no unsaved changes.";
+    done = "Nothing changed on ROI " + name + " of " + stem + ", so its files were left as they are.";
 end
 
 here = find(string(obj.View.Stem) == stem, 1);

@@ -22,6 +22,10 @@ if ~isempty(obj.RoiEditor) && isvalid(obj.RoiEditor)
     delete(obj.RoiEditor);
 end
 
+% A drag of the handle that is gone will not report its end.
+obj.RoiEditDragging = false;
+obj.RoiDragFrom = [];
+
 geometry = obj.RoiEditGeom;
 style = HistologyImageBrowser.roiStateStyle(obj.roiForRow(row, obj.RoiEditKey).state);
 

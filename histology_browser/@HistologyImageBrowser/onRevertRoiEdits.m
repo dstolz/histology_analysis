@@ -5,6 +5,11 @@ function onRevertRoiEdits(obj)
 % that mark back, and reverting to no file at all leaves the line where a fresh
 % edit session would have left it, guess and all.
 
+if obj.RoiPlacing
+    obj.setWarning("Finish or cancel (Esc) the line or point being placed before reverting.");
+    return
+end
+
 row = obj.editedRow();
 
 if height(row) ~= 1
@@ -31,6 +36,7 @@ obj.RoiEditDirty = geometry.isNew;
 obj.RoiEditFiles = obj.roiFileStamps(row, key);
 obj.RoiEditDragging = false;
 obj.RoiDragFrom = [];
+obj.SurfaceEditDragging = false;
 
 % Back on the file's geometry, so the tile reads as the file rather than as
 % whatever was last written from here.

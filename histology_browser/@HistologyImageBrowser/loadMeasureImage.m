@@ -7,13 +7,15 @@ function M = loadMeasureImage(obj, row)
 % again under the same name is read again (MEASUREKEY).
 %
 % Returns
-%   M: Struct with fields hasImage, img, imagePath, pixelSize,
-%      pixelSizeSource, and message.
+%   M: Struct with fields hasImage, img, imagePath, fingerprint, pixelSize,
+%      pixelSizeSource, and message. The fingerprint is the file as it was when
+%      this page was read (HISTDB.FINGERPRINT).
 
 M = struct( ...
     "hasImage", false, ...
     "img", [], ...
     "imagePath", "", ...
+    "fingerprint", [], ...
     "pixelSize", NaN, ...
     "pixelSizeSource", "", ...
     "message", "");
@@ -33,6 +35,7 @@ key = HistologyImageBrowser.measureKey(imagePath);
 
 if obj.MeasureKey == key && ~isempty(obj.MeasureImage)
     M.img = obj.MeasureImage;
+    M.fingerprint = obj.MeasureFingerprint;
     M.pixelSize = obj.MeasurePixelSize;
     M.pixelSizeSource = obj.MeasurePixelSizeSource;
     M.hasImage = true;
@@ -67,6 +70,7 @@ obj.MeasurePixelSize = pixelSize;
 obj.MeasurePixelSizeSource = pixelSizeSource;
 
 M.img = img;
+M.fingerprint = fingerprint;
 M.pixelSize = pixelSize;
 M.pixelSizeSource = pixelSizeSource;
 M.hasImage = true;

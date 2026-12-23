@@ -92,7 +92,7 @@ classdef BrowserRoiFeaturesTest < BrowserTestCase
         end
 
         function filesOfAnotherRenditionAreAskedAbout(testCase)
-            [app, s] = testCase.openMeasured();
+            [app, s, rootPath] = testCase.openMeasured();
             roiPath = replace(s.roiPath, "_proj_", "_mid_");
             valuesPath = replace(s.valuesPath, "_proj_", "_mid_");
             movefile(s.roiPath, roiPath);
@@ -105,6 +105,7 @@ classdef BrowserRoiFeaturesTest < BrowserTestCase
 
             testCase.edit(app);
             testCase.moveEnd(app);
+            G = app.RoiEditGeom;
             testCase.answerWith(app, "Cancel");
             app.onSaveRoiEdits();
             testCase.assertNumElements(testCase.Asked, 1);
@@ -118,7 +119,23 @@ classdef BrowserRoiFeaturesTest < BrowserTestCase
             testCase.answerWith(app, "Save");
             app.onSaveRoiEdits();
             testCase.verifyFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
-            testCase.verifyNotEqual(testCase.contents(s), before);
+            testCase.verifyNumElements(testCase.Asked, 1);
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'The file names say mid');
+
+            R = read_imagej_roi(roiPath);
+            testCase.verifyEqual([R.x1 R.y1 R.x2 R.y2], [G.x1 G.y1 G.x2 G.y2]);
+            P = measure_line_profile(s.projPath, G);
+            T = readtable(valuesPath);
+            testCase.verifyEqual(T.intensity, P.intensity, "RelTol", 1e-6);
+
+            copies = testCase.backups(s);
+            testCase.assertNumElements(copies, 2);
+            testCase.verifyEqual(testCase.readBytes(copies(contains(copies, "_roi.roi."))), before{1});
+            testCase.verifyEqual(testCase.readBytes(copies(contains(copies, "values.csv."))), before{2});
+
+            C = build_histology_image_catalog(rootPath);
+            row = C(C.Stem == s.stem, :);
+            testCase.verifyEqual([row.RoiPaths{1}, row.RoiValues{1}], [roiPath, valuesPath]);
         end
 
         function theImageIsRecordedAsItWasRead(testCase)
@@ -138,6 +155,92 @@ classdef BrowserRoiFeaturesTest < BrowserTestCase
             testCase.verifyEqual(double(rec.inputs.bytes), double(listing.bytes));
             testCase.verifyTrue(rec.inputs.changed_since_read);
             testCase.verifyEqual(sort(string({rec.outputs.path})), sort([s.roiPath, s.valuesPath]));
+        end
+
+        function theImageIsRecordedAsItWasMeasured(testCase)
+            [app, s] = testCase.openMeasured();
+            testCase.edit(app);
+            testCase.moveEnd(app);
+            listing = dir(s.projPath);
+
+            % Written again, and read again by Detect, which measures nothing.
+            BrowserRoiFeaturesTest.appendTo(s.projPath, uint8(0));
+            app.onDetectSurface();
+            testCase.assertEqual(double(app.MeasureFingerprint.bytes), double(listing.bytes) + 1, ...
+                "Detect did not read the image again");
+            app.onSaveRoiEdits();
+            testCase.assertFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+
+            rec = testCase.lastRecord(fullfile(s.folder, ".provenance"), "roi_edit");
+            testCase.assertNumElements(rec.inputs, 1);
+            testCase.verifyEqual(double(rec.inputs.bytes), double(listing.bytes), ...
+                "the record names an image the profile was not measured from");
+            testCase.verifyTrue(rec.inputs.changed_since_read);
+        end
+
+        function aDetectedMarkRecordsWhatItWasReadFrom(testCase)
+            [app, s] = testCase.openMeasured();
+            T = readtable(s.valuesPath);
+            n = height(T);
+            step = [1000 * ones(floor(n / 2), 1); 40000 * ones(n - floor(n / 2), 1)];
+            write_values_csv(s.valuesPath, T.distance_pixel_index, step);
+            app.onLoadData();
+            app.onResetFilters();
+            s = testCase.selectForEdit(app, app.View.Stem == s.stem);
+            before = testCase.contents(s);
+
+            testCase.edit(app);
+            app.onDetectSurface();
+            testCase.assertEqual(string(app.RoiEditGeom.surfaceSource), "auto", ...
+                char(app.StatusLabel.Text));
+            app.onSaveRoiEdits();
+
+            after = testCase.contents(s);
+            testCase.assertFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+            testCase.verifyEqual(after(1:2), before(1:2));
+            rec = testCase.lastRecord(fullfile(s.folder, ".provenance"), "roi_edit");
+            testCase.assertNumElements(rec.inputs, 3);
+            testCase.verifyEqual(string({rec.inputs.path}), [s.roiPath, s.valuesPath, s.projPath]);
+            testCase.verifyFalse(any([rec.inputs.changed_since_read]));
+            testCase.verifyEqual(strlength(string(rec.inputs(2).sha256)), 64);
+            listing = dir(s.projPath);
+            testCase.verifyEqual(double(rec.inputs(3).bytes), double(listing.bytes));
+        end
+
+        function detectMeasuresALineThatMovedSince(testCase)
+            [app, ~] = testCase.openMeasured();
+            testCase.edit(app);
+            testCase.moveEnd(app);
+            G = app.RoiEditGeom;
+            app.onRoiEditChanged([G.x1 + 6, G.y1 + 3; G.x2, G.y2], false);
+            delete(app.RoiEditor);
+
+            app.onDetectSurface();
+
+            G = app.RoiEditGeom;
+            testCase.verifyEqual(app.RoiPreview.measuredLine, ...
+                [G.x1, G.y1, G.x2, G.y2, G.strokeWidth], "Detect read another line's profile");
+        end
+
+        function aLineThatCannotBeMeasuredGetsNoMark(testCase)
+            [app, ~] = testCase.openBrowser();
+            s = testCase.selectForEdit(app, app.View.NRois == 1 & app.View.NProfiles == 1 ...
+                & app.View.MidPath == "" & app.View.CompositePath == "");
+            testCase.edit(app);
+            key = app.RoiEditKey;
+            delete(s.projPath);
+            testCase.moveEnd(app);
+            testCase.assertFalse(isfinite(app.RoiEditGeom.surface));
+
+            app.setStatus("before");
+            app.onDetectSurface();
+            testCase.verifyFalse(isfinite(app.RoiEditGeom.surface), "a mark was read off the old line");
+            testCase.verifyEqual(string(app.StatusLevel), "warning");
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'could not be measured');
+
+            testCase.verifyTrue(app.applyDrawnLine(s.stem, key, [30 50; 90 50], 10));
+            testCase.verifyFalse(isfinite(app.RoiEditGeom.surface), "a mark was read off the old line");
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'could not be measured');
         end
 
         function removeRoiMovesItsFilesAndNoOthers(testCase)
@@ -207,6 +310,44 @@ classdef BrowserRoiFeaturesTest < BrowserTestCase
             testCase.verifySubstring(char(app.StatusLabel.Text), 'no ROI to remove');
         end
 
+        function aRoiWithAFileAlreadyGoneIsRemoved(testCase)
+            [app, s] = testCase.openMeasured();
+            delete(s.roiPath);
+            bytes = testCase.readBytes(s.valuesPath);
+
+            testCase.answerWith(app, "Remove");
+            app.onRemoveRoi();
+
+            testCase.assertNumElements(testCase.Asked, 1);
+            testCase.verifySubstring(char(testCase.Asked), 'no longer on disk');
+            testCase.verifyEqual(string(app.StatusLevel), "success", char(app.StatusLabel.Text));
+            row = app.View(app.View.Stem == s.stem, :);
+            testCase.verifyEqual([row.NRois, row.NProfiles], [0 0], "the table still lists the ROI");
+            testCase.verifyEqual(row.RoiPath, "");
+            copies = testCase.backups(s);
+            testCase.assertNumElements(copies, 1);
+            testCase.verifyEqual(testCase.readBytes(copies), bytes);
+        end
+
+        function aRemovedRoiCanBeAddedAgain(testCase)
+            [app, s, rootPath] = testCase.openMeasured();
+            testCase.answerWith(app, "Remove");
+            app.onRemoveRoi();
+            testCase.assertFalse(isfile(s.roiPath));
+
+            app.onAddRoi();
+
+            testCase.assertFalse(app.RoiEditDirty, char(app.StatusLabel.Text));
+            testCase.verifyEqual(app.RoiEditKey, "A");
+            C = build_histology_image_catalog(rootPath);
+            onDisk = C(C.Stem == s.stem, :);
+            shown = app.View(app.View.Stem == s.stem, :);
+            testCase.verifyEqual(onDisk.NRois, 1);
+            testCase.verifyEqual(shown.RoiPaths{1}, onDisk.RoiPaths{1});
+            testCase.verifyEqual(shown.RoiValues{1}, onDisk.RoiValues{1});
+            testCase.verifyNumElements(testCase.backups(s), 2, "the copies of the removed ROI changed");
+        end
+
         function aRemovalThatFailsRestoresEverything(testCase)
             fallback = histdb_test_fallback(); %#ok<NASGU> A run that changed nothing is recorded there.
             [app, s] = testCase.openMeasured();
@@ -266,18 +407,56 @@ classdef BrowserRoiFeaturesTest < BrowserTestCase
             [app, s, here, rootPath] = testCase.openAbove(false);
             next = string(app.View.Stem(here + 1));
             before = BrowserRoiFeaturesTest.filesOf(rootPath, next);
+            unsaved = testCase.contents(s);
             testCase.edit(app);
             testCase.moveEnd(app);
 
             app.onSaveAndNext();
 
-            testCase.verifyEqual(read_imagej_roi(s.roiPath).isValid, true);
+            now = testCase.contents(s);
+            testCase.verifyNotEqual(now{1}, unsaved{1}, "the line was not saved");
+            testCase.verifyNotEqual(now{2}, unsaved{2}, "the profile was not saved");
             testCase.verifyEqual(app.Selection, here + 1);
             testCase.verifyEqual(app.RoiEditStem, "", "an edit was opened with no line to edit");
             testCase.verifyEqual(BrowserRoiFeaturesTest.filesOf(rootPath, next), before, ...
                 "arriving at a section wrote a file");
             testCase.verifyEqual(app.View.NRois(here + 1), 0);
             testCase.verifySubstring(char(app.StatusLabel.Text), 'no ROI yet');
+        end
+
+        function saveAndNextSaysWhatWasWritten(testCase)
+            [app, s] = testCase.openAbove(true);
+
+            % A band wider than the image, and no profile of it yet.
+            R = read_imagej_roi(s.roiPath);
+            write_imagej_roi(s.roiPath, struct("x1", R.x1, "y1", R.y1, "x2", R.x2, "y2", R.y2, ...
+                "strokeWidth", 200));
+            delete(s.valuesPath);
+            testCase.edit(app);
+            testCase.assertFalse(app.RoiEditDirty);
+
+            app.onSaveAndNext();
+
+            testCase.verifyTrue(isfile(s.valuesPath));
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'Saved ROI');
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'outside the image');
+            testCase.verifyEqual(string(app.StatusLevel), "warning");
+        end
+
+        function saveAndNextSaysWhenNothingWasWritten(testCase)
+            [app, s, here] = testCase.openAbove(true);
+            before = testCase.contents(s);
+            testCase.edit(app);
+            testCase.placeMark(app, 6);
+            app.onClearSurface();
+            testCase.assertTrue(app.RoiEditDirty);
+
+            app.onSaveAndNext();
+
+            testCase.verifyEqual(testCase.contents(s), before);
+            testCase.verifyEqual(app.Selection, here + 1);
+            testCase.verifySubstring(char(app.StatusLabel.Text), 'Nothing changed');
+            testCase.verifyFalse(contains(app.StatusLabel.Text, "Saved ROI"));
         end
 
         function saveAndNextStaysWhenTheSaveFails(testCase)
@@ -354,6 +533,24 @@ classdef BrowserRoiFeaturesTest < BrowserTestCase
             app.onUndoLastSave();
             testCase.verifySubstring(char(app.StatusLabel.Text), 'no ROI save to undo');
             testCase.verifyEqual(testCase.contents(s), before);
+        end
+
+        function undoPutsAMarkSavedAloneBack(testCase)
+            [app, s] = testCase.openMeasured();
+            testCase.markOnDisk(s);
+            before = testCase.contents(s);
+            testCase.edit(app);
+            testCase.placeMark(app, 9);
+            app.onSaveRoiEdits();
+            saved = testCase.contents(s);
+            testCase.assertEqual(saved(1:2), before(1:2));
+            testCase.assertNotEqual(saved{3}, before{3});
+
+            app.onUndoLastSave();
+
+            testCase.verifyEqual(string(app.StatusLevel), "success", char(app.StatusLabel.Text));
+            testCase.verifyEqual(testCase.contents(s), before);
+            testCase.verifyEqual(app.RoiEditGeom.surface, 5, "AbsTol", 1e-6);
         end
 
         function undoRefusesWhenTheFilesChangedAgain(testCase)
@@ -435,6 +632,7 @@ classdef BrowserRoiFeaturesTest < BrowserTestCase
             app = testCase.openMeasured();
 
             for action = ["saveRoi", "saveAndNext", "detectSurface", "markSurface"]
+                app.setStatus("before");
                 app.runShortcut(action);
                 testCase.verifyEqual(string(app.StatusLevel), "warning", action);
                 testCase.verifySubstring(char(app.StatusLabel.Text), 'Edit ROI (Ctrl+E)');
@@ -624,11 +822,13 @@ classdef BrowserRoiFeaturesTest < BrowserTestCase
             name = base + ext;
         end
 
-        function names = filesOf(rootPath, stem)
-            %FILESOF Every file under the root that belongs to one section.
+        function files = filesOf(rootPath, stem)
+            %FILESOF Path and bytes of every file under the root that belongs to one section.
             listing = dir(fullfile(rootPath, "**", stem + "*"));
             listing = listing(~[listing.isdir]);
-            names = sort(string({listing.name}));
+            paths = sort(string(fullfile({listing.folder}, {listing.name})));
+            files = [cellstr(paths); ...
+                arrayfun(@(file) BrowserTestCase.readBytes(file), paths, UniformOutput = false)];
         end
     end
 end

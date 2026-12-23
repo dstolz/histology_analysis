@@ -90,6 +90,7 @@ obj.RoiEditGeom = struct();
 obj.RoiEditDirty = false;
 obj.RoiEditCreated = false;
 obj.RoiEditDragging = false;
+obj.RoiDragFrom = [];
 obj.RoiPreview = struct();
 
 if ~isempty(obj.EditRoiButton) && isvalid(obj.EditRoiButton)

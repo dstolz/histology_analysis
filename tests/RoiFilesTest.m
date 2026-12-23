@@ -196,6 +196,48 @@ classdef RoiFilesTest < matlab.unittest.TestCase
             testCase.verifyEmpty(dir(fullfile(testCase.Folder, "*.partial")), "a temporary file stayed");
         end
 
+        function aSetThatCannotBeBackedUpIsNotWritten(testCase)
+            paths = testCase.setPaths();
+            line = testCase.aLine();
+            line.surface = 30;
+            profile = struct("distance", (0:2)', "intensity", [1; 2; 3]);
+            write_roi_set(paths, line, profile, name = "a");
+            before = testCase.contents(paths);
+
+            % A file where the folder of the copies has to go.
+            fid = fopen(fullfile(testCase.Folder, ".roi_backup"), "w");
+            testCase.assertGreaterThanOrEqual(fid, 0);
+            fclose(fid);
+            profile.intensity = [7; 8; 9];
+
+            testCase.verifyError(@() write_roi_set(paths, line, profile, name = "a"), ...
+                "write_roi_set:NoBackup");
+            testCase.verifyEqual(testCase.contents(paths), before, "a file without a copy was replaced");
+            testCase.verifyEmpty(dir(fullfile(testCase.Folder, "*.partial")), "a temporary file stayed");
+        end
+
+        function aFileThatCannotBePutBackIsNamed(testCase)
+            paths = testCase.setPaths();
+            line = testCase.aLine();
+            profile = struct("distance", (0:2)', "intensity", [1; 2; 3]);
+            write_roi_set(paths, line, profile, name = "a");
+
+            % The .roi goes into place, then the values file cannot, and by then
+            % the copies are gone.
+            line.x2 = 90;
+            folder = testCase.Folder;
+            failing = @(varargin) RoiFilesTest.loseCopies(paths.valuesPath, folder, varargin{:});
+
+            try
+                write_roi_set(paths, line, profile, name = "a", moveFcn = failing);
+                testCase.verifyFail("the failed save raised no error");
+            catch ME
+                testCase.verifyEqual(string(ME.identifier), "write_roi_set:NotRestored");
+                testCase.verifySubstring(ME.message, 'a_proj_roi.roi');
+                testCase.verifySubstring(ME.message, '.roi_backup');
+            end
+        end
+
         function aSetWithoutASurfaceRemovesTheSidecarOnlyWhenAsked(testCase)
             paths = testCase.setPaths();
             line = testCase.aLine();
@@ -263,6 +305,15 @@ classdef RoiFilesTest < matlab.unittest.TestCase
             end
 
             [ok, message] = movefile(source, destination, flag);
+        end
+
+        function [ok, message] = loseCopies(refused, folder, source, destination, flag)
+            %LOSECOPIES MOVEUNLESS, with the copies made so far deleted before it fails.
+            if string(destination) == refused
+                delete(fullfile(folder, ".roi_backup", "*.bak"));
+            end
+
+            [ok, message] = RoiFilesTest.moveUnless(refused, source, destination, flag);
         end
 
         function bytes = readBytes(file)
