@@ -405,6 +405,13 @@ if S.summary.nFailed > 0
     level = "warning";
 end
 
+[kept, ambiguous] = describe_kept(S);
+text = text + kept;
+
+if ambiguous
+    level = "warning";
+end
+
 nUnparsed = sum(~C.NameParsed);
 
 if nUnparsed > 0
@@ -416,6 +423,41 @@ end
 if nShown < nSections
     text = text + sprintf(" Filters are hiding %d of %d sections; press Reset to show all.", ...
         nSections - nShown, nSections);
+end
+
+end
+
+function [text, ambiguous] = describe_kept(S)
+%DESCRIBE_KEPT Say which values files were read without a tracker row of their own, or passed over.
+% A profile with no tracker row, or with several, is in the combined data with
+% blank tracker columns. A second copy of a profile and a file with no samples
+% are not in it. None of these is damaged, so they are told apart from failures.
+%
+% Returns
+%   ambiguous: True when a file matched several tracker rows, which is the
+%       tracker's to put right.
+
+text = "";
+ambiguous = false;
+counts = S.summary;
+
+if isfield(counts, "nUntracked") && counts.nUntracked > 0
+    text = text + sprintf(" %d values file(s) have no tracker row; their tracker columns are blank.", ...
+        counts.nUntracked);
+end
+
+if isfield(counts, "nAmbiguous") && counts.nAmbiguous > 0
+    text = text + sprintf(" %d values file(s) match several tracker rows; their tracker columns are blank.", ...
+        counts.nAmbiguous);
+    ambiguous = true;
+end
+
+if isfield(counts, "nDuplicate") && counts.nDuplicate > 0
+    text = text + sprintf(" %d second cop(ies) of a values file were passed over.", counts.nDuplicate);
+end
+
+if isfield(counts, "nEmpty") && counts.nEmpty > 0
+    text = text + sprintf(" %d values file(s) hold no samples.", counts.nEmpty);
 end
 
 end

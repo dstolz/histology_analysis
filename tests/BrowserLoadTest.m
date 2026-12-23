@@ -165,14 +165,15 @@ classdef BrowserLoadTest < BrowserTestCase
             app = testCase.openBrowser();
 
             % The in-memory sheet lists none of this dataset's images, so all
-            % six of its values files are left out for the same reason.
+            % six of its values files are read with no tracker row.
             BrowserLoadTest.useSheet(app, fake_section_tracker());
             app.onLoadData();
 
             status = string(app.StatusLabel.Text);
-            testCase.verifyTrue(contains(status, ...
-                "6 values file(s) left out of the combined data: 6 not in the tracker."), status);
+            testCase.verifyTrue(contains(status, "Values files: 6 of 6 read."), status);
+            testCase.verifyTrue(contains(status, "6 values file(s) have no tracker row"), status);
             testCase.verifyFalse(contains(status, "could not be read"), status);
+            testCase.verifyFalse(contains(status, "left out"), status);
             testCase.verifyTrue(contains(status, "Tracker read from the 'Sections' tab"), status);
         end
 

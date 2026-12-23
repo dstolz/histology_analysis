@@ -286,7 +286,7 @@ classdef BrowserExportTest < BrowserTestCase
             index = find(ismember(string(app.View.Stem), stems));
             testCase.assertNumElements(index, numel(stems), "The view lacks a section");
             app.MaxTilesField.Value = numel(stems);
-            app.CatalogTable.Selection = index;
+            app.CatalogTable.Selection = index(:)';    % row selections are a row vector
             app.onSelectionChanged();
         end
 

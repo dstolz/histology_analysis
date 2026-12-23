@@ -211,10 +211,15 @@ end
 terms = split(searchText);
 terms = terms(terms ~= "");
 
-haystack = lower(join([ ...
+% A missing value would make the whole joined row missing, and a section with
+% no plate (NaN) would then match no search at all.
+fields = [ ...
     C.Stem, C.SubjectID, C.SectionID, C.Hemisphere, C.Stain, ...
     C.Content, C.ROI, C.Notes, C.ProcessingID, C.Status, ...
-    string(C.AtlasPlate)], " ", 2));
+    string(C.AtlasPlate)];
+fields(ismissing(fields)) = "";
+
+haystack = lower(join(fields, " ", 2));
 
 keep = true(height(C), 1);
 
