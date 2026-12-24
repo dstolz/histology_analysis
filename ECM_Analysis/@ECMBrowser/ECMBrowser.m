@@ -3332,11 +3332,17 @@ classdef ECMBrowser < handle
             % The Database window is the lab database client's own (server,
             % login, storage roots, what waits to be sent); without the
             % client the entry says why. The browser has no File menu, so
-            % the entry is in Help.
+            % the entry is in Help, with the help pages about it below.
 
             m = uimenu(obj.Fig, Text = "Help");
             uimenu(m, Text = "Lab Database...", Tag = "LabDatabaseMenu", ...
                 MenuSelectedFcn = @(~,~) histdb.openWindow(Parent = obj.Fig));
+            uimenu(m, Text = "Lab Database Help", Tag = "LabDatabaseHelpMenu", ...
+                MenuSelectedFcn = @(~,~) histdb.openHelp("page", Parent = obj.Fig));
+            uimenu(m, Text = "Help: the lamp", Tag = "LabDatabaseLampHelpMenu", ...
+                MenuSelectedFcn = @(~,~) histdb.openHelp("lamp", Parent = obj.Fig));
+            uimenu(m, Text = "Help: the Database window", Tag = "LabDatabaseWindowHelpMenu", ...
+                MenuSelectedFcn = @(~,~) histdb.openHelp("database_window", Parent = obj.Fig));
 
         end
 

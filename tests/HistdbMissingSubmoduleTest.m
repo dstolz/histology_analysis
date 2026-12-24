@@ -93,6 +93,12 @@ classdef HistdbMissingSubmoduleTest < matlab.unittest.TestCase
             tc.verifyFalse(isempty(histdb.suspend()));
             evalc("histdb.openWindow()");
             tc.verifyEqual(string(lastwarn()), "", "nothing warned");
+
+            % the client's help is not here: this program's page instead (never a real browser)
+            % (built-in functions only: this file's folder is off the path here)
+            asked = evalc('histdb.openHelp("lamp", Browser = @(u) 0 * fprintf("%s", u));');
+            tc.verifyEqual(string(asked), "https://github.com/dstolz/histology_analysis/wiki/Lab-Database");
+            tc.verifyEqual(string(lastwarn()), "", "nothing warned");
         end
     end
 end

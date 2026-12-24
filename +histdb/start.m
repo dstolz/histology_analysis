@@ -1,7 +1,7 @@
 function tf = start(opts)
 %HISTDB.START Start the lab database client's sender in this MATLAB, when the database is turned on here.
 %   tf = histdb.start()
-%   tf = histdb.start(Parent = fig)   % the window that may show the client's subject dialog
+%   tf = histdb.start(Parent = fig)   % the app's window (the client shows nothing over it)
 %
 % The sender is a timer of the client (labclient.Sync.start): it sends what
 % waits in the outbox, a record at a time, and never while sending is

@@ -422,7 +422,9 @@ and show it in their own label. **Adjust Contrast...** opens the window describe
 shortcut routes through `runShortcut`, so menu, key, and button converge on one
 implementation.
 
-`Help` holds the keyboard shortcut list, the Lab Database window, a link that opens the
+`Help` holds the keyboard shortcut list, the Lab Database window, three help entries about the
+lab database (**Lab Database Help**, **Help: the lamp** and **Help: the Database window**), a
+link that opens the
 [Gerbil Atlas Explorer](https://dstolz.github.io/GerbilAtlasExplorer/gerbil_atlas_explorer.html)
 in the default browser, and the two issue items. **Report a Bug** and **Request a Feature**
 open a prefilled issue on the `histology_analysis` tracker; nothing is submitted from MATLAB, the

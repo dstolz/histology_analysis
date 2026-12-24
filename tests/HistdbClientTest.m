@@ -518,12 +518,34 @@ classdef HistdbClientTest < matlab.unittest.TestCase
             menu = findall(app.Fig, "Tag", "LabDatabaseMenu");
             tc.verifyNumElements(menu, 1, "Help > Lab Database...");
             tc.verifyTrue(startsWith(string(menu.Text), "Lab Database..."));
+            for tag = ["LabDatabaseHelpMenu", "LabDatabaseLampHelpMenu", "LabDatabaseWindowHelpMenu"]
+                tc.verifyNumElements(findall(app.Fig, "Tag", tag), 1, "Help > " + tag);
+            end
             keys = HistologyImageBrowser.keyBindings();
             tc.verifyTrue(any(arrayfun(@(b) b.Action == "labDatabase" && b.Key == "d" ...
                 && isequal(b.Modifier, ["control", "shift"]), keys)), ...
                 "Ctrl+Shift+D opens the Database window, as in every lab program");
             tc.verifyTrue(any(arrayfun(@(b) b.Action == "toggleDataColumn" && b.Key == "l" ...
                 && isequal(b.Modifier, ["control", "shift"]), keys)), "the data column is Ctrl+Shift+L");
+        end
+
+        function helpOpensTheClientsPagesAndThisProgramsOwn(tc)
+            seen = containers.Map();                  % the addresses asked for, in place of a browser
+            restore = labclient.Help.useBrowser(@(u) noteAddress(seen, u));
+            tc.addTeardown(@() delete(restore));
+
+            histdb.openHelp("lamp");
+            tc.verifyEqual(keys(seen), {char(labclient.Help.url("lamp"))});
+            tc.verifySubstring(labclient.Help.url("lamp"), "#the-lamp");
+            remove(seen, keys(seen));
+
+            histdb.openHelp("database_window");
+            tc.verifyEqual(keys(seen), {char(labclient.Help.url("database_window"))});
+            tc.verifySubstring(labclient.Help.url("database_window"), "#the-database-window");
+            remove(seen, keys(seen));
+
+            histdb.openHelp("page", Browser = @(u) noteAddress(seen, u));
+            tc.verifyEqual(keys(seen), {'https://github.com/dstolz/histology_analysis/wiki/Lab-Database'});
         end
 
         function nothingIsSentFromTheStartOfARunToItsEnd(tc)
@@ -693,6 +715,12 @@ clear off
 files = string({ran.FileName});
 names = string({ran.FunctionName});
 tf = any(endsWith(files, "Sync.m") & endsWith(names, "start"));
+end
+
+function status = noteAddress(seen, url)
+%NOTEADDRESS Stand in for the web browser: keep URL as a key of the map SEEN.
+seen(char(url)) = true;
+status = 0;
 end
 
 function status = statusOf(file)
