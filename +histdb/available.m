@@ -10,8 +10,8 @@ function [tf, why] = available(opts)
 % this function the only one that decides whether it can: everything else in
 % histdb does nothing when it says false.
 %
-% The client is loaded once per MATLAB with useLabClient (interface version
-% 14, the submodule's), and this program is registered with it as the tool
+% The client is loaded once per MATLAB with useLabClient (23, the interface
+% version this program uses), and this program is registered with it as the tool
 % "histology_analysis". When another program in the same MATLAB loaded an
 % older client first, the answer is false and WHY names both copies: update
 % that program's submodule, or use a MATLAB of its own.
@@ -55,7 +55,7 @@ if isempty(known)
             folder = fullfile(root, "external", "CarasLabDB-client");
             if isfile(fullfile(folder, "useLabClient.m"))
                 addpath(folder);
-                [known, reason] = useLabClient(14);
+                [known, reason] = useLabClient(23);
                 if known
                     labclient.Sync.registerTool("histology_analysis");
                 end

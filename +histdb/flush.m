@@ -8,9 +8,10 @@ function res = flush(opts)
 % sent while sending is suspended (histdb.suspend), that is while a run is
 % going; never call it during a run.
 %
-% RES counts what the client did (labclient.Sync.flush): sent, pending, held
-% and failed, and message, a sentence when nothing could be sent. Without the
-% client nothing was sent, and message says why. Never an error.
+% RES counts what the client did (labclient.Sync.flush): sent, pending, held,
+% failed and unreadable (damaged files), and message, a sentence when nothing
+% could be sent. Without the client nothing was sent, and message says why.
+% Never an error.
 %
 % See also HISTDB.START, HISTDB.SUSPEND, LABCLIENT.SYNC.
 
@@ -18,7 +19,7 @@ arguments
     opts.Budget (1,1) double {mustBeNonnegative} = 10
 end
 
-res = struct("sent", 0, "pending", 0, "held", 0, "failed", 0, "message", "");
+res = struct("sent", 0, "pending", 0, "held", 0, "failed", 0, "unreadable", 0, "message", "");
 
 [ok, why] = histdb.available();
 if ~ok

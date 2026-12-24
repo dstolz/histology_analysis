@@ -109,8 +109,8 @@ A record holds:
     once. When several earlier records name the bytes, the first one is used.
 
 Files are hashed as the lab database client hashes them: up to its **HashInProcessMB**
-(256 MB unless set otherwise in the Database window) in MATLAB, when the run ends. A larger
-output is recorded without its SHA-256, and the client hashes it in a separate process once
+(256 MB unless the client's settings on this computer say otherwise) in MATLAB, when the run
+ends. A larger output is recorded without its SHA-256, and the client hashes it in a separate process once
 the record is kept, so no run waits for it. A larger file that a run writes again at its place
 with the size it had is hashed in MATLAB after all, when the hash of the version before is
 known: only its bytes say whether it is the same file or a new one that replaces it. A larger
@@ -121,8 +121,8 @@ other programs record theirs:
 
 - its parameters are the whole record, the JSON text of its file;
 - its inputs are linked by `artifact_id` where the record has one, else by SHA-256 (when the
-  database has that file at that place); any other input is listed in the event as
-  unresolved;
+  database has that file at that place); a file the database holds under another id is also
+  found by its place and its SHA-256; any other input is listed in the event as unresolved;
 - its outputs are the files the run wrote and the record's own file (role `report`, kind
   `run_record`), when the record says it was put beside them (`record_file`). A record kept in
   the folder for application data is not under a storage root, so its file is not registered.
@@ -166,7 +166,23 @@ the Database window. Nothing is lost meanwhile.
   **Send as me**. A record made without the client names only the operating-system user.
   `histdb.backfill` keeps yours and leaves out other users' (it says how many);
   `histdb.backfill(folder, Others = true)` keeps those too, as your work.
-- **A subject the database does not know** holds its record until it is assigned.
+- **A subject the database does not know** holds its record until you assign it in the Database
+  window (**Assign subjects...**). Until the lab has cut over from its master log, new animals
+  are entered there. The record stays held: once the animal has arrived in the database, assign
+  or **Release** it.
+- **A file or folder name the database does not take.** It takes only printable ASCII, none of
+  `< > : " | ? *`, and no name ending in a period or a space (`20 µm`, `REV-1.`). A run that
+  wrote such a file, or wrote into such a folder, is held with that reason; nothing is renamed
+  for you. Rename the file or folder, run the step again (for an ROI, save it again), and
+  discard the held record. An input with such a name does not hold the record: it is only listed
+  as unresolved.
+- **Input files that have not come in for 14 days.** A run names a file that another run wrote,
+  and that run's record never reached the database. Put it in the outbox with
+  `histdb.backfill(<folder>)`, then **Release** the held record; discard it if that run will
+  never be recorded.
+- **An unreadable file.** A record file that was cut short or damaged is no record any more and
+  nothing sends it: look at it (**Details**), record the work again if it was not sent, then
+  discard it.
 
 ## Working without the client
 
@@ -187,11 +203,13 @@ the door, the lamp, the menu entry and the records are to look in every lab prog
   `[ok, why] = histdb.available()` gives the reason when not: the submodule is not checked
   out, MATLAB is older than R2024b, or another program in the same MATLAB already loaded an
   older client. Programs used together in one MATLAB should have their submodules on the same
-  client commit.
+  client commit. It asks for interface version 23 (`useLabClient(23)`).
 - The door has the guide's names: `histdb.start(Parent=)` (the sender), `histdb.suspend()`
   (the pause for a run), `histdb.flush(Budget=)` (send now, after a run, never during one),
   `histdb.lamp(grid, Row=, Column=, Parent=)`, `histdb.openWindow(Parent=)` (the Database
-  window), `histdb.recordAnalysis(file)` (this program's one kind of event: it keeps a run's
+  window), `histdb.openHelp(topic, Parent=)` (the Help menu: this page, or the client wiki's
+  pages about the lamp and the Database window), `histdb.recordAnalysis(file)` (this program's
+  one kind of event: it keeps a run's
   provenance record in the outbox as an analysis event, and returns whether it was kept) and
   `histdb.isolate()` (for tests). None of them raises an error; what one could not do is one
   line in the log, `Lab database: the run was not recorded (<reason>).`

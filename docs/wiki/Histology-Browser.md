@@ -455,7 +455,7 @@ Numbers are written at full precision. An unsaved line is exported as on screen 
 | **Dataset** | Root Folder, Tracker CSV, Clear Tracker CSV, Filename Pattern, Published Sheet, Clear Published Sheet, Google Sheet Tracker (Configure..., Prepare Sheet for Writing..., Clear Sheet Tracker), Mark Selection Measured / Clear Mark (Ctrl+M), Load Dataset (Ctrl+L), Export Selection to Workspace... (Ctrl+Shift+E), Export All Data with Profiles to Workspace..., Export Profiles to File... (Ctrl+Shift+X), Export All Profiles to File... |
 | **Display** | Mirrors every control in the Display panel, including ROI Editing, and has Open in Figure, Export View, Export Data... and Open in Fiji |
 | **View** | Show/Hide Data Column, Show/Hide Display Row, Show/Hide All |
-| **Help** | Keyboard Shortcuts (F1), Gerbil Atlas Explorer, Lab Database... (Ctrl+Shift+D), Report a Bug..., Request a Feature... |
+| **Help** | Keyboard Shortcuts (F1), Gerbil Atlas Explorer, Lab Database... (Ctrl+Shift+D), Lab Database Help, Help: the lamp, Help: the Database window, Report a Bug..., Request a Feature... |
 
 ## Preferences
 

@@ -5,6 +5,14 @@ classdef EcmBrowserViewTest < EcmBrowserTestCase
     %   hemisphere; Control L and Control R have 2; subject 4 has no treatment.
 
     methods (Test)
+        function theHelpMenuHasTheLabDatabaseEntries(testCase)
+            B = testCase.openBrowser(testCase.prepareFixture());
+            for tag = ["LabDatabaseMenu", "LabDatabaseHelpMenu", ...
+                    "LabDatabaseLampHelpMenu", "LabDatabaseWindowHelpMenu"]
+                testCase.verifyNumElements(findall(B.Fig, "Tag", tag), 1, "Help > " + tag);
+            end
+        end
+
         function commandsRebuildTheViewFromAnyState(testCase)
             A = testCase.prepareFixture();
             source = testCase.openBrowser(A);
