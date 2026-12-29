@@ -3230,22 +3230,19 @@ drawnow
 % A resized window lays its tiles out in its own time, which on a busy machine
 % is longer than that.
 began = tic;
-[boxes, joined] = channel_boxes(tiles);
+[boxes, joined, slack] = channel_boxes(tiles);
 
 while ~joined && toc(began) < 10
     pause(0.05)
     drawnow
-    [boxes, joined] = channel_boxes(tiles);
+    [boxes, joined, slack] = channel_boxes(tiles);
 end
 
 gaps = boxes(2:end, 1) - sum(boxes(1:end - 1, [1 3]), 2);
 fprintf("- %s: gap %.2f px between pictures of %.0f by %.0f px\n", what, max(gaps), boxes(1, 3:4));
 
-% Rounding a picture's height to whole pixels takes up to one off it, and as
-% much off its width as its shape makes of that. That much has black behind it.
-rounding = boxes(1, 3) / boxes(1, 4) + 0.1;
-assert(all(abs(gaps) < rounding), "%s: %.2f px between the channels", what, max(abs(gaps)));
-
+% Up to SLACK is MATLAB's rounding, and has black behind it.
+assert(all(abs(gaps) < slack), "%s: %.2f px between the channels", what, max(abs(gaps)));
 assert(joined, "%s: the join has nothing behind it", what);
 assert(all(abs(diff(boxes(:, 2))) <= 1), "%s: the channels are not level", what);
 
@@ -3256,9 +3253,13 @@ end
 
 end
 
-function [boxes, joined] = channel_boxes(tiles)
-%CHANNEL_BOXES Where each channel's picture is drawn, and whether the backing that
-% shows through the join is right behind them all.
+function [boxes, joined, slack] = channel_boxes(tiles)
+%CHANNEL_BOXES Where each channel's picture is drawn, whether the backing that
+% shows through the join is right behind them all, and how wide a join can be.
+% MATLAB moves a picture's top and bottom edges inward to whole pixels, or to half
+% ones on some screens. That takes up to two off its height, one at each edge, and
+% as much off its width as its shape makes of that, which is SLACK. The backing is
+% two pictures wide and rounded too, which takes up to that much off either end.
 
 boxes = zeros(numel(tiles), 4);
 
@@ -3266,8 +3267,9 @@ for iTile = 1:numel(tiles)
     boxes(iTile, :) = tile_box(tiles(iTile));
 end
 
+slack = 2 * boxes(1, 3) / boxes(1, 4) + 0.1;
 behind = tile_box(findall(tiles(1).Parent, Tag = "channelBacking"));
-joined = all(abs(behind([1 3]) - [boxes(1, 1), sum(boxes(end, [1 3])) - boxes(1, 1)]) < 2) ...
+joined = all(abs([behind(1), sum(behind([1 3]))] - [boxes(1, 1), sum(boxes(end, [1 3]))]) < slack) ...
     && abs(behind(4) - boxes(1, 4)) < 2;
 
 end

@@ -82,9 +82,9 @@ end
 
 function backing = back_block(block)
 %BACK_BLOCK Put a black axes behind the channels a section is about to be drawn in.
-% MATLAB rounds a picture to whole or half pixels, at the resolution of the
-% screen or of the file exported to, so two that meet can still be up to a pixel
-% or so apart. The background showing through there reads as a white line down
+% MATLAB moves a picture's edges inward to whole or half pixels, at the resolution
+% of the screen or of the file exported to, so two that meet can still be a few
+% pixels apart. The background showing through there reads as a white line down
 % the middle of a dark section; black does not show.
 %
 % Its handle is hidden, so that nothing looking for tiles finds it.

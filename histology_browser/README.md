@@ -983,9 +983,9 @@ A section's channels meet with no gap between them. A picture keeps its shape, s
 than it is it leaves a gap either side, whatever the layout's `TileSpacing`. `drawTiles` therefore
 puts each section's channels in a layout of their own, and `fitChannelBlocks` gives that layout
 just the width its pictures fill, out of the `BlockColumns` columns `tileLayout` makes for each
-section. It runs again whenever the panel changes size. MATLAB also rounds a picture to whole or half
-pixels, which can leave two channels up to a pixel or so apart, so `drawTiles` puts a black axes
-behind them: a sliver of it doesn't show, where the background would be a white line.
+section. It runs again whenever the panel changes size. MATLAB also moves a picture's edges inward to
+whole or half pixels, which can leave two channels a few pixels apart, so `drawTiles` puts a black
+axes behind them: a sliver of it doesn't show, where the background would be a white line.
 
 ## A colormap for each channel
 
