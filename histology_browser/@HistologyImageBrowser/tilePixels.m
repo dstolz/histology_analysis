@@ -50,18 +50,19 @@ function [img, imageSize, reason, centers] = merged_pixels(obj, imagePath, setti
 %MERGED_PIXELS Combine the first channels into one RGB composite.
 % Each page is stretched on its own before the colors are added, because the
 % channels of one section are different stains with unrelated brightness, and
-% one pair of points for all of them would leave the dimmer one black.
+% one pair of points for all of them would leave the dimmer one black. The
+% colors are the ones the channels go by everywhere (CHANNELCOLORS).
 
 img = [];
 imageSize = [0 0];
 reason = "";
 centers = [1 1; 1 1];
 
-% Green then magenta matches the usual two-marker fluorescence convention and
-% stays readable for the most common forms of color vision deficiency.
-channelColors = HistologyImageBrowser.MergeColors;
+pages = obj.displayPages(imagePath);
+colors = obj.channelColors(pages);
 
-for page = obj.displayPages(imagePath)
+for iPage = 1:numel(pages)
+    page = pages(iPage);
     [raw, thisSize, pageReason, thisCenters] = obj.loadDisplayImage(imagePath, page);
 
     if isempty(raw)
@@ -88,7 +89,7 @@ for page = obj.displayPages(imagePath)
         centers = thisCenters;
     end
 
-    img = img + scaled .* reshape(channelColors(page, :), 1, 1, 3);
+    img = img + scaled .* reshape(colors(iPage, :), 1, 1, 3);
 end
 
 img = min(max(img, 0), 1);

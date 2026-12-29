@@ -216,7 +216,7 @@
 <rect x="394" y="693" width="10" height="7" rx="2" fill="#e5e7eb"/>
 <circle cx="412" cy="360" r="10" fill="#d9480f"/>
 <text x="412" y="364" font-size="11" fill="#fff" font-weight="600" text-anchor="middle">2</text>
-<rect x="426" y="62" width="796" height="196" rx="4" fill="#ffffff" stroke="#c9ced6" stroke-width="1"/>
+<rect x="426" y="62" width="796" height="224" rx="4" fill="#ffffff" stroke="#c9ced6" stroke-width="1"/>
 <text x="434" y="77" font-size="11.5" fill="#1f2937" font-weight="600">Display</text>
 <text x="434" y="96" font-size="10.5" fill="#1f2937" font-weight="600">Image</text>
 <rect x="490" y="82" width="78" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
@@ -229,146 +229,153 @@
 <path d="M662 90 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
 <rect x="678" y="82" width="18" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
 <text x="687" y="96" font-size="10.5" fill="#1f2937" text-anchor="middle">→</text>
-<text x="702" y="96" font-size="10.5" fill="#1f2937">Colormap</text>
-<rect x="752" y="82" width="58" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<text x="757" y="96" font-size="10.5" fill="#1f2937">gray</text>
-<path d="M798 90 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
-<text x="816" y="96" font-size="10.5" fill="#1f2937">Contrast %</text>
-<rect x="872" y="82" width="34" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<text x="901" y="96" font-size="10.5" fill="#1f2937" text-anchor="end">0.5</text>
-<rect x="910" y="82" width="34" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<text x="939" y="96" font-size="10.5" fill="#1f2937" text-anchor="end">99.7</text>
-<text x="952" y="96" font-size="10.5" fill="#1f2937">Background</text>
-<rect x="1013" y="82" width="74" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<text x="1018" y="96" font-size="10.5" fill="#1f2937">Light gray</text>
-<path d="M1075 90 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
-<text x="1095" y="96" font-size="10.5" fill="#1f2937">Max tiles</text>
-<rect x="1141" y="82" width="30" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<text x="1166" y="96" font-size="10.5" fill="#1f2937" text-anchor="end">12</text>
-<text x="434" y="124" font-size="10.5" fill="#1f2937" font-weight="600">Overlays</text>
-<rect x="490" y="114" width="12" height="12" rx="2" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<path d="M492.5 120 l3 3 l5 -6" fill="none" stroke="#2563eb" stroke-width="1.8"/>
-<text x="507" y="124" font-size="10.5" fill="#1f2937">Line ROI</text>
-<rect x="559" y="114" width="12" height="12" rx="2" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<path d="M561.5 120 l3 3 l5 -6" fill="none" stroke="#2563eb" stroke-width="1.8"/>
-<text x="576" y="124" font-size="10.5" fill="#1f2937">Sampling band</text>
-<rect x="655" y="114" width="12" height="12" rx="2" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<path d="M657.5 120 l3 3 l5 -6" fill="none" stroke="#2563eb" stroke-width="1.8"/>
-<text x="672" y="124" font-size="10.5" fill="#1f2937">Shade ROI by intensity</text>
-<rect x="790" y="114" width="12" height="12" rx="2" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<text x="807" y="124" font-size="10.5" fill="#1f2937">Band grid</text>
-<rect x="862" y="114" width="12" height="12" rx="2" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<path d="M864.5 120 l3 3 l5 -6" fill="none" stroke="#2563eb" stroke-width="1.8"/>
-<text x="879" y="124" font-size="10.5" fill="#1f2937">Brain surface</text>
-<rect x="980" y="110" width="84" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
-<text x="1022" y="124" font-size="10.5" fill="#1f2937" text-anchor="middle">Open in Figure</text>
-<rect x="1068" y="110" width="72" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
-<text x="1104" y="124" font-size="10.5" fill="#1f2937" text-anchor="middle">Export View</text>
-<rect x="1144" y="110" width="70" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
-<text x="1179" y="124" font-size="10.5" fill="#1f2937" text-anchor="middle">Open in Fiji</text>
-<text x="434" y="152" font-size="10.5" fill="#1f2937" font-weight="600">Profiles</text>
-<text x="490" y="152" font-size="10.5" fill="#1f2937">Position</text>
-<rect x="535" y="138" width="96" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<text x="540" y="152" font-size="10.5" fill="#1f2937">Below images</text>
-<path d="M619 146 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
-<text x="639" y="152" font-size="10.5" fill="#1f2937">Size %</text>
-<rect x="677" y="138" width="30" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<text x="702" y="152" font-size="10.5" fill="#1f2937" text-anchor="end">33</text>
-<text x="721" y="152" font-size="10.5" fill="#1f2937">Normalize</text>
-<rect x="775" y="138" width="106" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<text x="780" y="152" font-size="10.5" fill="#1f2937">Raw intensity</text>
-<path d="M869 146 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
-<text x="887" y="152" font-size="10.5" fill="#1f2937">over</text>
-<rect x="914" y="138" width="80" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<text x="919" y="152" font-size="10.5" fill="#1f2937">Each trace</text>
-<path d="M982 146 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
-<text x="1008" y="152" font-size="10.5" fill="#1f2937">Distance</text>
-<rect x="1058" y="138" width="96" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<text x="1063" y="152" font-size="10.5" fill="#1f2937">As measured</text>
-<path d="M1142 146 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
-<text x="434" y="180" font-size="10.5" fill="#1f2937" font-weight="600">ROI</text>
-<rect x="490" y="166" width="64" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<text x="495" y="180" font-size="10.5" fill="#1f2937">A</text>
-<path d="M542 174 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
-<rect x="558" y="166" width="60" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
-<text x="588" y="180" font-size="10.5" fill="#1f2937" text-anchor="middle">Add ROI</text>
-<rect x="622" y="166" width="80" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
-<text x="662" y="180" font-size="10.5" fill="#1f2937" text-anchor="middle">Name ROIs...</text>
-<rect x="714" y="166" width="60" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
-<text x="744" y="180" font-size="10.5" fill="#1f2937" text-anchor="middle">Edit ROI</text>
-<text x="780" y="180" font-size="10.5" fill="#1f2937">Width px</text>
-<rect x="829" y="166" width="38" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
-<text x="862" y="180" font-size="10.5" fill="#1f2937" text-anchor="end">994</text>
-<rect x="871" y="166" width="64" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
-<text x="903" y="180" font-size="10.5" fill="#1f2937" text-anchor="middle">Draw Line</text>
-<rect x="939" y="166" width="62" height="20" rx="3" fill="#f3f4f6" stroke="#9aa3af" stroke-width="1"/>
-<text x="970" y="180" font-size="10.5" fill="#a0a6ae" text-anchor="middle">Save ROI</text>
-<rect x="1005" y="166" width="54" height="20" rx="3" fill="#f3f4f6" stroke="#9aa3af" stroke-width="1"/>
-<text x="1032" y="180" font-size="10.5" fill="#a0a6ae" text-anchor="middle">Revert</text>
-<text x="490" y="208" font-size="10" fill="#6b7280" font-style="italic">Which ROIs this section has, and what the ROI buttons will act on</text>
-<text x="434" y="236" font-size="10.5" fill="#1f2937" font-weight="600">Surface</text>
-<rect x="490" y="222" width="58" height="20" rx="3" fill="#f3f4f6" stroke="#9aa3af" stroke-width="1"/>
-<text x="519" y="236" font-size="10.5" fill="#a0a6ae" text-anchor="middle">Detect</text>
-<rect x="552" y="222" width="80" height="20" rx="3" fill="#f3f4f6" stroke="#9aa3af" stroke-width="1"/>
-<text x="592" y="236" font-size="10.5" fill="#a0a6ae" text-anchor="middle">Mark Surface</text>
-<rect x="636" y="222" width="50" height="20" rx="3" fill="#f3f4f6" stroke="#9aa3af" stroke-width="1"/>
-<text x="661" y="236" font-size="10.5" fill="#a0a6ae" text-anchor="middle">Clear</text>
-<text x="696" y="236" font-size="10" fill="#6b7280" font-style="italic">Where the brain surface sits on the chosen line</text>
+<rect x="706" y="82" width="66" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
+<text x="739" y="96" font-size="10.5" fill="#1f2937" text-anchor="middle">Contrast...</text>
+<text x="782" y="96" font-size="10.5" fill="#1f2937">Ch 1</text>
+<rect x="809" y="82" width="38" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<text x="842" y="96" font-size="10.5" fill="#1f2937" text-anchor="end">0.5%</text>
+<rect x="851" y="82" width="42" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<text x="888" y="96" font-size="10.5" fill="#1f2937" text-anchor="end">99.7%</text>
+<text x="907" y="96" font-size="10.5" fill="#1f2937">Background</text>
+<rect x="968" y="82" width="74" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<text x="973" y="96" font-size="10.5" fill="#1f2937">Light gray</text>
+<path d="M1030 90 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
+<text x="1056" y="96" font-size="10.5" fill="#1f2937">Max tiles</text>
+<rect x="1102" y="82" width="30" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<text x="1127" y="96" font-size="10.5" fill="#1f2937" text-anchor="end">12</text>
+<text x="434" y="124" font-size="10.5" fill="#1f2937" font-weight="600">Colors</text>
+<text x="490" y="124" font-size="10.5" fill="#1f2937">Ch 1 (WFA)</text>
+<rect x="552" y="110" width="84" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<text x="557" y="124" font-size="10.5" fill="#1f2937">gray</text>
+<path d="M624 118 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
+<text x="650" y="124" font-size="10.5" fill="#1f2937">Ch 2 (PV)</text>
+<rect x="702" y="110" width="84" height="20" rx="3" fill="#ff00ff" stroke="#9aa3af" stroke-width="1"/>
+<text x="707" y="124" font-size="10.5" fill="#1f2937">magenta</text>
+<path d="M774 118 l4 5 l4 -5" fill="none" stroke="#1f2937" stroke-width="1.3"/>
+<text x="434" y="152" font-size="10.5" fill="#1f2937" font-weight="600">Overlays</text>
+<rect x="490" y="142" width="12" height="12" rx="2" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<path d="M492.5 148 l3 3 l5 -6" fill="none" stroke="#2563eb" stroke-width="1.8"/>
+<text x="507" y="152" font-size="10.5" fill="#1f2937">Line ROI</text>
+<rect x="559" y="142" width="12" height="12" rx="2" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<path d="M561.5 148 l3 3 l5 -6" fill="none" stroke="#2563eb" stroke-width="1.8"/>
+<text x="576" y="152" font-size="10.5" fill="#1f2937">Sampling band</text>
+<rect x="655" y="142" width="12" height="12" rx="2" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<path d="M657.5 148 l3 3 l5 -6" fill="none" stroke="#2563eb" stroke-width="1.8"/>
+<text x="672" y="152" font-size="10.5" fill="#1f2937">Shade ROI by intensity</text>
+<rect x="790" y="142" width="12" height="12" rx="2" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<text x="807" y="152" font-size="10.5" fill="#1f2937">Band grid</text>
+<rect x="862" y="142" width="12" height="12" rx="2" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<path d="M864.5 148 l3 3 l5 -6" fill="none" stroke="#2563eb" stroke-width="1.8"/>
+<text x="879" y="152" font-size="10.5" fill="#1f2937">Brain surface</text>
+<rect x="980" y="138" width="84" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
+<text x="1022" y="152" font-size="10.5" fill="#1f2937" text-anchor="middle">Open in Figure</text>
+<rect x="1068" y="138" width="72" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
+<text x="1104" y="152" font-size="10.5" fill="#1f2937" text-anchor="middle">Export View</text>
+<rect x="1144" y="138" width="70" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
+<text x="1179" y="152" font-size="10.5" fill="#1f2937" text-anchor="middle">Open in Fiji</text>
+<text x="434" y="180" font-size="10.5" fill="#1f2937" font-weight="600">Profiles</text>
+<text x="490" y="180" font-size="10.5" fill="#1f2937">Position</text>
+<rect x="535" y="166" width="96" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<text x="540" y="180" font-size="10.5" fill="#1f2937">Below images</text>
+<path d="M619 174 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
+<text x="639" y="180" font-size="10.5" fill="#1f2937">Size %</text>
+<rect x="677" y="166" width="30" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<text x="702" y="180" font-size="10.5" fill="#1f2937" text-anchor="end">33</text>
+<text x="721" y="180" font-size="10.5" fill="#1f2937">Normalize</text>
+<rect x="775" y="166" width="106" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<text x="780" y="180" font-size="10.5" fill="#1f2937">Raw intensity</text>
+<path d="M869 174 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
+<text x="887" y="180" font-size="10.5" fill="#1f2937">over</text>
+<rect x="914" y="166" width="80" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<text x="919" y="180" font-size="10.5" fill="#1f2937">Each trace</text>
+<path d="M982 174 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
+<text x="1008" y="180" font-size="10.5" fill="#1f2937">Distance</text>
+<rect x="1058" y="166" width="96" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<text x="1063" y="180" font-size="10.5" fill="#1f2937">As measured</text>
+<path d="M1142 174 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
+<text x="434" y="208" font-size="10.5" fill="#1f2937" font-weight="600">ROI</text>
+<rect x="490" y="194" width="64" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<text x="495" y="208" font-size="10.5" fill="#1f2937">A</text>
+<path d="M542 202 l4 5 l4 -5" fill="none" stroke="#6b7280" stroke-width="1.3"/>
+<rect x="558" y="194" width="60" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
+<text x="588" y="208" font-size="10.5" fill="#1f2937" text-anchor="middle">Add ROI</text>
+<rect x="622" y="194" width="80" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
+<text x="662" y="208" font-size="10.5" fill="#1f2937" text-anchor="middle">Name ROIs...</text>
+<rect x="714" y="194" width="60" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
+<text x="744" y="208" font-size="10.5" fill="#1f2937" text-anchor="middle">Edit ROI</text>
+<text x="780" y="208" font-size="10.5" fill="#1f2937">Width px</text>
+<rect x="829" y="194" width="38" height="20" rx="3" fill="#fff" stroke="#9aa3af" stroke-width="1"/>
+<text x="862" y="208" font-size="10.5" fill="#1f2937" text-anchor="end">994</text>
+<rect x="871" y="194" width="64" height="20" rx="3" fill="#e5e7eb" stroke="#9aa3af" stroke-width="1"/>
+<text x="903" y="208" font-size="10.5" fill="#1f2937" text-anchor="middle">Draw Line</text>
+<rect x="939" y="194" width="62" height="20" rx="3" fill="#f3f4f6" stroke="#9aa3af" stroke-width="1"/>
+<text x="970" y="208" font-size="10.5" fill="#a0a6ae" text-anchor="middle">Save ROI</text>
+<rect x="1005" y="194" width="54" height="20" rx="3" fill="#f3f4f6" stroke="#9aa3af" stroke-width="1"/>
+<text x="1032" y="208" font-size="10.5" fill="#a0a6ae" text-anchor="middle">Revert</text>
+<text x="490" y="236" font-size="10" fill="#6b7280" font-style="italic">Which ROIs this section has, and what the ROI buttons will act on</text>
+<text x="434" y="264" font-size="10.5" fill="#1f2937" font-weight="600">Surface</text>
+<rect x="490" y="250" width="58" height="20" rx="3" fill="#f3f4f6" stroke="#9aa3af" stroke-width="1"/>
+<text x="519" y="264" font-size="10.5" fill="#a0a6ae" text-anchor="middle">Detect</text>
+<rect x="552" y="250" width="80" height="20" rx="3" fill="#f3f4f6" stroke="#9aa3af" stroke-width="1"/>
+<text x="592" y="264" font-size="10.5" fill="#a0a6ae" text-anchor="middle">Mark Surface</text>
+<rect x="636" y="250" width="50" height="20" rx="3" fill="#f3f4f6" stroke="#9aa3af" stroke-width="1"/>
+<text x="661" y="264" font-size="10.5" fill="#a0a6ae" text-anchor="middle">Clear</text>
+<text x="696" y="264" font-size="10" fill="#6b7280" font-style="italic">Where the brain surface sits on the chosen line</text>
 <circle cx="1216" cy="66" r="10" fill="#d9480f"/>
 <text x="1216" y="70" font-size="11" fill="#fff" font-weight="600" text-anchor="middle">3</text>
-<rect x="426" y="264" width="796" height="330" rx="4" fill="#ffffff" stroke="#c9ced6" stroke-width="1"/>
-<text x="434" y="279" font-size="11.5" fill="#1f2937" font-weight="600">Images</text>
-<rect x="427" y="286" width="794" height="307" fill="#d1d5db"/>
-<rect x="434" y="292" width="257.3333333333333" height="146" rx="0" fill="#1b1b1b" stroke="#0072bd" stroke-width="3"/>
-<ellipse cx="575.5333333333333" cy="382.52" rx="92.63999999999999" ry="49.64" fill="#3a3a3a"/>
-<ellipse cx="575.5333333333333" cy="385.44" rx="77.19999999999999" ry="39.42" fill="#4a4a4a"/>
-<polygon points="609.1148868834244,338.53277370460415 585.8103185067329,382.3622922141213 569.9172618352721,373.91180408397526 593.2218302119637,330.0822855744581" fill="none" stroke="#0072bd" stroke-width="1"/>
-<line x1="601.1683585476941" y1="334.30752963953114" x2="577.8637901710025" y2="378.13704814904827" stroke="#0072bd" stroke-width="1.5"/>
-<circle cx="601.1683585476941" cy="334.30752963953114" r="3" fill="none" stroke="#0072bd" stroke-width="1.3"/>
-<rect x="437" y="295" width="225.29999999999998" height="15" fill="#0072bd"/>
-<text x="441" y="306" font-size="9.5" fill="#101010" font-weight="600">1174 1A L WFA-PV | plate 28  (ROI target)</text>
-<rect x="695.3333333333333" y="292" width="257.3333333333333" height="146" rx="0" fill="#1b1b1b" stroke="#e8883a" stroke-width="1.5"/>
-<ellipse cx="836.8666666666666" cy="382.52" rx="92.63999999999999" ry="49.64" fill="#3a3a3a"/>
-<ellipse cx="836.8666666666666" cy="385.44" rx="77.19999999999999" ry="39.42" fill="#4a4a4a"/>
-<polygon points="819.1781697880361,330.0822855744581 842.4827381647277,373.91180408397526 826.589681493267,382.3622922141213 803.2851131165754,338.53277370460415" fill="none" stroke="#e8883a" stroke-width="1"/>
-<line x1="811.2316414523058" y1="334.30752963953114" x2="834.5362098289974" y2="378.13704814904827" stroke="#e8883a" stroke-width="1.5"/>
-<circle cx="811.2316414523058" cy="334.30752963953114" r="3" fill="none" stroke="#e8883a" stroke-width="1.3"/>
-<rect x="698.3333333333333" y="295" width="151.1" height="15" fill="#171717"/>
-<text x="702.3333333333333" y="306" font-size="9.5" fill="#e8883a">1174 1A R WFA-PV | plate 28</text>
-<rect x="956.6666666666666" y="292" width="257.3333333333333" height="146" rx="0" fill="#1b1b1b" stroke="#edc948" stroke-width="1.5"/>
-<ellipse cx="1098.2" cy="382.52" rx="92.63999999999999" ry="49.64" fill="#3a3a3a"/>
-<ellipse cx="1098.2" cy="385.44" rx="77.19999999999999" ry="39.42" fill="#4a4a4a"/>
-<polygon points="1141.4255110589158,347.9634954068621 1108.2098677592621,384.8532045435599 1094.8332609006688,372.8088536291005 1128.0489042003226,335.91914449240267" fill="none" stroke="#edc948" stroke-width="1"/>
-<line x1="1134.7372076296192" y1="341.9413199496324" x2="1101.5215643299655" y2="378.8310290863302" stroke="#edc948" stroke-width="1.5"/>
-<circle cx="1134.7372076296192" cy="341.9413199496324" r="3" fill="none" stroke="#edc948" stroke-width="1.3"/>
-<rect x="959.6666666666666" y="295" width="167" height="15" fill="#171717"/>
-<text x="963.6666666666666" y="306" font-size="9.5" fill="#edc948">1174 2B L NeuN-DAPI | plate 34</text>
-<rect x="434" y="442" width="257.3333333333333" height="146" rx="0" fill="#1b1b1b" stroke="#a55fbf" stroke-width="1.5"/>
-<ellipse cx="575.5333333333333" cy="532.52" rx="92.63999999999999" ry="49.64" fill="#3a3a3a"/>
-<ellipse cx="575.5333333333333" cy="535.44" rx="77.19999999999999" ry="39.42" fill="#4a4a4a"/>
-<polygon points="602.6662348265612,484.28720542453726 585.6883549118751,530.9335471203497 568.7738877377288,524.7771845404877 585.751767652415,478.1308428446752" fill="none" stroke="#a55fbf" stroke-width="1"/>
-<line x1="594.2090012394881" y1="481.20902413460624" x2="577.231121324802" y2="527.8553658304187" stroke="#a55fbf" stroke-width="1.5"/>
-<circle cx="594.2090012394881" cy="481.20902413460624" r="3" fill="none" stroke="#a55fbf" stroke-width="1.3"/>
-<rect x="437" y="445" width="151.1" height="15" fill="#171717"/>
-<text x="441" y="456" font-size="9.5" fill="#a55fbf">2087 3A L WFA-PV | plate 40</text>
-<rect x="695.3333333333333" y="442" width="257.3333333333333" height="146" rx="0" fill="#1b1b1b" stroke="#77ac30" stroke-width="1.5"/>
-<ellipse cx="836.8666666666666" cy="532.52" rx="92.63999999999999" ry="49.64" fill="#3a3a3a"/>
-<ellipse cx="836.8666666666666" cy="535.44" rx="77.19999999999999" ry="39.42" fill="#4a4a4a"/>
-<polygon points="826.648232347585,478.1308428446752 843.6261122622711,524.7771845404877 826.7116450881247,530.9335471203497 809.7337651734385,484.28720542453726" fill="none" stroke="#77ac30" stroke-width="1"/>
-<line x1="818.1909987605118" y1="481.20902413460624" x2="835.1688786751979" y2="527.8553658304187" stroke="#77ac30" stroke-width="1.5"/>
-<circle cx="818.1909987605118" cy="481.20902413460624" r="3" fill="none" stroke="#77ac30" stroke-width="1.3"/>
-<rect x="698.3333333333333" y="445" width="151.1" height="15" fill="#171717"/>
-<text x="702.3333333333333" y="456" font-size="9.5" fill="#77ac30">2087 3A R WFA-PV | plate 40</text>
-<rect x="956.6666666666666" y="442" width="257.3333333333333" height="146" rx="0" fill="#1b1b1b" stroke="#4dbeee" stroke-width="1.5"/>
-<ellipse cx="1098.2" cy="532.52" rx="92.63999999999999" ry="49.64" fill="#3a3a3a"/>
-<ellipse cx="1098.2" cy="535.44" rx="77.19999999999999" ry="39.42" fill="#4a4a4a"/>
-<polygon points="1068.3510957996775,485.9191444924026 1101.5667390993312,522.8088536291004 1088.190132240738,534.85320454356 1054.9744889410842,497.963495406862" fill="none" stroke="#4dbeee" stroke-width="1"/>
-<line x1="1061.6627923703809" y1="491.9413199496323" x2="1094.8784356700346" y2="528.8310290863302" stroke="#4dbeee" stroke-width="1.5"/>
-<circle cx="1061.6627923703809" cy="491.9413199496323" r="3" fill="none" stroke="#4dbeee" stroke-width="1.3"/>
-<rect x="959.6666666666666" y="445" width="167" height="15" fill="#171717"/>
-<text x="963.6666666666666" y="456" font-size="9.5" fill="#4dbeee">2087 4C L NeuN-DAPI | plate 46</text>
-<circle cx="1216" cy="268" r="10" fill="#d9480f"/>
-<text x="1216" y="272" font-size="11" fill="#fff" font-weight="600" text-anchor="middle">4</text>
+<rect x="426" y="292" width="796" height="302" rx="4" fill="#ffffff" stroke="#c9ced6" stroke-width="1"/>
+<text x="434" y="307" font-size="11.5" fill="#1f2937" font-weight="600">Images</text>
+<rect x="427" y="314" width="794" height="279" fill="#d1d5db"/>
+<rect x="434" y="320" width="257.3333333333333" height="132" rx="0" fill="#1b1b1b" stroke="#0072bd" stroke-width="3"/>
+<ellipse cx="575.5333333333333" cy="401.84000000000003" rx="92.63999999999999" ry="44.88" fill="#3a3a3a"/>
+<ellipse cx="575.5333333333333" cy="404.48" rx="77.19999999999999" ry="35.64" fill="#4a4a4a"/>
+<polygon points="606.6567337806775,362.47588730081355 585.5868500428468,402.1025752683222 569.693793371386,393.65208713817617 590.7636771092168,354.0253991706675" fill="none" stroke="#0072bd" stroke-width="1"/>
+<line x1="598.7102054449472" y1="358.25064323574054" x2="577.6403217071164" y2="397.8773312032492" stroke="#0072bd" stroke-width="1.5"/>
+<circle cx="598.7102054449472" cy="358.25064323574054" r="3" fill="none" stroke="#0072bd" stroke-width="1.3"/>
+<rect x="437" y="323" width="225.29999999999998" height="15" fill="#0072bd"/>
+<text x="441" y="334" font-size="9.5" fill="#101010" font-weight="600">1174 1A L WFA-PV | plate 28  (ROI target)</text>
+<rect x="695.3333333333333" y="320" width="257.3333333333333" height="132" rx="0" fill="#1b1b1b" stroke="#e8883a" stroke-width="1.5"/>
+<ellipse cx="836.8666666666666" cy="401.84000000000003" rx="92.63999999999999" ry="44.88" fill="#3a3a3a"/>
+<ellipse cx="836.8666666666666" cy="404.48" rx="77.19999999999999" ry="35.64" fill="#4a4a4a"/>
+<polygon points="821.636322890783,354.0253991706675 842.7062066286138,393.65208713817617 826.8131499571531,402.1025752683222 805.7432662193223,362.47588730081355" fill="none" stroke="#e8883a" stroke-width="1"/>
+<line x1="813.6897945550527" y1="358.25064323574054" x2="834.7596782928835" y2="397.8773312032492" stroke="#e8883a" stroke-width="1.5"/>
+<circle cx="813.6897945550527" cy="358.25064323574054" r="3" fill="none" stroke="#e8883a" stroke-width="1.3"/>
+<rect x="698.3333333333333" y="323" width="151.1" height="15" fill="#171717"/>
+<text x="702.3333333333333" y="334" font-size="9.5" fill="#e8883a">1174 1A R WFA-PV | plate 28</text>
+<rect x="956.6666666666666" y="320" width="257.3333333333333" height="132" rx="0" fill="#1b1b1b" stroke="#edc948" stroke-width="1.5"/>
+<ellipse cx="1098.2" cy="401.84000000000003" rx="92.63999999999999" ry="44.88" fill="#3a3a3a"/>
+<ellipse cx="1098.2" cy="404.48" rx="77.19999999999999" ry="35.64" fill="#4a4a4a"/>
+<polygon points="1137.9219432040209,371.17460171306175 1107.8913615906351,404.5269414804872 1094.5147547320419,392.4825905660278 1124.5453363454276,359.13025079860233" fill="none" stroke="#edc948" stroke-width="1"/>
+<line x1="1131.2336397747242" y1="365.15242625583204" x2="1101.2030581613385" y2="398.5047660232575" stroke="#edc948" stroke-width="1.5"/>
+<circle cx="1131.2336397747242" cy="365.15242625583204" r="3" fill="none" stroke="#edc948" stroke-width="1.3"/>
+<rect x="959.6666666666666" y="323" width="167" height="15" fill="#171717"/>
+<text x="963.6666666666666" y="334" font-size="9.5" fill="#edc948">1174 2B L NeuN-DAPI | plate 34</text>
+<rect x="434" y="456" width="257.3333333333333" height="132" rx="0" fill="#1b1b1b" stroke="#a55fbf" stroke-width="1.5"/>
+<ellipse cx="575.5333333333333" cy="537.84" rx="92.63999999999999" ry="44.88" fill="#3a3a3a"/>
+<ellipse cx="575.5333333333333" cy="540.48" rx="77.19999999999999" ry="35.64" fill="#4a4a4a"/>
+<polygon points="600.8754173561081,494.5274359869723 585.525553323652,536.7008408078439 568.6110861495058,530.5444782279819 583.9609501819618,488.37107340711026" fill="none" stroke="#a55fbf" stroke-width="1"/>
+<line x1="592.418183769035" y1="491.4492546970413" x2="577.0683197365789" y2="533.6226595179129" stroke="#a55fbf" stroke-width="1.5"/>
+<circle cx="592.418183769035" cy="491.4492546970413" r="3" fill="none" stroke="#a55fbf" stroke-width="1.3"/>
+<rect x="437" y="459" width="151.1" height="15" fill="#171717"/>
+<text x="441" y="470" font-size="9.5" fill="#a55fbf">2087 3A L WFA-PV | plate 40</text>
+<rect x="695.3333333333333" y="456" width="257.3333333333333" height="132" rx="0" fill="#1b1b1b" stroke="#77ac30" stroke-width="1.5"/>
+<ellipse cx="836.8666666666666" cy="537.84" rx="92.63999999999999" ry="44.88" fill="#3a3a3a"/>
+<ellipse cx="836.8666666666666" cy="540.48" rx="77.19999999999999" ry="35.64" fill="#4a4a4a"/>
+<polygon points="828.439049818038,488.37107340711026 843.788913850494,530.5444782279819 826.8744466763478,536.7008408078439 811.5245826438918,494.5274359869723" fill="none" stroke="#77ac30" stroke-width="1"/>
+<line x1="819.9818162309649" y1="491.4492546970413" x2="835.3316802634209" y2="533.6226595179129" stroke="#77ac30" stroke-width="1.5"/>
+<circle cx="819.9818162309649" cy="491.4492546970413" r="3" fill="none" stroke="#77ac30" stroke-width="1.3"/>
+<rect x="698.3333333333333" y="459" width="151.1" height="15" fill="#171717"/>
+<text x="702.3333333333333" y="470" font-size="9.5" fill="#77ac30">2087 3A R WFA-PV | plate 40</text>
+<rect x="956.6666666666666" y="456" width="257.3333333333333" height="132" rx="0" fill="#1b1b1b" stroke="#4dbeee" stroke-width="1.5"/>
+<ellipse cx="1098.2" cy="537.84" rx="92.63999999999999" ry="44.88" fill="#3a3a3a"/>
+<ellipse cx="1098.2" cy="540.48" rx="77.19999999999999" ry="35.64" fill="#4a4a4a"/>
+<polygon points="1071.8546636545725,495.13025079860233 1101.8852452679582,528.4825905660277 1088.508638409365,540.5269414804873 1058.4780567959792,507.17460171306175" fill="none" stroke="#4dbeee" stroke-width="1"/>
+<line x1="1065.1663602252759" y1="501.15242625583204" x2="1095.1969418386616" y2="534.5047660232575" stroke="#4dbeee" stroke-width="1.5"/>
+<circle cx="1065.1663602252759" cy="501.15242625583204" r="3" fill="none" stroke="#4dbeee" stroke-width="1.3"/>
+<rect x="959.6666666666666" y="459" width="167" height="15" fill="#171717"/>
+<text x="963.6666666666666" y="470" font-size="9.5" fill="#4dbeee">2087 4C L NeuN-DAPI | plate 46</text>
+<circle cx="1216" cy="296" r="10" fill="#d9480f"/>
+<text x="1216" y="300" font-size="11" fill="#fff" font-weight="600" text-anchor="middle">4</text>
 <rect x="426" y="600" width="796" height="134" rx="4" fill="#ffffff" stroke="#c9ced6" stroke-width="1"/>
 <text x="434" y="615" font-size="11.5" fill="#1f2937" font-weight="600">Profiles</text>
 <rect x="486" y="626" width="716" height="72" rx="0" fill="#fff" stroke="#6b7280" stroke-width="1"/>

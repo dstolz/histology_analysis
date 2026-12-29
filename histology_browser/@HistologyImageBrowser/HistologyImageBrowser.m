@@ -90,14 +90,19 @@ classdef HistologyImageBrowser < handle
         ChannelDropDown matlab.ui.control.DropDown
         PreviousChannelButton matlab.ui.control.Button
         NextChannelButton matlab.ui.control.Button
-        ColormapLabel matlab.ui.control.Label
-        ColormapDropDown matlab.ui.control.DropDown
         ContrastButton matlab.ui.control.Button
+        PercentileLabel matlab.ui.control.Label
         LowPercentileField matlab.ui.control.NumericEditField
         HighPercentileField matlab.ui.control.NumericEditField
         MaxTilesField matlab.ui.control.NumericEditField
 
         BackgroundDropDown matlab.ui.control.DropDown
+
+        % The Colors row, and in it a label and a list for each channel, by
+        % page. SYNCCOLORMAPCONTROLS adds them as a selection first needs them.
+        ColorRow matlab.ui.container.GridLayout
+        ColormapLabels matlab.ui.control.Label
+        ColormapDropDowns matlab.ui.control.DropDown
 
         ShowRoiCheck matlab.ui.control.CheckBox
         ShowBandCheck matlab.ui.control.CheckBox
@@ -243,10 +248,11 @@ classdef HistologyImageBrowser < handle
         % one it finds while it has a .czi open.
         PixelSizes = []             % containers.Map, by MEASUREKEY.
 
-        % Colormap of each channel, by page. SETCOLORMAP is the one writer
-        % while the app runs, and PAGECOLORMAP the reader: a page past the end
-        % of the list is drawn in the first one's. The Colormap list shows one
-        % of these at a time, the one COLORMAPPAGE names.
+        % Colormap of each channel, by page: one of COLORMAPNAMES or
+        % SOLIDNAMES. SETCOLORMAP is the one writer while the app runs, and
+        % PAGECOLORMAP the reader, which also answers for a page past the end
+        % of the list. CHANNELCOLORS turns them into the color a channel has
+        % in the merge, in its histogram and in its trace.
         Colormaps (1,:) string = "gray"
 
         % Colormaps last chosen for each stain, kept as parallel lists: the
@@ -572,11 +578,30 @@ classdef HistologyImageBrowser < handle
         ProfileChannelsNames = ["Channel 1", "All, one plot", "All, separate"]
         ProfileChannelsCodes = ["first", "overlay", "separate"]
 
-        % Colors the merge gives the first four channels, in page order. Green
-        % then magenta is the usual two-marker fluorescence pairing and stays
-        % readable under the commonest color vision deficiencies. The Adjust
-        % Contrast window draws each channel's histogram in the same color.
-        MergeColors = [0 1 0; 1 0 1; 0 1 1; 1 1 0]
+        % What a channel can be drawn in: a map of many colors, or a solid
+        % color, which runs from black to that color. These names are what is
+        % saved, joined by commas, so none of them may hold one. The first map
+        % is what a channel nobody has set is drawn in.
+        ColormapNames = ["gray", "bone", "hot", "parula", "turbo"]
+        SolidNames = ["red", "orange", "yellow", "green", "cyan", ...
+            "sky blue", "blue", "purple", "magenta", "pink"]
+        SolidColors = [1 0 0; 1 0.5 0; 1 1 0; 0 1 0; 0 1 1; ...
+            0.2 0.6 1; 0 0 1; 0.6 0.2 1; 1 0 1; 1 0.4 0.7]
+
+        % Solid colors for the channels that have none of their own, in page
+        % order; ASSIGNCOLORS gives them out. Green then magenta is the usual
+        % two-marker fluorescence pairing and stays readable under the
+        % commonest color vision deficiencies.
+        AutoColors = ["green", "magenta", "cyan", "yellow", "orange", ...
+            "blue", "red", "purple", "pink", "sky blue"]
+
+        % Channels the merge adds up, from the first. With more of them the
+        % colors run together into white.
+        MaxMergedChannels = 4
+
+        % Channels the Colors row has room for a list each. The Colormap menus
+        % have every channel.
+        MaxColorLists = 6
 
         % The contrast choices the Adjust Contrast window offers, and their
         % stored codes, written as parallel arrays like the others here.
@@ -828,7 +853,9 @@ classdef HistologyImageBrowser < handle
 
         attachContextMenu(obj, ax, kind)  % Give an axes and its contents a right-click menu.
 
-        menu = buildColormapMenu(obj, parent, pageOf)  % Add a submenu that sets one channel's colormap.
+        menu = buildColormapMenu(obj, parent, pagesOf)  % Add a submenu that sets channels' colormaps.
+
+        syncColormapControls(obj)       % Show every channel's colormap in its own list.
 
         renderProfilePlot(obj, ax)      % Draw profiles for the current selection.
 
@@ -1595,7 +1622,7 @@ classdef HistologyImageBrowser < handle
             % carry a contrast change and an overlay change together, and the
             % restretch on its own would leave the overlay as it was.
 
-            % A change of channel changes whose colormap the list is showing.
+            % The merge offers other colormaps than a channel on its own does.
             obj.syncColormapControls();
 
             obj.savePreferences();
@@ -1791,9 +1818,9 @@ classdef HistologyImageBrowser < handle
             callback(control, []);
         end
 
-        function onColormapChanged(obj)
-            % Take a new colormap for the channel the list is showing.
-            obj.setColormap(obj.colormapPage(), string(obj.ColormapDropDown.Value));
+        function onColormapChanged(obj, page)
+            % Take a new colormap for one channel from its own list.
+            obj.setColormap(page, string(obj.ColormapDropDowns(page).Value));
         end
 
         function setColormap(obj, page, name)
@@ -1807,10 +1834,6 @@ classdef HistologyImageBrowser < handle
                 name (1,1) string
             end
 
-            if isnan(page)
-                return
-            end
-
             nPages = max([numel(obj.Colormaps), obj.listedChannels(), page]);
             names = arrayfun(@(p) obj.pageColormap(p), 1:nPages);
             names(page) = name;
@@ -1821,20 +1844,91 @@ classdef HistologyImageBrowser < handle
         end
 
         function name = pageColormap(obj, page)
-            % Name of the colormap one channel is drawn in.
-            name = obj.Colormaps(1);
+            % Name of the colormap one channel is drawn in. A channel past the
+            % end of the list takes the first one's, which is how sessions
+            % before each channel had its own saved it -- except a solid
+            % color, which says whose channel it is and is no other one's.
 
             if page <= numel(obj.Colormaps)
                 name = obj.Colormaps(page);
+                return
+            end
+
+            name = obj.Colormaps(1);
+
+            if HistologyImageBrowser.isSolidColor(name)
+                name = HistologyImageBrowser.ColormapNames(1);
             end
         end
 
+        function [items, names] = colormapChoices(obj, page)
+            % What one channel can be drawn in, as its list on the Colors row
+            % and the Colormap menus offer it: the text of each choice, and
+            % the name SETCOLORMAP takes for it.
+            %
+            % The merge adds solid colors up, so a map of many colors would
+            % change nothing there. One "auto" choice stands in for all of
+            % them, and says which color the channel is given without one of
+            % its own. The map it has when it is drawn alone is left as it is.
+
+            solids = HistologyImageBrowser.SolidNames;
+
+            if ~isequal(obj.ChannelDropDown.Value, "merge")
+                names = [HistologyImageBrowser.ColormapNames, solids];
+                items = names;
+                return
+            end
+
+            map = obj.pageColormap(page);
+
+            if HistologyImageBrowser.isSolidColor(map)
+                map = HistologyImageBrowser.ColormapNames(1);
+            end
+
+            names = [map, solids];
+            items = ["auto (" + obj.channelColorNames(page, page) + ")", solids];
+        end
+
+        function names = channelColorNames(obj, pages, unset)
+            % Name of the color each channel goes by (CHANNELCOLORS). UNSET is
+            % a channel to take as having no solid color of its own, which
+            % answers with the one it would be given instead.
+
+            arguments
+                obj
+                pages (1,:) double
+                unset (1,:) double = zeros(1, 0)
+            end
+
+            nPages = max([obj.listedChannels(), pages]);
+            maps = arrayfun(@(page) obj.pageColormap(page), 1:nPages);
+            maps(unset) = HistologyImageBrowser.ColormapNames(1);
+
+            names = HistologyImageBrowser.assignColors(maps);
+            names = names(pages);
+        end
+
+        function colors = channelColors(obj, pages)
+            % Color each channel goes by wherever channels are told apart by
+            % color, one row per page: in the merge, and darkened by
+            % CHANNELPLOTCOLORS in the Adjust Contrast window's histogram and
+            % in the profile plot. It is the solid color the channel is drawn
+            % in, so a channel given another one is in it everywhere.
+            colors = HistologyImageBrowser.solidColor(obj.channelColorNames(pages));
+        end
+
+        function colors = channelPlotColors(obj, pages)
+            % CHANNELCOLORS for a white plot, on which the colors that glow on
+            % a black tile would wash out.
+            colors = 0.75 * obj.channelColors(pages);
+        end
+
         function cmap = tileColormap(obj, page)
-            % Colors a tile is drawn in, two tinted ramps included. PAGE is
-            % the channel it is fixed to, or NaN to follow the Channel list.
+            % Colors a tile is drawn in. PAGE is the channel it is fixed to,
+            % or NaN to follow the Channel list.
 
             if isnan(page)
-                page = obj.colormapPage();
+                page = obj.markedPage();
             end
 
             % The merge is in color already, so what its axes holds is unseen.
@@ -1843,22 +1937,18 @@ classdef HistologyImageBrowser < handle
             end
 
             name = obj.pageColormap(page);
-            ramp = linspace(0, 1, 256)';
 
-            switch name
-                case "green"
-                    cmap = [zeros(256, 1), ramp, zeros(256, 1)];
-                case "magenta"
-                    cmap = [ramp, zeros(256, 1), ramp];
-                otherwise
-                    cmap = feval(char(name), 256);
+            if HistologyImageBrowser.isSolidColor(name)
+                cmap = HistologyImageBrowser.colorRamp(HistologyImageBrowser.solidColor(name));
+            else
+                cmap = feval(char(name), 256);
             end
         end
 
-        function page = colormapPage(obj)
-            % Channel the Colormap list acts on: the one shown, or side by
+        function page = markedPage(obj)
+            % Channel the contrast controls act on: the one shown, or side by
             % side the one last clicked, which is the one with the ROI
-            % handles. NaN for the merge, which has colors of its own.
+            % handles. NaN for the merge, which shows several at once.
 
             page = NaN;
 
@@ -1869,43 +1959,21 @@ classdef HistologyImageBrowser < handle
             end
         end
 
-        function page = clickedPage(obj)
-            % Channel of the tile last right-clicked, for its menu to act on.
-            page = HistologyImageBrowser.tilePage(obj.ContextAxes);
+        function pages = clickedPages(obj)
+            % Channels in the tile last right-clicked, for its menu to act on:
+            % the one it is fixed to or the Channel list has it show, or every
+            % one the merge adds up.
 
-            if isnan(page)
-                page = obj.colormapPage();
-            end
-        end
+            pages = HistologyImageBrowser.tilePage(obj.ContextAxes);
 
-        function syncColormapControls(obj)
-            % Show the colormap of the channel the list acts on, and say
-            % beside it which channel that is when there are several.
-
-            page = obj.colormapPage();
-            control = obj.ColormapDropDown;
-            control.Enable = matlab.lang.OnOffSwitchState(~isnan(page));
-            obj.ColormapLabel.Text = "Colormap";
-
-            if isnan(page)
-                control.Tooltip = "The merge has colors of its own. Show one channel, " + ...
-                    "or the channels side by side, to set a colormap.";
-                return
+            if isnan(pages)
+                pages = obj.markedPage();
             end
 
-            control.Value = obj.pageColormap(page);
-            remembered = "The choice is remembered for the stain on screen and comes back with it.";
-
-            if isscalar(obj.listedChannels())
-                control.Tooltip = "Colormap for single channel images. " + remembered;
-                return
+            if isnan(pages)
+                pages = obj.listedChannels();
+                pages = pages(1:min(end, HistologyImageBrowser.MaxMergedChannels));
             end
-
-            % No wider than "Colormap", because the row has no width to spare.
-            obj.ColormapLabel.Text = sprintf("Ch %d map", page);
-            control.Tooltip = "Colormap of " + obj.channelLabel(page) + ". Each channel has " + ...
-                "its own. With the channels side by side, click a channel to set its " + ...
-                "colormap here, or right-click it. " + remembered;
         end
 
         function S = contrastSettings(obj)
@@ -1943,7 +2011,7 @@ classdef HistologyImageBrowser < handle
             end
 
             chosen = channels;
-            page = obj.colormapPage();
+            page = obj.markedPage();
 
             if ~isnan(page)
                 chosen = channels([channels.Page] == page);
@@ -2131,7 +2199,8 @@ classdef HistologyImageBrowser < handle
         function updateContrastControls(obj)
             % Show the percentiles of the channel the fields act on
             % (CONTRASTCHANNEL), or for all channels those of the first, and
-            % grey them while that channel has a fixed range.
+            % grey them while that channel has a fixed range. With several
+            % channels the label before them says which one that is.
             % They still hold the percentiles, ready for a return to Auto, but
             % a field that could be typed into while changing nothing would be
             % the one place on the panel that lied about the picture. The
@@ -2154,9 +2223,18 @@ classdef HistologyImageBrowser < handle
                 end
             end
 
-            if key ~= "all" && numel(obj.listedChannels()) > 1
-                where = " in " + HistologyImageBrowser.channelKeyName(key);
+            whose = "";
+
+            if numel(obj.listedChannels()) > 1
+                whose = "All";
+
+                if key ~= "all"
+                    where = " in " + HistologyImageBrowser.channelKeyName(key);
+                    whose = replace(HistologyImageBrowser.channelKeyName(key), "channel", "Ch");
+                end
             end
+
+            obj.PercentileLabel.Text = whose;
 
             state = matlab.lang.OnOffSwitchState(S.Mode ~= "fixed");
             obj.LowPercentileField.Value = S.Percentiles(1);
@@ -2184,7 +2262,7 @@ classdef HistologyImageBrowser < handle
         function pages = displayPages(obj, imagePath)
             % Pages of one file a section draws: the channel chosen, every
             % page when they are side by side, or for the merge every page up
-            % to the four MERGECOLORS has colors for.
+            % to MAXMERGEDCHANNELS.
             % The tiles draw them, and the pooled contrast and the Adjust
             % Contrast window's histogram measure them, so all three take the
             % same pages from the same file.
@@ -2199,7 +2277,7 @@ classdef HistologyImageBrowser < handle
             pages = 1:HistologyImageBrowser.countPages(imagePath);
 
             if ~obj.channelsSplit()
-                pages = pages(1:min(end, size(HistologyImageBrowser.MergeColors, 1)));
+                pages = pages(1:min(end, HistologyImageBrowser.MaxMergedChannels));
             end
         end
 
@@ -2336,7 +2414,8 @@ classdef HistologyImageBrowser < handle
             end
 
             % Several pages are told apart by color, whether they are merged
-            % in one tile or side by side.
+            % in one tile or side by side. One on its own is in color when it
+            % is drawn in a solid one, and gray under a map of many colors.
             several = ~isnumeric(obj.ChannelDropDown.Value);
             gray = [0.30 0.30 0.30];
             colors = [0.85 0.10 0.10; 0.10 0.60 0.10; 0.10 0.25 0.90];
@@ -2360,12 +2439,9 @@ classdef HistologyImageBrowser < handle
                 elseif nPlanes == 3
                     channels(end + 1) = struct(Key = keys, Name = "RGB, colors together", ...
                         Color = gray, Page = page, Plane = 0); %#ok<AGROW>
-                elseif several
-                    % Darkened from the merge's own colors, which are drawn on
-                    % black in the tiles and would wash out on a white plot.
+                elseif several || HistologyImageBrowser.isSolidColor(obj.pageColormap(page))
                     channels(end + 1) = struct(Key = keys, Name = obj.channelLabel(page), ...
-                        Color = HistologyImageBrowser.channelColors(page), ...
-                        Page = page, Plane = 0); %#ok<AGROW>
+                        Color = obj.channelPlotColors(page), Page = page, Plane = 0); %#ok<AGROW>
                 else
                     channels(end + 1) = struct(Key = keys, Name = obj.channelLabel(page), ...
                         Color = gray, Page = page, Plane = 0); %#ok<AGROW>
@@ -2779,15 +2855,15 @@ classdef HistologyImageBrowser < handle
 
             names = obj.stainColormap(stains);
 
-            if isempty(names) || ~all(ismember(names, string(obj.ColormapDropDown.Items)))
+            if isempty(names) || ~all(HistologyImageBrowser.isColormap(names))
                 return
             end
 
             obj.Colormaps = names;
             obj.syncColormapControls();
 
-            % Set behind the dropdown's back, so nothing else will tell the
-            % menu that the checked colormap moved.
+            % Set behind the lists' back, so nothing else will tell the menus
+            % that the checked colormaps moved.
             obj.syncDisplayMenu();
         end
 
@@ -4122,15 +4198,55 @@ classdef HistologyImageBrowser < handle
             colors = hsv2rgb(hsv);
         end
 
-        function colors = channelColors(pages)
-            % One color per channel, for a plot whose traces are channels.
-            % The merge's own colors, darkened to read on a white plot as the
-            % Adjust Contrast window darkens them for its histograms, so a
-            % channel is the same color in the merge, the histogram and here.
-            % Channels past the merge's four get colors unlike those.
-            colors = [0.75 * HistologyImageBrowser.MergeColors; ...
-                0.85 0.33 0.10; 0.20 0.30 0.85; 0.45 0.45 0.45];
-            colors = colors(mod(pages(:) - 1, size(colors, 1)) + 1, :);
+        function tf = isColormap(names)
+            % True for each name a channel can be drawn in.
+            tf = ismember(names, [HistologyImageBrowser.ColormapNames, ...
+                HistologyImageBrowser.SolidNames]);
+        end
+
+        function tf = isSolidColor(names)
+            % True for each colormap that runs from black to one color.
+            tf = ismember(names, HistologyImageBrowser.SolidNames);
+        end
+
+        function colors = solidColor(names)
+            % The solid colors of these names, one row each.
+            [~, index] = ismember(names, HistologyImageBrowser.SolidNames);
+            colors = HistologyImageBrowser.SolidColors(index, :);
+        end
+
+        function cmap = colorRamp(color)
+            % Colormap that runs from black to one color.
+            cmap = linspace(0, 1, 256)' .* color;
+        end
+
+        function names = assignColors(maps)
+            % One solid color for each channel of an image, from the colormaps
+            % the channels are drawn in (MAPS, in page order).
+            %
+            % A solid color is its channel's own. Every other channel is given
+            % the one of AUTOCOLORS for its place, or when another channel was
+            % given that, the first that none has. So two channels left alone
+            % are green and magenta, and making the second one green turns the
+            % first magenta rather than both green.
+
+            auto = HistologyImageBrowser.AutoColors;
+            inPlace = auto(mod((1:numel(maps)) - 1, numel(auto)) + 1);
+
+            names = maps;
+            unset = ~HistologyImageBrowser.isSolidColor(maps);
+            keeps = unset & ~ismember(inPlace, maps(~unset));
+            names(keeps) = inPlace(keeps);
+
+            for page = find(unset & ~keeps)
+                free = setdiff(auto, names, "stable");
+
+                if isempty(free)
+                    free = inPlace(page);
+                end
+
+                names(page) = free(1);
+            end
         end
 
         function color = tileColor(ax, fallback)

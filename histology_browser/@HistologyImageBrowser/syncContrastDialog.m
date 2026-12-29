@@ -10,14 +10,16 @@ function syncContrastDialog(obj, options)
 % the first tile when nobody has clicked one -- because a histogram pooled over
 % a dozen sections would show a shape belonging to none of them, and under
 % "Each tile" its black and white would be no tile's either. It has one series
-% per channel of that tile (TILECHANNELS): one gray for a single channel or a
-% composite kept in balance, one color per channel of the merge or per color of
-% a composite stretched separately. Each series' lines are the points that
-% channel is drawn with now, and its dashed curve the mapping they make with
-% the gamma. The channel Black and White are set for is drawn in front, the
-% others faded behind it. Counting the pixels is the costly part, so it is
-% redone only when the tile, the channel or the RGB handling changes; dragging
-% a slider moves the lines over the counts already made.
+% per channel of that tile (TILECHANNELS), in the color the channel goes by, or
+% per color of a composite stretched separately; a single channel in a map of
+% many colors and a composite kept in balance are gray. Each series' lines are
+% the points that channel is drawn with now, and its dashed curve the mapping
+% they make with the gamma. The channel Black and White are set for is drawn in
+% front, the others faded behind it, and the strip under the axis is the color
+% every intensity of that channel is drawn in, whatever its colormap. Counting
+% the pixels is the costly part, so it is redone only when the tile, the
+% channel, its colormap or the RGB handling changes; dragging a slider moves the
+% lines over the counts already made.
 %
 % Name-value arguments
 %   Live: True during a slider drag. The sliders themselves are left alone, so
@@ -106,7 +108,8 @@ ui.AutoButton.Enable = matlab.lang.OnOffSwitchState(~auto);
 ui.Header.Text = source.Header;
 ui.StainNote.Text = obj.contrastStainNote();
 
-draw_histogram(ui, limits, gammas, sliderLimits, chosen);
+ramps = arrayfun(@(s) {drawn_colors(obj, s)}, ui.Series);
+draw_histogram(ui, limits, gammas, sliderLimits, chosen, ramps);
 
 end
 
@@ -137,7 +140,7 @@ chosen = ui.Channel;
 
 if ~ismember(chosen, data)
     chosen = data(min(2, numel(data)));
-    clicked = [series.Page] == obj.colormapPage();
+    clicked = [series.Page] == obj.markedPage();
 
     if any(clicked)
         chosen = series(find(clicked, 1)).Key;
@@ -183,8 +186,9 @@ source.Stem = stem;
 source.ImagePath = imagePath;
 
 % The key covers the selection, the rendition and the channel, which is
-% everything that decides which pixels are counted; the RGB handling decides
-% whether a composite is counted as one series or three.
+% everything that decides which pixels are counted, and the colormaps, which
+% decide the colors of the series; the RGB handling decides whether a composite
+% is counted as one series or three.
 source.Key = obj.channelRenderKey() + "|" + stem + "|" + S.Rgb;
 
 label = tile_label(obj, stem);
@@ -331,11 +335,27 @@ end
 
 end
 
-function draw_histogram(ui, limits, gammas, xLimits, chosen)
-%DRAW_HISTOGRAM Draw the counts, the black and white lines, and the curve.
+function ramp = drawn_colors(obj, s)
+%DRAWN_COLORS The colors one curve's pixels are drawn in, from black to white.
+
+if s.Plane > 0
+    ramp = HistologyImageBrowser.colorRamp(double(1:3 == s.Plane));
+elseif s.Key == "rgb"
+    ramp = gray(256);
+elseif isequal(obj.ChannelDropDown.Value, "merge")
+    ramp = HistologyImageBrowser.colorRamp(obj.channelColors(s.Page));
+else
+    ramp = obj.tileColormap(s.Page);
+end
+
+end
+
+function draw_histogram(ui, limits, gammas, xLimits, chosen, ramps)
+%DRAW_HISTOGRAM Draw the counts, the black and white lines, the curve, and the
+% strip of colors under them.
 % The channel the sliders are for is drawn last and in full; the others are
-% faded behind it, so it is plain which lines a drag will move. Under All
-% channels every one is drawn in full.
+% faded behind it, so it is plain which lines a drag will move, and have no
+% strip. Under All channels every one is drawn in full, with a strip each.
 
 ax = ui.Axes;
 cla(ax);
@@ -354,6 +374,9 @@ x = linspace(xLimits(1), xLimits(2), 256);
 
 inFront = chosen == "all" | [ui.Series.Key] == chosen;
 [~, order] = sort(inFront);
+
+% Where the axes ends: under the last strip, or at the foot of the histogram.
+bottom = 0;
 
 for iSeries = order
     s = ui.Series(iSeries);
@@ -379,16 +402,35 @@ for iSeries = order
         continue
     end
 
-    plot(ax, x, HistologyImageBrowser.applyContrast(x, L, gammas(iSeries)), ...
-        Color = color, LineStyle = "--", LineWidth = width - 0.25);
+    mapped = HistologyImageBrowser.applyContrast(x, L, gammas(iSeries));
+    plot(ax, x, mapped, Color = color, LineStyle = "--", LineWidth = width - 0.25);
     xline(ax, L, Color = color, LineWidth = width);
+
+    if inFront(iSeries)
+        bottom = draw_strip(ax, x, ramps{iSeries}(1 + round(255 * mapped), :), bottom);
+    end
 end
 
 hold(ax, "off");
 
 ax.XLim = xLimits;
-ax.YLim = [0 1.05];
+ax.YLim = [bottom, 1.05];
 ax.YTick = [];
+
+end
+
+function bottom = draw_strip(ax, x, colors, bottom)
+%DRAW_STRIP Draw a band of one color per intensity under what is drawn already.
+% Returns where the band ends. The histogram is one unit high.
+
+height = 0.08;
+top = bottom - 0.02;
+bottom = top - height;
+
+% An image is placed by the centers of its pixels, and one of a single row has no
+% height of its own, so the band is two rows.
+image(ax, XData = x([1 end]), YData = [bottom + height / 4, top - height / 4], ...
+    CData = repmat(reshape(colors, 1, [], 3), 2, 1), Tag = "contrastStrip");
 
 end
 

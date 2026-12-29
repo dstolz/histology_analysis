@@ -126,7 +126,8 @@ The controls are grouped in rows, each named on the left. The groups are the sam
 
 | Group | Controls |
 |---|---|
-| **Image** | Rendition: `Projection`, `Mid plane`, `Composite`, `Raw`. **Channel**, with an arrow either side to step through them: see [Comparing channels](#comparing-channels). **Colormap** of the channel shown: `gray`, `bone`, `hot`, `parula`, `turbo`, `green`, `magenta`; see [A colormap for each channel](#a-colormap-for-each-channel). **Contrast...** (Ctrl+Shift+C) opens the [Adjust Contrast window](#adjust-contrast-window); the two fields after it are the lower and upper percentile, default 0.5% and 99.7%, of the channel **Colormap** acts on, or of every channel of a merge. **Background** of the image panel. **Max tiles** (12). |
+| **Image** | Rendition: `Projection`, `Mid plane`, `Composite`, `Raw`. **Channel**, with an arrow either side to step through them: see [Comparing channels](#comparing-channels). **Contrast...** (Ctrl+Shift+C) opens the [Adjust Contrast window](#adjust-contrast-window); the two fields after it are the lower and upper percentile, default 0.5% and 99.7%, of the channel named before them: the one shown, or side by side the one you last clicked. On a merge they are for `All`. **Background** of the image panel. **Max tiles** (12). |
+| **Colors** | A list for each channel, up to six, with the channel's name before it. Each sets what that channel is drawn in: `gray`, `bone`, `hot`, `parula` or `turbo`, or one of ten solid colors, `red`, `orange`, `yellow`, `green`, `cyan`, `sky blue`, `blue`, `purple`, `magenta` and `pink`. See [A colormap for each channel](#a-colormap-for-each-channel). |
 | **Overlays** | **Line ROI** (Ctrl+1), **Sampling band** (Ctrl+2), **Shade ROI** by intensity (Ctrl+3), **Band grid**, **Brain surface** (Ctrl+4), **Scale bar** (on by default). At the right end: **Open in Figure** (Ctrl+O), **Export View** (Ctrl+P), **Export Data...** (Ctrl+Shift+E), **Open in Fiji** (Ctrl+Shift+O). |
 | **Profiles** | **Position** of the profile plot (`Below images`, `Above images`, `Left of images`, `Right of images`, `Hidden`, `Profiles only`). **Size %**: the plot's share (default 33). **Channels**: `Channel 1`, `All, one plot` (default), `All, separate`. **Normalize** and **over** (`Each trace` / `All traces`). **Distance**: `As measured`, `From line start`, `Percent of line`, `From brain surface`. |
 | **ROI** | **ROI** selector for sections with several ROIs. **Add ROI** (Ctrl+N). **Name ROIs...** **Edit ROI** (Ctrl+E), **Width px** (the width of the ROI being edited, or else of new lines), **Draw Line** (Ctrl+D), **Save ROI** (Ctrl+S), **Revert** (Ctrl+Z). The line below lists the section's ROIs and says what the buttons will act on. |
@@ -160,14 +161,26 @@ on its tile instead of showing another one.
 #### A colormap for each channel
 
 Every channel (page) of an image has a colormap of its own, so WFA can be green and PV magenta.
+The **Colors** row has a list for each channel, so you can set any of them at any time, without
+showing that channel or clicking its tile first. The same choices are under **Display > Colormap**,
+which also has any channel after the sixth, and under **Colormap** on a tile's right-click menu for
+the channels that tile shows.
 
-- **One channel shown:** **Colormap** sets that channel's. Step to the next one and set its.
-- **Side by side:** click a channel, then choose its **Colormap**. Or right-click the channel and
-  choose from **Colormap** there.
+- **A solid color** runs from black to that color, and it is the channel's color everywhere: in its
+  tile, in the merge, in the histogram of the [Adjust Contrast window](#adjust-contrast-window) and
+  in the [profile plot](#5--profiles-intensity-along-each-line) of one section. The channel's list
+  is filled with it.
+- **`gray`, `bone`, `hot`, `parula` and `turbo`** are for looking at a channel by itself. The merge,
+  the histogram and the profile plot need one color for each channel, so there such a channel is
+  given one: green for the first, magenta for the second, then cyan and yellow. A color you have
+  chosen for another channel is skipped, so no two channels are given the same one.
 
-When an image has several channels, the label beside the list says which one it sets (`Ch 2 map`).
-The merge has fixed colors of its own, so the list is off while it is shown. Like the contrast, the
-colormaps are remembered for the stain on screen and come back when it is selected.
+While the merge is shown, each list has the solid colors and `auto`, which names the color the
+channel is given when you choose none, as in `auto (green)`. The merge adds up the first four
+channels. A composite keeps the colors it was exported with.
+
+Like the contrast, the colormaps are remembered for the stain on screen and come back when it is
+selected.
 
 #### Adjust Contrast window
 
@@ -178,7 +191,7 @@ and the tiles follow a slider while you drag it.
 
 | Control | What it does |
 |---|---|
-| **Histogram** | Pixels of the marked tile, on a log scale. Click another tile to see its histogram. Solid lines are the black and white points that tile is drawn with; the dashed curve is how intensities map to the screen. A merge, channels side by side, or a composite stretched color by color, gets a histogram, a curve and a pair of lines for each channel, in that channel's color. The channel chosen under **Channel** is drawn in front. |
+| **Histogram** | Pixels of the marked tile, on a log scale. Click another tile to see its histogram. Solid lines are the black and white points that tile is drawn with; the dashed curve is how intensities map to the screen. A merge, channels side by side, or a composite stretched color by color, gets a histogram, a curve and a pair of lines for each channel, in [that channel's color](#a-colormap-for-each-channel). The channel chosen under **Channel** is drawn in front. The strip under the histogram shows the color each intensity of that channel is drawn in. |
 | **Channel** | Which channel the controls below are for: one channel of a merge or of a side by side view, one color of a composite stretched color by color, or **All channels**. The other channels stay as they are. With several channels it starts on the first, or side by side on the one you last clicked. Side by side, clicking a channel chooses it here, and choosing it here is the same as clicking it. Greyed when the tile has only one. |
 | **Black**, **White** | A **fixed range**, in image units, for the chosen channel, the same in every tile, so sections are compared on the same scale. The first move starts from the picture on screen. |
 | **Gamma** | Applied after black and white: `out = in ^ gamma`. Below 1 brings up faint staining, above 1 pushes it down. Black and white stay put. Default 1. |

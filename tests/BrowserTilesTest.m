@@ -369,9 +369,7 @@ classdef BrowserTilesTest < BrowserTestCase
             testCase.assertTrue(BrowserTilesTest.isLive(app.SurfaceEditor), "The mark has no handle");
             before = app.SurfaceEditor;
 
-            maps = string(app.ColormapDropDown.Items);
-            app.ColormapDropDown.Value = maps(find(maps ~= string(app.ColormapDropDown.Value), 1));
-            app.onColormapChanged();
+            app.setColormap(1, "hot");
 
             testCase.assertFalse(isvalid(before), "The colormap did not redraw the tiles");
             testCase.verifyTrue(BrowserTilesTest.isLive(app.RoiEditor), "The line lost its handles");

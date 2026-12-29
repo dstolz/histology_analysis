@@ -27,8 +27,8 @@ function targeted = setRoiTarget(obj, stem, page)
 %       rather than quietly accepted and then ignored by ACTIVEROISTEM.
 %   page: Channel of the tile, when the channels are side by side. The ROI
 %       handles go on that tile, moving there if an edit is already open, and
-%       the colormap and contrast controls act on that channel. NaN leaves
-%       them where they are.
+%       the contrast controls act on that channel. NaN leaves them where they
+%       are.
 %
 % Returns
 %   targeted: True when the ROI controls now act on this section, including
@@ -117,8 +117,7 @@ end
 
 obj.RoiTargetPage = page;
 
-% The Colormap list and the percentiles act on the channel that was clicked.
-obj.syncColormapControls();
+% The percentiles act on the channel that was clicked.
 obj.syncContrastControls();
 
 tiles = obj.sectionTiles(stem);
