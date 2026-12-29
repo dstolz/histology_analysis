@@ -72,6 +72,13 @@ suppressPackageStartupMessages({
   library(splines)
 })
 
+# Above 3000 observations emmeans drops the degrees of freedom, and then names its
+# confidence limits asymp.LCL/asymp.UCL instead of lower.CL/upper.CL. Model 3 (one
+# row per depth bin) passes that at 63 trained sections. With this limit lifted it
+# gets Satterthwaite df, as in its ANOVA table; emmeans still prints a note that
+# the Kenward-Roger df, which the smaller models get, were not computed.
+emm_options(lmerTest.limit = Inf)
+
 DATA_DIR <- "D:/GM6001_HISTOLOGY"
 FIG_DIR  <- file.path(DATA_DIR, "R_figures")
 dir.create(FIG_DIR, showWarnings = FALSE, recursive = TRUE)
