@@ -92,7 +92,14 @@ if obj.RoiEditCreated
     return
 end
 
-obj.setStatus("%s%s Save ROI writes it to disk.", drew, surface_note(obj, detected));
+message = drew + surface_note(obj, detected) + " Save ROI writes it to disk.";
+note = other_image_note(obj);
+
+if note == ""
+    obj.setStatus(message);
+else
+    obj.setWarning(message + " " + note);
+end
 
 end
 

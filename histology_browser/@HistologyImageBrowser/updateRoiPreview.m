@@ -11,6 +11,9 @@ function updateRoiPreview(obj)
 % the width) and the image it was measured from (imagePath and fingerprint), so
 % a save can tell whether it is the profile it would write, and
 % record the image as it was when this was measured.
+%
+% When the image the ROI's files are named for is missing, the line is measured on
+% another one, and imageNote says so for the plot and the status bar.
 
 obj.RoiPreview = struct();
 
@@ -39,6 +42,22 @@ P.pixelSizeSource = M.pixelSizeSource;
 P.measuredLine = [geometry.x1, geometry.y1, geometry.x2, geometry.y2, geometry.strokeWidth];
 P.imagePath = M.imagePath;
 P.fingerprint = M.fingerprint;
+P.imageNote = image_note(obj, row, M.imagePath);
 obj.RoiPreview = P;
+
+end
+
+function note = image_note(obj, row, imagePath)
+%IMAGE_NOTE Name the image measured when it is not the ROI's own, "" when it is.
+
+note = "";
+[~, ownIsMissing] = edited_roi_image(obj, row);
+
+if ownIsMissing
+    info = parse_histology_filename(imagePath, pattern = obj.FilenamePattern);
+    names = dictionary(["proj", "mid", "composite"], ["projection", "mid plane", "composite image"]);
+    note = "Measured on the " + lookup(names, info.variant, FallbackValue = info.variant + " image") ...
+        + ", because the image the ROI's files are named for is missing";
+end
 
 end

@@ -27,13 +27,15 @@ function P = readProfile(obj, row, key)
 %
 % Returns
 %   P: Struct with fields hasData, distance, unit, intensity, surface,
-%      surfaceSource, surfaceMessage, roiKey, roiLabel, source, and message.
+%      surfaceSource, surfaceMessage, roiKey, roiLabel, source, imageNote, and
+%      message.
 %      The label is what the ROI is called on screen, which is the key until
 %      somebody names it. The surface is NaN when this ROI has no mark, and when
 %      it has one that was not used, which the surface message then says. The
 %      message says why there are no samples. The unit is what distance
 %      and surface are in: the image's own unit, "pixel", or "unknown" when the
-%      samples do not say, and "" when there are no samples.
+%      samples do not say, and "" when there are no samples. The image note says
+%      that an unsaved line was measured on an image that is not the ROI's own.
 
 arguments
     obj
@@ -52,6 +54,7 @@ P = struct( ...
     "roiKey", key, ...
     "roiLabel", obj.roiName(key), ...
     "source", "", ...
+    "imageNote", "", ...
     "message", "");
 
 % An unsaved edit is what the user is looking at, so the profile measured
@@ -219,6 +222,7 @@ preview = obj.RoiPreview;
 P.distance = preview.distance;
 P.intensity = preview.intensity;
 P.source = "remeasured in MATLAB (unsaved)";
+P.imageNote = preview.imageNote;
 P.hasData = true;
 
 end

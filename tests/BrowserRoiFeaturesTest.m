@@ -315,6 +315,53 @@ classdef BrowserRoiFeaturesTest < BrowserTestCase
             testCase.verifySubstring(char(app.StatusLabel.Text), 'could not be measured');
         end
 
+        function aLineMeasuredOnAnotherImageSaysSo(testCase)
+            % Without its projection a line is measured on the composite, whose
+            % gray levels are others: the plot and the status bar have to say so.
+            [app, s] = testCase.openMeasured();
+            % It is slide along the first half of the line and tissue along the rest.
+            R = read_imagej_roi(s.roiPath);
+            [x, y] = meshgrid(1:size(imread(s.projPath, 1), 2), 1:size(imread(s.projPath, 1), 1));
+            along = (x - R.x1) * (R.x2 - R.x1) + (y - R.y1) * (R.y2 - R.y1);
+            page = uint8(5 + 200 * (along > hypot(R.x2 - R.x1, R.y2 - R.y1)^2 / 2));
+            imwrite(cat(3, page, page, page), fullfile(s.folder, s.stem + "_composite.png"));
+            app.onLoadData();
+            app.onResetFilters();
+            s = testCase.selectForEdit(app, app.View.Stem == s.stem);
+            said = 'Measured on the composite image, because';
+
+            testCase.edit(app);
+            testCase.changeWidth(app, 2);
+            testCase.verifyEqual(string(app.StatusLevel), "info", char(app.StatusLabel.Text));
+            testCase.verifyEqual(app.readProfile(app.selectedRows()).imageNote, "");
+            testCase.verifyFalse(testCase.plotSays(app, said), "The ROI's own image is called another one");
+
+            delete(s.projPath);
+            testCase.changeWidth(app, 2);
+            P = app.readProfile(app.selectedRows());
+            testCase.assertTrue(P.hasData, char(P.message));
+            testCase.verifySubstring(char(P.imageNote), said);
+            testCase.verifyTrue(testCase.plotSays(app, said), "The plot does not name the image");
+            testCase.verifyWarned(app, 'Sampling band of ROI', said);
+
+            testCase.moveEnd(app);
+            testCase.verifyWarned(app, said);
+            testCase.verifyTrue(testCase.plotSays(app, said), "The plot does not name the image");
+
+            app.onDetectSurface();
+            testCase.verifyWarned(app, 'Marked the brain surface', said);
+
+            G = app.RoiEditGeom;
+            testCase.assertTrue(app.applyDrawnLine(s.stem, app.RoiEditKey, ...
+                [G.x1, G.y1; G.x2, G.y2], G.strokeWidth));
+            testCase.verifyWarned(app, 'Drew ROI', said);
+
+            % The file's own profile is not of the composite.
+            app.onRevertRoiEdits();
+            testCase.verifyEqual(app.readProfile(app.selectedRows()).imageNote, "");
+            testCase.verifyFalse(testCase.plotSays(app, said), "The note outlived the edit");
+        end
+
         function removeRoiMovesItsFilesAndNoOthers(testCase)
             [app, s, rootPath] = testCase.openWithSecondRoi();
             testCase.markOnDisk(s);
@@ -803,6 +850,26 @@ classdef BrowserRoiFeaturesTest < BrowserTestCase
             unit = [G.x2 - G.x1, G.y2 - G.y1] / hypot(G.x2 - G.x1, G.y2 - G.y1);
             app.onRoiEditChanged([G.x1, G.y1; [G.x2, G.y2] - 4 * unit], true);
             testCase.assertTrue(app.RoiEditDirty);
+        end
+
+        function changeWidth(~, app, step)
+            %CHANGEWIDTH Widen the sampling band by STEP px, as typing in its field does.
+            app.RoiWidthField.Value = app.RoiEditGeom.strokeWidth + step;
+            app.onRoiWidthChanged();
+        end
+
+        function tf = plotSays(~, app, words)
+            %PLOTSAYS Whether the notes on the profile plot hold WORDS.
+            shown = findobj(app.ProfileAxes, Type = "text");
+            tf = any(arrayfun(@(t) any(contains(string(t.String), words)), shown));
+        end
+
+        function verifyWarned(testCase, app, varargin)
+            %VERIFYWARNED The status bar warns, in each of these words.
+            testCase.verifyEqual(string(app.StatusLevel), "warning", char(app.StatusLabel.Text));
+            for iPart = 1:numel(varargin)
+                testCase.verifySubstring(char(app.StatusLabel.Text), varargin{iPart});
+            end
         end
 
         function placeMark(testCase, app, offset)
