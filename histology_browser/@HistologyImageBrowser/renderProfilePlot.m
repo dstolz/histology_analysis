@@ -511,8 +511,9 @@ function [traces, missingLabels, remarks] = read_traces(obj, rows, nDrawn, every
 %
 % With EVERYCHANNEL each ROI contributes a trace per channel of its image, and
 % REMARKS says of which lines the other channels are missing or in doubt, and
-% why. It also names a line that was measured on an image not its own. Without it only the values files are read, and no image's pixels: an
+% why. Without it only the values files are read, and no image's pixels: an
 % image's header says how many channels it has, which is what names the first.
+% Either way REMARKS names a line that was measured on an image not its own.
 
 % Declared with its fields rather than as a bare empty struct, so the first
 % append lands in an array that already has the shape it is growing.
