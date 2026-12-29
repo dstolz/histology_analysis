@@ -1,33 +1,32 @@
-function menu = buildColormapMenu(obj, parent, pageOf)
-%BUILDCOLORMAPMENU Add a Colormap submenu that sets one channel's colormap.
-% The Display menu's acts on the channel the Colormap list does, and a tile's
-% right-click menu on the channel of that tile, so which one it is has to be
-% asked each time rather than read off the list. SYNCDISPLAYMENU checks the
-% colormap in use and names the channel.
+function menu = buildColormapMenu(obj, parent, pagesOf)
+%BUILDCOLORMAPMENU Add a Colormap submenu that sets the channels' colormaps.
+% For one channel it holds the colormaps themselves, and for several a submenu
+% for each channel, so no channel has to be chosen first. The Display menu's is
+% about every channel the selection holds and a tile's right-click menu about
+% those in that tile, so which ones they are has to be asked each time.
+% SYNCDISPLAYMENU fills it in.
 %
 % Parameters
 %   parent: Menu to add it to.
-%   pageOf: Function handle returning the channel to act on, or NaN for none.
+%   pagesOf: Function handle returning the channels to act on.
 %
-% See also SETCOLORMAP, COLORMAPPAGE, CLICKEDPAGE, SYNCDISPLAYMENU.
+% See also SETCOLORMAP, COLORMAPCHOICES, CLICKEDPAGES, SYNCDISPLAYMENU.
 
 arguments
     obj
     parent
-    pageOf (1,1) function_handle
+    pagesOf (1,1) function_handle
 end
 
 menu = uimenu(parent, Text = "Colormap");
-menu.UserData = pageOf;
 
-for name = string(obj.ColormapDropDown.Items)
-    uimenu(menu, Text = name, MenuSelectedFcn = @(~,~) obj.setColormap(pageOf(), name));
-end
+% What is on it now: the choices of each channel, and the menu each set is on.
+menu.UserData = struct(PagesOf = pagesOf, Offered = {{}}, Menus = {{}});
 
 obj.DisplayMirrors(end + 1, 1) = struct( ...
     Kind = "colormap", ...
     Menu = menu, ...
-    Controls = {{obj.ColormapDropDown}}, ...
+    Controls = {{}}, ...
     Label = "Colormap", ...
     Format = "");
 

@@ -6,8 +6,9 @@ function onAdjustContrast(obj)
 % no way to lift faint staining without blowing out the bright, and it can say
 % nothing at all about a composite. This window is where the rest lives:
 %
-%   - a histogram of the marked tile, one per channel, with the black and
-%     white points drawn on it and the curve the pixels are mapped through;
+%   - a histogram of the marked tile, one per channel in the channel's color,
+%     with the black and white points drawn on it, the curve the pixels are
+%     mapped through, and under it the colors they come out in;
 %   - Channel, which everything below it is for: one channel, leaving the
 %     others as they are drawn, or all of them;
 %   - Black and White, which fix a range in image units, the same in every
@@ -329,7 +330,7 @@ function choose_channel(obj, key)
 %CHOOSE_CHANNEL Point the controls at another channel, or at all of them.
 % Changes no setting: the controls move to that channel's and its histogram
 % comes forward. Side by side it is the same choice as clicking the channel, so
-% the Display panel's colormap and percentiles move to it too.
+% the Display panel's percentiles move to it too.
 
 if isempty(obj.ContrastWindow) || ~isvalid(obj.ContrastWindow)
     return

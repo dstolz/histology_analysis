@@ -76,27 +76,68 @@ end
 end
 
 function sync_colormap(obj, M)
-%SYNC_COLORMAP Check the colormap of the channel a Colormap submenu acts on, and
-% name that channel when there are several.
+%SYNC_COLORMAP Offer the colormaps of the channels a Colormap submenu is about,
+% name the channels, and check the colormap each one is drawn in.
+% Made again only when the choices are other ones, as in SYNC_CHOICE.
 
-pageOf = M.Menu.UserData;
-page = pageOf();
-inUse = "";
+pages = M.Menu.UserData.PagesOf();
+offered = cell(1, numel(pages));
+
+for iPage = 1:numel(pages)
+    [items, names] = obj.colormapChoices(pages(iPage));
+    offered{iPage} = [items; names];
+end
+
+if ~isequal(M.Menu.UserData.Offered, offered)
+    rebuild_colormap(obj, M.Menu, pages, offered);
+end
+
+menus = M.Menu.UserData.Menus;
 M.Menu.Text = M.Label;
 
-if ~isnan(page)
-    inUse = obj.pageColormap(page);
+for iPage = 1:numel(pages)
+    if numel(pages) > 1
+        menus{iPage}.Text = obj.channelLabel(pages(iPage));
+    elseif numel(obj.listedChannels()) > 1
+        M.Menu.Text = M.Label + ":  " + obj.channelLabel(pages);
+    end
 
-    if numel(obj.listedChannels()) > 1
-        M.Menu.Text = M.Label + ":  " + obj.channelLabel(page);
+    inUse = obj.pageColormap(pages(iPage));
+
+    for child = menus{iPage}.Children'
+        child.Checked = matlab.lang.OnOffSwitchState(child.UserData == inUse);
     end
 end
 
-M.Menu.Enable = M.Controls{1}.Enable;
-
-for child = M.Menu.Children'
-    child.Checked = matlab.lang.OnOffSwitchState(string(child.Text) == inUse);
 end
+
+function rebuild_colormap(obj, menu, pages, offered)
+%REBUILD_COLORMAP Put the choices of one channel on the submenu itself, or of
+% several on a submenu each.
+% One channel is asked for again when its item is picked, because a tile's menu
+% keeps its items while the tile under the pointer changes.
+
+delete(menu.Children);
+
+menus = cell(1, numel(pages));
+
+for iPage = 1:numel(pages)
+    if isscalar(pages)
+        menus{iPage} = menu;
+        pageOf = menu.UserData.PagesOf;
+    else
+        menus{iPage} = uimenu(menu, Text = "");
+        pageOf = @() pages(iPage);
+    end
+
+    for choice = offered{iPage}
+        uimenu(menus{iPage}, Text = choice(1), UserData = choice(2), ...
+            MenuSelectedFcn = @(~,~) obj.setColormap(pageOf(), choice(2)));
+    end
+end
+
+menu.UserData.Offered = offered;
+menu.UserData.Menus = menus;
 
 end
 

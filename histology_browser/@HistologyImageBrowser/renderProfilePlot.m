@@ -10,8 +10,8 @@ function renderProfilePlot(obj, ax)
 %
 % So wherever several sections are drawn a trace is in the color of its tile,
 % and with a single section, where there is nothing to match, the color goes to
-% the channel, in the colors the merge draws them. Images with one channel are
-% always drawn the first way.
+% the channel: the one it has on the Colors row and in the merge. Images with one
+% channel are always drawn the first way.
 %
 % The traces are read in one pass and drawn in another, with NORMALIZEPROFILES
 % between them, because a normalization measured over all traces cannot be
@@ -154,7 +154,7 @@ channels = unique([N.profiles.channel]);
 together = wanted == "overlay" && numel(channels) > 1;
 apart = wanted == "separate" && numel(channels) > 1;
 
-profiles = style_traces(N.profiles, nDrawn, together);
+profiles = style_traces(obj, N.profiles, nDrawn, together);
 
 % Whether the legend, described below, would hold too many names to be read.
 isNamed = [profiles.channel] == channels(1) | (together && nDrawn == 1);
@@ -281,7 +281,7 @@ end
 
 end
 
-function profiles = style_traces(profiles, nDrawn, together)
+function profiles = style_traces(obj, profiles, nDrawn, together)
 %STYLE_TRACES Give each trace its color, stroke, marker, and legend entry.
 % Set on the traces themselves, so an axes of one channel and a plot of all of
 % them are drawn by the same code. TOGETHER is true when several channels share
@@ -290,6 +290,7 @@ function profiles = style_traces(profiles, nDrawn, together)
 % The same colors the tiles are framed and titled in, from the same place, so
 % a trace can be matched to its picture without counting positions.
 sectionColors = HistologyImageBrowser.tileColors(nDrawn);
+channelColors = obj.channelPlotColors([profiles.channel]);
 
 % One stroke per ROI of a section, in the order the section lists them, so the
 % same region draws the same way on every section that has it.
@@ -308,7 +309,7 @@ for iTrace = 1:numel(profiles)
     if together
         if nDrawn == 1
             T.label = T.label + "  " + T.channelName;
-            color = HistologyImageBrowser.channelColors(T.channel);
+            color = channelColors(iTrace, :);
         else
             stroke = pick(strokes, T.channel);
             marker = pick(markers, T.strokeIndex);

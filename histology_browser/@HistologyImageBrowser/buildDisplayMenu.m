@@ -29,7 +29,7 @@ choice(obj, obj.DisplayMenu, obj.ChannelDropDown, "Channel");
 action(obj, obj.DisplayMenu, "Next Channel", "nextChannel", Mirror = obj.NextChannelButton);
 action(obj, obj.DisplayMenu, "Previous Channel", "previousChannel", ...
     Mirror = obj.PreviousChannelButton);
-obj.buildColormapMenu(obj.DisplayMenu, @() obj.colormapPage());
+obj.buildColormapMenu(obj.DisplayMenu, @() obj.listedChannels());
 choice(obj, obj.DisplayMenu, obj.BackgroundDropDown, "Background");
 
 number(obj, obj.DisplayMenu, {obj.LowPercentileField, obj.HighPercentileField}, ...

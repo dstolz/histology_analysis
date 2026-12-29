@@ -340,9 +340,9 @@ end
 function apply_colormaps(obj, value)
 %APPLY_COLORMAPS Restore the colormap each channel was last drawn in.
 % One name, as sessions before the channels had their own saved it, is every
-% channel's.
+% channel's, or only the first one's when it is a solid color (PAGECOLORMAP).
 
-if are_colormaps(obj, value)
+if are_colormaps(value)
     obj.Colormaps = split(value, ",")';
 end
 
@@ -350,10 +350,10 @@ obj.syncColormapControls();
 
 end
 
-function tf = are_colormaps(obj, value)
+function tf = are_colormaps(value)
 %ARE_COLORMAPS True when every name in a comma separated list is still offered.
 
-tf = ~ismissing(value) && all(ismember(split(value, ","), string(obj.ColormapDropDown.Items)));
+tf = ~ismissing(value) && all(HistologyImageBrowser.isColormap(split(value, ",")));
 
 end
 
@@ -361,7 +361,7 @@ function apply_stain_colormaps(obj, group)
 %APPLY_STAIN_COLORMAPS Restore the colormaps remembered for each stain.
 % The pairs are dropped rather than trusted when the two saved lists disagree
 % in length, or when a saved colormap is no longer offered, so a stale
-% preference cannot name a colormap the dropdown does not have.
+% preference cannot name a colormap the lists do not have.
 
 stains = read_text_list(group, "ColormapStains");
 choices = read_text_list(group, "ColormapChoices");
@@ -370,7 +370,7 @@ if isempty(stains) || numel(stains) ~= numel(choices)
     return
 end
 
-keep = stains ~= "" & ~ismissing(stains) & arrayfun(@(value) are_colormaps(obj, value), choices);
+keep = stains ~= "" & ~ismissing(stains) & arrayfun(@are_colormaps, choices);
 
 obj.ColormapStains = stains(keep);
 obj.ColormapChoices = choices(keep);

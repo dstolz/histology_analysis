@@ -45,9 +45,8 @@ choice(obj, obj.TileContextMenu, obj.ChannelDropDown, "Channel");
 item(obj, obj.TileContextMenu, "Next Channel", "nextChannel", ...
     @() obj.runShortcut("nextChannel"));
 
-% Of the channel under the pointer, which side by side need not be the one the
-% panel's list is showing.
-obj.buildColormapMenu(obj.TileContextMenu, @() obj.clickedPage());
+% Of the channel under the pointer, or of each one in a merge.
+obj.buildColormapMenu(obj.TileContextMenu, @() obj.clickedPages());
 choice(obj, obj.TileContextMenu, obj.BackgroundDropDown, "Background");
 
 % The window shows the histogram of the marked tile, so the item marks the tile
@@ -95,8 +94,8 @@ end
 
 function build_profile_menu(obj)
 %BUILD_PROFILE_MENU Build the menu the profile axes and its traces raise.
-% The overlay toggles and the colormap are left off it: neither is drawn on
-% this plot, and a menu offering settings that visibly do nothing to the thing
+% The overlay toggles and the colormaps are left off it: they are about the
+% tiles, and a menu offering settings that visibly do nothing to the thing
 % clicked is worse than a short one. Where the plot sits, which channels it
 % shows, how its axes are scaled, and how to get the view out of the window, are
 % what is actually being asked here.
@@ -108,7 +107,7 @@ choice(obj, obj.ProfileContextMenu, obj.ProfileLayoutDropDown, "Profiles");
 choice(obj, obj.ProfileContextMenu, obj.ProfileChannelsDropDown, "Profile Channels");
 
 % The normalizations are the settings whose subject is this plot and nothing
-% else, so unlike the overlay toggles and the colormap they belong on the menu
+% else, so unlike the overlay toggles and the colormaps they belong on the menu
 % the plot itself raises.
 choice(obj, obj.ProfileContextMenu, obj.ProfileNormDropDown, "Normalize", ...
     Separator = true);
@@ -234,7 +233,8 @@ end
 
 heading.Text = "Section:  " + stem;
 
-% The Colormap submenu is about the channel that was clicked.
+% The Colormap submenu is about the tile that was clicked: its channel, or on a
+% merge each of its channels.
 obj.syncDisplayMenu();
 
 end

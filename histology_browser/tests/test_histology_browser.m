@@ -2107,8 +2107,8 @@ end
 
 function check_stain_colormap(app)
 %CHECK_STAIN_COLORMAP The colormap chosen for a stain comes back with it.
-% Which colormaps the dropdown offers does not matter here, only that a choice
-% made while one stain is on screen is restored when that stain returns.
+% Which colormaps the lists offer does not matter here, only that a choice made
+% while one stain is on screen is restored when that stain returns.
 
 app.onResetFilters();
 
@@ -2117,21 +2117,22 @@ stains = unique(app.View.Stain(app.View.Stain ~= ""));
 require_data(~isempty(stains), ...
     "no section with a stain");
 
-choices = string(app.ColormapDropDown.Items);
+list = app.ColormapDropDowns(1);
+choices = string(list.Items);
 rows = find(app.View.Stain == stains(1));
 
-% Pick a colormap for the stain, then move the dropdown without telling the
-% browser, so only the remembered choice can put it back.
+% Pick a colormap for the stain, then move the list without telling the browser,
+% so only the remembered choice can put it back.
 select_row(app, rows(1));
-app.ColormapDropDown.Value = choices(1);
-app.onColormapChanged();
+list.Value = choices(1);
+app.onColormapChanged(1);
 
-app.ColormapDropDown.Value = choices(end);
+list.Value = choices(end);
 select_row(app, rows(min(2, numel(rows))));
 
-assert(string(app.ColormapDropDown.Value) == choices(1), ...
+assert(string(list.Value) == choices(1), ...
     "Stain %s came back in %s rather than %s", stains(1), ...
-    string(app.ColormapDropDown.Value), choices(1));
+    string(list.Value), choices(1));
 
 require_data(numel(stains) >= 2, ...
     "fewer than two stains");
@@ -2140,22 +2141,22 @@ require_data(numel(stains) >= 2, ...
 other = find(app.View.Stain == stains(2), 1);
 
 select_row(app, other);
-app.ColormapDropDown.Value = choices(end);
-app.onColormapChanged();
+list.Value = choices(end);
+app.onColormapChanged(1);
 
 select_row(app, rows(1));
-assert(string(app.ColormapDropDown.Value) == choices(1), ...
+assert(string(list.Value) == choices(1), ...
     "Stain %s lost its colormap to stain %s", stains(1), stains(2));
 
 % A selection spanning both stains belongs to neither, so a colormap chosen
 % there must leave both remembered choices alone.
 app.CatalogTable.Selection = sort([rows(1) other]);
 app.onSelectionChanged();
-app.ColormapDropDown.Value = choices(2);
-app.onColormapChanged();
+list.Value = choices(2);
+app.onColormapChanged(1);
 
 select_row(app, rows(1));
-assert(string(app.ColormapDropDown.Value) == choices(1), ...
+assert(string(list.Value) == choices(1), ...
     "A mixed selection overwrote the colormap remembered for %s", stains(1));
 
 end
@@ -2913,7 +2914,7 @@ traces = flip(profile_traces(app));
 assert(numel(traces) == 2, "One line over two channels drew %d trace(s)", numel(traces));
 assert(contains(traces(1).DisplayName, "WFA") && contains(traces(2).DisplayName, "PV"), ...
     "The traces do not name their channels: %s, %s", traces.DisplayName);
-assert(isequal(vertcat(traces.Color), HistologyImageBrowser.channelColors(1:2)), ...
+assert(isequal(vertcat(traces.Color), app.channelPlotColors(1:2)), ...
     "The channels of one section are not in the channels' colors");
 assert(app.StatusLevel ~= "busy", "The status bar was left busy");
 
@@ -3282,8 +3283,8 @@ ax.Units = units;
 end
 
 function check_channel_colormaps(rootPath, metadataCSV)
-%CHECK_CHANNEL_COLORMAPS Each channel has a colormap of its own, set from the list,
-% from the channel's own tile, and remembered with the stain.
+%CHECK_CHANNEL_COLORMAPS Each channel has a colormap of its own, set from its own
+% list, from the channel's own tile, and remembered with the stain.
 
 app = HistologyImageBrowser(rootPath, metadataCSV = metadataCSV);
 closeApp = onCleanup(@() close_browser(app));
@@ -3297,8 +3298,13 @@ pairs = find(app.View.Stain == "WFA-PV" & app.View.NProfiles == 1);
 select_row(app, pairs(1));
 app.chooseFromMenu(app.ChannelDropDown, 1);
 
-% -- The list sets the channel on screen, and only that one ----------------
-app.chooseFromMenu(app.ColormapDropDown, "green");
+% -- A list sets its own channel, and only that one ------------------------
+lists = app.ColormapDropDowns;
+assert(numel(lists) == 2 && all([lists.Visible]), "Two channels have %d lists", numel(lists));
+assert(isequal(string({app.ColormapLabels.Text}), ["Ch 1 (WFA)", "Ch 2 (PV)"]), ...
+    "The lists do not name their channels: %s", join(string({app.ColormapLabels.Text}), ", "));
+
+app.chooseFromMenu(lists(1), "green");
 assert(isequal(app.Colormaps, ["green", "gray"]), "Channel 1's colormap moved channel 2's: %s", ...
     join(app.Colormaps));
 
@@ -3307,35 +3313,41 @@ picture = tile_pictures(app);
 app.runShortcut("nextChannel");
 check_restretched_in_place(app, layout, picture, "Stepping between colormaps");
 ax = ancestor(picture, "axes");
-assert(app.ColormapDropDown.Value == "gray" && isequal(ax.Colormap, gray(256)), ...
+assert(lists(1).Value == "green" && lists(2).Value == "gray" && isequal(ax.Colormap, gray(256)), ...
     "Channel 2 was drawn in channel 1's colormap");
-assert(contains(app.ColormapLabel.Text, "Ch 2"), "The label does not say whose colormap it is");
 
-app.chooseFromMenu(app.ColormapDropDown, "magenta");
+% Channel 2 is on screen, and channel 1's list still sets channel 1.
+app.chooseFromMenu(lists(2), "magenta");
+app.chooseFromMenu(lists(1), "sky blue");
+assert(isequal(app.ChannelDropDown.Value, 2) && isequal(app.Colormaps, ["sky blue", "magenta"]), ...
+    "Setting the channel off screen gave %s", join(app.Colormaps, ", "));
+app.chooseFromMenu(lists(1), "green");
 app.runShortcut("previousChannel");
 ax = ancestor(tile_pictures(app), "axes");
-assert(app.ColormapDropDown.Value == "green" && all(ax.Colormap(:, [1 3]) == 0, "all"), ...
+assert(lists(1).Value == "green" && all(ax.Colormap(:, [1 3]) == 0, "all"), ...
     "Channel 1 did not keep its colormap");
 
-% -- Side by side, each tile has its own, and a click picks the channel ----
+% -- Side by side, each tile has its own, whichever was clicked ------------
 app.runShortcut("toggleChannelSplit");
 stem = app.View.Stem(pairs(1));
 tiles = app.sectionTiles(stem);
 assert(isequal(tiles(1).Colormap, app.tileColormap(1)) && isequal(tiles(2).Colormap, app.tileColormap(2)) ...
     && ~isequal(tiles(1).Colormap, tiles(2).Colormap), "The channels are not in their own colormaps");
-assert(app.ColormapDropDown.Value == "green", "The list does not start on the first channel");
 
+app.chooseFromMenu(lists(2), "hot");
+assert(isequal(app.Colormaps, ["green", "hot"]), "Channel 2's list set %s", join(app.Colormaps, ", "));
+tiles = app.sectionTiles(stem);
 tiles(2).ButtonDownFcn(tiles(2), []);
-assert(app.ColormapDropDown.Value == "magenta", "Clicking channel 2 did not bring up its colormap");
-app.chooseFromMenu(app.ColormapDropDown, "hot");
-assert(isequal(app.Colormaps, ["green", "hot"]), "The list did not set the clicked channel");
+app.chooseFromMenu(lists(1), "blue");
+assert(isequal(app.Colormaps, ["blue", "hot"]), "With channel 2 clicked, channel 1's list set %s", ...
+    join(app.Colormaps, ", "));
 
 % -- A right-click is about the tile it is on, not the one clicked before --
 tiles = app.sectionTiles(stem);
 menu = app.TileContextMenu;
 menu.ContextMenuOpeningFcn(menu, struct(ContextObject = tiles(1)));
 item = context_menu_item(menu, "Colormap");
-assert(contains(item.Text, "Ch 1") && findobj(item.Children, Text = "green").Checked == "on", ...
+assert(contains(item.Text, "Ch 1") && findobj(item.Children, Text = "blue").Checked == "on", ...
     "The menu does not show the colormap of the channel under the pointer: %s", item.Text);
 choice = findobj(item.Children, Text = "bone");
 choice.MenuSelectedFcn(choice, []);
@@ -3350,18 +3362,22 @@ inFigure = inFigure(arrayfun(@(ax) HistologyImageBrowser.tilePage(ax) == 2, inFi
 assert(isequal(inFigure.Colormap, hot(256)), "The figure did not take channel 2's colormap");
 clear closeFig
 
-% -- The merge has none ----------------------------------------------------
+% -- The merge offers solid colors, and leaves the maps as they were -------
 app.chooseFromMenu(app.ChannelDropDown, "merge");
-assert(app.ColormapDropDown.Enable == "off", "A colormap was offered for the merge");
+offered = string(lists(2).ItemsData);
+assert(isequal(offered, ["hot", HistologyImageBrowser.SolidNames]) && lists(2).Value == "hot", ...
+    "The merge offered %s", join(offered, ", "));
 app.chooseFromMenu(app.ChannelDropDown, 1);
-assert(app.ColormapDropDown.Enable == "on", "The colormap did not come back after the merge");
+assert(isequal(string(lists(2).ItemsData), ...
+    [HistologyImageBrowser.ColormapNames, HistologyImageBrowser.SolidNames]) ...
+    && isequal(app.Colormaps, ["bone", "hot"]), "The colormaps did not come back after the merge");
 
 % -- Remembered with the stain, and between sessions -----------------------
 other = find(app.View.Stain ~= "WFA-PV" & app.View.Stain ~= "", 1);
 
 if ~isempty(other)
     select_row(app, other);
-    app.chooseFromMenu(app.ColormapDropDown, "parula");
+    app.chooseFromMenu(lists(1), "parula");
     select_row(app, pairs(end));
     assert(isequal(app.Colormaps(1:2), ["bone", "hot"]), "The stain came back in %s", join(app.Colormaps));
 end
@@ -4240,11 +4256,10 @@ assert(numel(overlay_objects(app)) == nBefore, ...
     "The sampling band did not come back the way it went");
 
 % A colormap change alters the pixels, so it has to take the expensive path.
-choices = string(app.ColormapDropDown.Items);
-wanted = choices(find(choices ~= string(app.ColormapDropDown.Value), 1));
-
-app.ColormapDropDown.Value = wanted;
-app.onColormapChanged();
+list = app.ColormapDropDowns(1);
+choices = string(list.Items);
+list.Value = choices(find(choices ~= string(list.Value), 1));
+app.onColormapChanged(1);
 
 assert(~any(isvalid(images)), "Changing the colormap reused the images already drawn");
 assert(isvalid(app.ImageLayout), "Changing the colormap left the view with no tiles");
@@ -4902,7 +4917,8 @@ assert(app.LowPercentileField.Enable == "on" && app.LowPercentileField.Value ...
     == HistologyImageBrowser.DefaultContrastPercentiles(1), "The panel did not move to the channel clicked");
 
 enter(ui.ChannelDropDown, "ch2");
-assert(app.colormapPage() == 2 && app.LowPercentileField.Value == 10 && ui.GammaField.Value == 0.5, ...
+assert(app.markedPage() == 2 && app.LowPercentileField.Value == 10 && ui.GammaField.Value == 0.5 ...
+    && app.PercentileLabel.Text == "Ch 2", ...
     "Choosing a channel in the window did not choose it on the panel");
 
 % It outlives the session with everything else.
@@ -5545,21 +5561,22 @@ item.MenuSelectedFcn(item, struct());
 
 assert(app.ShowBandCheck.Value == before, "The context menu could not put the band back");
 
-% A dropdown is mirrored as a submenu SYNCDISPLAYMENU fills in, so the items
-% have to exist and picking one has to reach the dropdown.
+% A list is mirrored as a submenu SYNCDISPLAYMENU fills in, so the items have to
+% exist and picking one has to reach the list.
 colormapMenu = context_menu_item(menu, "Colormap");
-choices = string(app.ColormapDropDown.Items);
+list = app.ColormapDropDowns(1);
+choices = string(list.Items);
 
 assert(numel(colormapMenu.Children) == numel(choices), ...
     "The Colormap submenu offered %d of %d colormaps", ...
     numel(colormapMenu.Children), numel(choices));
 
-wanted = choices(find(choices ~= string(app.ColormapDropDown.Value), 1));
+wanted = choices(find(choices ~= string(list.Value), 1));
 child = findobj(colormapMenu.Children, Text = wanted);
 child.MenuSelectedFcn(child, struct());
 
-assert(string(app.ColormapDropDown.Value) == wanted, ...
-    "The context menu did not move the colormap dropdown");
+assert(string(list.Value) == wanted, ...
+    "The context menu did not move the channel's colormap list");
 assert(child.Checked == "on", "The context menu did not follow the choice it made");
 
 end

@@ -1,8 +1,8 @@
 function buildDisplayPanel(obj, parent)
 %BUILDDISPLAYPANEL Build the rendition, overlay, profile, and ROI controls.
 % The controls are grouped the way the Display menu and the tile's right-click
-% menu group them -- Image, Overlays, Profiles, then the ROI and brain surface
-% editing that writes to disk -- one group to a row, named in a column of
+% menu group them -- Image, Colors, Overlays, Profiles, then the ROI and brain
+% surface editing that writes to disk -- one group to a row, named in a column of
 % headings down the left edge, so the panel, the menu, and the context menu
 % read as the same list.
 %
@@ -13,32 +13,39 @@ function buildDisplayPanel(obj, parent)
 % long section stem in one used to push the right end of the panel off the
 % edge of the window.
 %
-% See also BUILDDISPLAYMENU, BUILDPLOTCONTEXTMENUS, UPDATEROIEDITCONTROLS.
+% See also BUILDDISPLAYMENU, BUILDPLOTCONTEXTMENUS, SYNCCOLORMAPCONTROLS,
+% UPDATEROIEDITCONTROLS.
 
 panel = uipanel(parent, Title = "Display");
 panel.Layout.Row = 1;
 
-grid = uigridlayout(panel, [6 2]);
-grid.RowHeight = repmat({"fit"}, 1, 6);
+grid = uigridlayout(panel, [7 2]);
+grid.RowHeight = repmat({"fit"}, 1, 7);
 grid.ColumnWidth = {"fit", "1x"};
 grid.Padding = [8 6 8 6];
 grid.RowSpacing = 4;
 grid.ColumnSpacing = 10;
 
 build_image_row(obj, group(grid, 1, "Image"));
-build_overlay_row(obj, group(grid, 2, "Overlays"));
-build_profile_row(obj, group(grid, 3, "Profiles"));
-build_roi_rows(obj, group(grid, 4, "ROI"), group(grid, 5, ""));
-build_surface_row(obj, group(grid, 6, "Surface"));
+
+% The channels change with the selection, so SYNCCOLORMAPCONTROLS fills this row
+% with a list for each of them.
+obj.ColorRow = group(grid, 2, "Colors");
+obj.syncColormapControls();
+
+build_overlay_row(obj, group(grid, 3, "Overlays"));
+build_profile_row(obj, group(grid, 4, "Profiles"));
+build_roi_rows(obj, group(grid, 5, "ROI"), group(grid, 6, ""));
+build_surface_row(obj, group(grid, 7, "Surface"));
 
 end
 
 function build_image_row(obj, row)
 %BUILD_IMAGE_ROW Build the controls that decide the pixels in each tile.
-% Everything here rebuilds the tiles when it changes, which is what sets it
-% apart from the overlay switches on the row below.
+% Everything here and on the Colors row below redraws the tiles when it changes,
+% which is what sets the two apart from the overlay switches under them.
 
-row.ColumnWidth = {100, 24, 110, 24, "fit", 85, "fit", 56, 56, "fit", 100, "fit", 45, "1x"};
+row.ColumnWidth = {100, 24, 110, 24, "fit", "fit", 56, 56, "fit", 100, "fit", 45, "1x"};
 
 % First in the row and unlabelled, because the heading beside it already says
 % what it chooses.
@@ -79,51 +86,42 @@ place(obj.NextChannelButton, 1, 4);
 obj.NextChannelButton.Tooltip = "Next channel: show it in the same tiles, " + ...
     "at the same zoom and position." + obj.shortcutHint("nextChannel");
 
-% SYNCCOLORMAPCONTROLS names the channel here when there are several, and owns
-% the list's value, tooltip and Enable.
-obj.ColormapLabel = uilabel(row, Text = "Colormap");
-place(obj.ColormapLabel, 1, 5);
-
-obj.ColormapDropDown = uidropdown(row, ...
-    Items = ["gray", "bone", "hot", "parula", "turbo", "green", "magenta"], ...
-    Value = "gray", ...
-    ValueChangedFcn = @(~,~) obj.onColormapChanged());
-place(obj.ColormapDropDown, 1, 6);
-
-% The button stands where the fields' label used to, because the row has no
-% width to spare for both, and it reads as their heading anyway: the two
-% numbers after it are the contrast, and the button is where the rest of the
-% contrast is. The fields carry their own percent signs in its place.
+% The button stands where the fields' label would, and reads as their heading:
+% the two numbers after it are the contrast, and the button is where the rest of
+% the contrast is. The fields carry their own percent signs.
 obj.ContrastButton = uibutton(row, "push", ...
     Text = "Contrast...", ...
     Icon = browser_icon("contrast"), ...
     ButtonPushedFcn = @(~,~) obj.onAdjustContrast());
-place(obj.ContrastButton, 1, 7);
+place(obj.ContrastButton, 1, 5);
 
-% These two act on the channel the Colormap list does, or on every channel of a
-% merge. UPDATECONTRASTCONTROLS shows that channel's percentiles in them, greys
-% them while it has a fixed range, and writes their tooltips and the button's,
-% which says how the tiles are stretched now. A typed percentile goes through
-% SETCONTRAST like every other contrast change, so it is remembered for the stain
-% on screen as well as drawn.
+% These two act on the channel shown, side by side on the one last clicked, and on
+% every channel of a merge. UPDATECONTRASTCONTROLS names it in the label before
+% them, shows its percentiles in them, greys them while it has a fixed range, and
+% writes their tooltips and the button's, which says how the tiles are stretched
+% now. A typed percentile goes through SETCONTRAST like every other contrast
+% change, so it is remembered for the stain on screen as well as drawn.
+obj.PercentileLabel = uilabel(row, Text = "");
+place(obj.PercentileLabel, 1, 6);
+
 obj.LowPercentileField = uieditfield(row, "numeric", ...
     Value = HistologyImageBrowser.DefaultContrastPercentiles(1), ...
     Limits = [0 100], ...
     ValueDisplayFormat = "%g%%", ...
     ValueChangedFcn = @(~,~) take_percentiles(obj));
-place(obj.LowPercentileField, 1, 8);
+place(obj.LowPercentileField, 1, 7);
 
 obj.HighPercentileField = uieditfield(row, "numeric", ...
     Value = HistologyImageBrowser.DefaultContrastPercentiles(2), ...
     Limits = [0 100], ...
     ValueDisplayFormat = "%g%%", ...
     ValueChangedFcn = @(~,~) take_percentiles(obj));
-place(obj.HighPercentileField, 1, 9);
+place(obj.HighPercentileField, 1, 8);
 
 % A section on a dark ground reads very differently from the same section on a
 % white one, so the backdrop the tiles sit on is a display choice like the
-% colormap rather than a fixed part of the window.
-place(uilabel(row, Text = "Background"), 1, 10);
+% colormaps rather than a fixed part of the window.
+place(uilabel(row, Text = "Background"), 1, 9);
 
 % The list itself is filled with the color in use, so it doubles as the swatch.
 % SYNCBACKGROUNDCONTROLS owns Items, ItemsData, and Value from here on.
@@ -132,17 +130,17 @@ obj.BackgroundDropDown = uidropdown(row, ...
     ItemsData = num2cell(obj.BackgroundCodes), ...
     Value = "lightgray", ...
     ValueChangedFcn = @(~,~) obj.onImageBackgroundChanged());
-place(obj.BackgroundDropDown, 1, 11);
+place(obj.BackgroundDropDown, 1, 10);
 obj.BackgroundDropDown.Tooltip = "Color behind the image tiles.";
 
-place(uilabel(row, Text = "Max tiles"), 1, 12);
+place(uilabel(row, Text = "Max tiles"), 1, 11);
 
 obj.MaxTilesField = uieditfield(row, "numeric", ...
     Value = 12, ...
     Limits = [1 64], ...
     RoundFractionalValues = "on", ...
     ValueChangedFcn = @(~,~) obj.onDisplayOptionChanged());
-place(obj.MaxTilesField, 1, 13);
+place(obj.MaxTilesField, 1, 12);
 obj.MaxTilesField.Tooltip = "Upper bound on sections drawn at once; extra selections are reported, not drawn.";
 
 end
