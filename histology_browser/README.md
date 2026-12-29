@@ -623,8 +623,8 @@ nothing.
 
 **Channels** on the Profiles row chooses between channel 1, every channel on one plot, and an axes
 per channel. Color stands for the section wherever there are several to match to their tiles. With
-one section on a shared plot it stands for the channel instead, in the merge's own colors; with
-several, the stroke is the channel and markers tell a section's ROIs apart. `style_traces` in
+one section on a shared plot it stands for the channel instead, in the color the merge gives it;
+with several, the stroke is the channel and markers tell a section's ROIs apart. `style_traces` in
 `renderProfilePlot` is the one place that decides this. The workspace export carries the same
 profiles in `ChannelProfiles`, with `ChannelNote` saying why other channels are missing or in
 doubt, and **Export Profiles to File...** writes them to CSV files.
@@ -676,7 +676,8 @@ straight to `renderProfilePlot` rather than through the render-key comparison de
 
 The two fields on the Display panel set each tile's black and white points as percentiles of
 its own pixels, so a dim section and a bright one both fill the screen. They act on the channel
-the **Colormap** list does, or on every channel of a merge. **Contrast...** beside
+shown, side by side on the one last clicked, or on every channel of a merge, and the label before
+them says which. **Contrast...** beside
 them opens a window for what those two numbers cannot do. **Display > Adjust Contrast...**, a
 tile's right-click menu and `Ctrl+Shift+C` open it too; that is the key Fiji uses for its
 Brightness/Contrast window.
@@ -700,7 +701,9 @@ The window is a `uifigure` with `WindowStyle = "alwaysontop"`, and it is not mod
 keeps working underneath it, and it closes with the browser. Its histogram is of the marked
 tile, so clicking another tile shows that tile's. The counts are on a log scale, because a
 section is mostly slide. The black and white points that tile is drawn with are drawn over
-them, and so is the transfer curve, dashed. While a slider is being dragged, the tiles are
+them, and so is the transfer curve, dashed. Each channel's counts are in the color it goes by (see
+**A colormap for each channel**), and the strip under the axis holds the color every intensity of
+the chosen channel is drawn in, through its colormap. While a slider is being dragged, the tiles are
 restretched at most every `LiveContrastInterval` seconds; the setting is saved when the slider
 is let go.
 
@@ -988,12 +991,29 @@ behind them: a sliver of it doesn't show, where the background would be a white 
 
 `Colormaps` holds one colormap name per page, and `setColormap(page, name)` is what every control
 calls. The other pages are written down as they are drawn at that moment, so setting the first
-never moves the rest; a page past the end of the list takes the first one's colormap. The list on
-the panel shows one page at a time, the one `colormapPage` names: the channel shown, or side by side
-the one last clicked. The Colormap submenus are built by `buildColormapMenu`, and a tile's acts on
-the channel that was right-clicked. The merge keeps `MergeColors`. The names are saved joined by
-commas, for the session under `Colormap` and for each stain in `ColormapChoices`; a single name, as
-older sessions saved it, is every channel's.
+never moves the rest. A page past the end of the list takes the first one's colormap, unless that is
+a solid color, which is one channel's own; then it is gray. The names are saved joined by commas,
+for the session under `Colormap` and for each stain in `ColormapChoices`. A single name, as older
+sessions saved it, is read by the same rule.
+
+A name is one of `ColormapNames`, the maps of many colors, or of `SolidNames`, which run from black
+to the color in the same place in `SolidColors`. A color added to those two lists is offered
+everywhere. A name may hold a space but no comma.
+
+A channel has one color wherever channels are told apart by color, and `channelColors(pages)` is
+where it comes from: the merge (`tilePixels`) and the fill of the channel's list take it as it is,
+and the contrast window's histogram (`tileChannels`) and the profile traces (`style_traces`) take it
+darkened for a white plot, from `channelPlotColors`. A solid colormap is its channel's color.
+`assignColors` gives every other channel the one of `AutoColors` for its place, or, when another
+channel was given that one, the first that none has. Before this, the merge, the histogram and the
+traces had fixed colors, and a channel changed to magenta kept a green histogram.
+
+`syncColormapControls` keeps the Colors row: a label and a list for each channel of the selection,
+up to `MaxColorLists`, added the first time a selection needs them. The Colormap submenus are built by
+`buildColormapMenu` for the channels its caller names. The Display menu's has all of them, and a
+tile's has the one that tile shows, or on a merge each one it adds up. The lists and the menus
+both offer `colormapChoices(page)`. In the merge that is the solid colors and an `auto` entry, since a
+map of many colors would change nothing there.
 
 Every display control shares one callback, so which of the three happened is settled
 by comparing the settings in force against the ones the tiles on screen were drawn from,
