@@ -513,6 +513,7 @@ function [traces, missingLabels, remarks] = read_traces(obj, rows, nDrawn, every
 % REMARKS says of which lines the other channels are missing or in doubt, and
 % why. Without it only the values files are read, and no image's pixels: an
 % image's header says how many channels it has, which is what names the first.
+% Either way REMARKS names a line that was measured on an image not its own.
 
 % Declared with its fields rather than as a bare empty struct, so the first
 % append lands in an array that already has the shape it is growing.
@@ -543,6 +544,10 @@ for iRow = 1:nDrawn
         end
 
         label = trace_label(obj, row, keys, keys(iKey));
+
+        if P.imageNote ~= ""
+            remarks(end + 1) = struct(label = label, text = P.imageNote); %#ok<AGROW>
+        end
 
         if everyChannel
             [channels, note] = obj.readChannelProfiles(row, keys(iKey), P);

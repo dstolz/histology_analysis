@@ -67,8 +67,11 @@ obj.renderProfilePlot();
 obj.updateRoiEditControls();
 
 % A line that could not be measured has said so, which matters more.
-if note ~= "" && isfield(obj.RoiPreview, "hasData")
-    obj.setWarning(note);
+said = [note, other_image_note(obj)];
+said = said(said ~= "");
+
+if ~isempty(said) && isfield(obj.RoiPreview, "hasData")
+    obj.setWarning(join(said, " "));
 end
 
 end

@@ -33,7 +33,14 @@ obj.refreshRoiOverlay();
 obj.renderProfilePlot();
 obj.updateRoiEditControls();
 
-obj.setStatus("Sampling band of ROI %s is now %s wide. New lines stay at %g px.", ...
+message = sprintf("Sampling band of ROI %s is now %s wide. New lines stay at %g px.", ...
     obj.roiName(obj.RoiEditKey), obj.describeRoiWidth(width), obj.NewLineWidth);
+note = other_image_note(obj);
+
+if note == ""
+    obj.setStatus(message);
+else
+    obj.setWarning(message + " " + note);
+end
 
 end

@@ -342,6 +342,11 @@ tells you to select something.
    - It refuses, and writes nothing, when a new file name is taken or the image can't be named. A
      `.czi` can't be measured, so a moved ROI whose files are named for one can't be saved.
    - It doesn't save while you're dragging the line or its surface mark: release the mouse first.
+
+   If the image the ROI's files are named for is missing, a changed line is measured on the image
+   the section has instead. The status bar and the profile plot then say `Measured on the composite
+   image, because ...`. Don't compare such a profile with those of a projection: the gray levels are
+   different. An export names the image in `MeasuredImagePath`.
 5. **Revert** (Ctrl+Z) returns to what's on disk. **Esc** leaves editing, and asks first if there
    are unsaved changes. While a line or a point is being placed, **Esc** cancels the placement
    only, and no other shortcut works.

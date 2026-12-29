@@ -133,8 +133,15 @@ obj.RoiSavedStem = "";
 found = true;
 
 if options.Announce
-    obj.setStatus("Marked the brain surface for %s %s. %s", ...
+    message = sprintf("Marked the brain surface for %s %s. %s", ...
         obj.RoiEditStem, obj.describeSurface(geometry), confidence_note(S));
+    note = other_image_note(obj);
+
+    if note == ""
+        obj.setStatus(message);
+    else
+        obj.setWarning(message + " " + note);
+    end
 end
 
 end
